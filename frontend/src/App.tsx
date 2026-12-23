@@ -1,18 +1,37 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from './components/AppShell';
 import { ToastProvider } from './components/ui';
 import { AuthProvider, useAuth } from './lib/auth';
-import { AdminPage, OnboardingPage, SettingsPage } from './routes/AdminPages';
-import { ApprovalsPage } from './routes/ApprovalsPage';
 import { InboxPage } from './routes/InboxPage';
 import { LoginPage } from './routes/LoginPage';
-import { AliasesPage, CatalogPage, CustomersPage, PriceRulesPage } from './routes/MasterDataPages';
-import { QuotePreviewPage } from './routes/QuotePreviewPage';
-import { FollowupsPage, OrderReviewPage, OrdersPage, ReportsPage } from './routes/Phase2Pages';
-import { BuyerQuoteLinkPage, CopilotPage, PartnerPage, SourcingPage } from './routes/Phase3And4Pages';
 import { WorkbenchPage } from './routes/WorkbenchPage';
+
+// The daily screens load up front. The rest load when someone opens them.
+const page = <M, K extends keyof M>(load: () => Promise<M>, name: K) =>
+  lazy(async () => ({ default: (await load())[name] as React.ComponentType }));
+const admin = () => import('./routes/AdminPages');
+const master = () => import('./routes/MasterDataPages');
+const phase2 = () => import('./routes/Phase2Pages');
+const phase3 = () => import('./routes/Phase3And4Pages');
+const AdminPage = page(admin, 'AdminPage');
+const OnboardingPage = page(admin, 'OnboardingPage');
+const SettingsPage = page(admin, 'SettingsPage');
+const AliasesPage = page(master, 'AliasesPage');
+const CatalogPage = page(master, 'CatalogPage');
+const CustomersPage = page(master, 'CustomersPage');
+const PriceRulesPage = page(master, 'PriceRulesPage');
+const FollowupsPage = page(phase2, 'FollowupsPage');
+const OrderReviewPage = page(() => import('./routes/OrderReviewPage'), 'OrderReviewPage');
+const OrdersPage = page(phase2, 'OrdersPage');
+const ReportsPage = page(phase2, 'ReportsPage');
+const BuyerQuoteLinkPage = page(phase3, 'BuyerQuoteLinkPage');
+const CopilotPage = page(phase3, 'CopilotPage');
+const PartnerPage = page(phase3, 'PartnerPage');
+const SourcingPage = page(phase3, 'SourcingPage');
+const ApprovalsPage = page(() => import('./routes/ApprovalsPage'), 'ApprovalsPage');
+const QuotePreviewPage = page(() => import('./routes/QuotePreviewPage'), 'QuotePreviewPage');
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5_000 } },
@@ -20,7 +39,7 @@ const queryClient = new QueryClient({
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { session, loading } = useAuth();
-  if (loading) return <div className="p-8 text-xs text-slate-500">Loading session...</div>;
+  if (loading) return null;
   if (!session) return <Navigate to="/login" replace />;
   return <>{children}</>;
 }
@@ -31,6 +50,7 @@ export function App() {
       <ToastProvider>
         <BrowserRouter>
           <AuthProvider>
+            <Suspense fallback={null}>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/q/:token" element={<BuyerQuoteLinkPage />} />
@@ -63,6 +83,7 @@ export function App() {
                 <Route path="admin" element={<AdminPage />} />
               </Route>
             </Routes>
+            </Suspense>
           </AuthProvider>
         </BrowserRouter>
       </ToastProvider>

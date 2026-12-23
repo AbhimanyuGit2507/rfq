@@ -56,14 +56,14 @@ export function Modal({
         const outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
         if (outside) onClose();
       }}
-      className={`m-auto w-[calc(100%-2rem)] ${maxWidthClass} rounded-xl border border-slate-200/90 bg-white p-0 text-slate-900 shadow-2xl`}
+      className={`m-auto w-[calc(100%-2rem)] ${maxWidthClass} rounded-2xl bg-white p-0 text-slate-900 shadow-2xl`}
     >
-      <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
+      <div className="flex items-start justify-between px-5 pt-5">
         <div>
-          <h1 id={titleId} className="text-sm font-semibold text-slate-900">
+          <h1 id={titleId} className="text-lg font-semibold text-slate-900">
             {title}
           </h1>
-          {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 text-sm text-slate-600">{subtitle}</p>}
         </div>
         <button
           type="button"

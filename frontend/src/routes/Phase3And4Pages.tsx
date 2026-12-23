@@ -58,7 +58,7 @@ export function SourcingPage() {
       notify('success', 'Supplier added');
       void qc.invalidateQueries({ queryKey: ['vendors'] });
     } catch (e) {
-      notify('error', e instanceof ApiError ? e.message : 'Failed to create vendor');
+      notify('error', e instanceof ApiError ? e.message : 'The supplier was not added. Try again.');
     }
   };
 
@@ -73,10 +73,10 @@ export function SourcingPage() {
           ...(entry.freight.trim() ? { freightAmount: entry.freight.trim() } : {}),
         }),
       });
-      notify('success', 'Vendor quote parsed cleanly');
+      notify('success', 'Supplier reply read. Check the prices below.');
       void qc.invalidateQueries({ queryKey: ['vendor-requests'] });
     } catch (e) {
-      notify('error', e instanceof ApiError ? e.message : 'Failed to parse vendor reply');
+      notify('error', e instanceof ApiError ? e.message : 'The reply could not be read. Try again.');
     }
   };
 
@@ -87,33 +87,33 @@ export function SourcingPage() {
         method: 'POST',
         body: JSON.stringify({ markupPct }),
       });
-      notify('success', `Applied vendor cost with ${markupPct}% markup to draft quote`);
+      notify('success', `Cost plus ${markupPct}% added to the quote`);
       void qc.invalidateQueries({ queryKey: ['vendor-requests'] });
     } catch (e) {
-      notify('error', e instanceof ApiError ? e.message : 'Failed to apply vendor quote');
+      notify('error', e instanceof ApiError ? e.message : 'The cost was not added to the quote. Try again.');
     }
   };
 
   return (
     <div className="min-h-full">
       <PageHeader
-        title="Source Desk (Vendor RFQs)"
-        subtitle="Manage supplier quote requests, parse unstructured vendor email replies, and apply marked-up costs to buyer quotes"
+        title="Supplier quotes"
+        subtitle="Ask suppliers for a price, paste in their reply, and use the cost in your quote."
       />
 
       <div className="mx-auto max-w-6xl space-y-5 p-6">
-        <SectionCard title={`Approved Suppliers (${vendors?.items.length ?? 0})`}>
+        <SectionCard title={`Suppliers (${vendors?.items.length ?? 0})`}>
           <form onSubmit={createVendor} className="mb-3 flex flex-wrap gap-2 text-xs">
             <input
               required
-              placeholder="Vendor ERP ID (e.g. V-200)"
+              placeholder="ERP ID, such as V-200"
               value={vendorCode}
               onChange={(e) => setVendorCode(e.target.value)}
               className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5"
             />
             <input
               required
-              placeholder="Supplier Name"
+              placeholder="Supplier name"
               value={vendorName}
               onChange={(e) => setVendorName(e.target.value)}
               className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5"
@@ -141,15 +141,15 @@ export function SourcingPage() {
         {!requests?.items.length ? (
           <EmptyState
             icon={Truck}
-            title="No vendor requests yet"
-            description="Open any draft quote in the Workbench and click 'Source Desk' to request supplier pricing."
+            title="No supplier requests yet"
+            description="Open a request and choose “Ask a supplier” on a line."
           />
         ) : (
           <div className="space-y-4 text-xs">
             {requests.items.map((vr) => (
               <div
                 key={vr.id}
-                className="space-y-3 rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+                className="space-y-3 rounded-xl border border-slate-200/90 bg-white p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                   <div className="flex items-center gap-2.5">
@@ -161,7 +161,7 @@ export function SourcingPage() {
                       type="button"
                       onClick={() => {
                         void navigator.clipboard.writeText(`${vr.email_subject ?? ''}\n\n${vr.email_body ?? ''}`);
-                        notify('success', 'Vendor RFQ email copied');
+                        notify('success', 'Email copied');
                       }}
                       className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
                     >
@@ -174,7 +174,7 @@ export function SourcingPage() {
                   <div className="space-y-1.5 rounded-lg border border-slate-100 bg-slate-50/70 p-3">
                     <div className="font-semibold text-slate-700">Requested Lines</div>
                     {vr.lines.map((l) => (
-                      <div key={l.id} className="flex justify-between font-mono text-[11px] text-slate-600">
+                      <div key={l.id} className="flex justify-between font-mono text-xs text-slate-600">
                         <span>{l.line_ref} · {l.description}</span>
                         <span>{l.qty} {l.uom}</span>
                       </div>
@@ -184,7 +184,7 @@ export function SourcingPage() {
                   {vr.email_body && (
                     <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3">
                       <div className="font-semibold text-slate-700">{vr.email_subject}</div>
-                      <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap font-sans text-[11px] text-slate-600">
+                      <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap font-sans text-xs text-slate-600">
                         {vr.email_body}
                       </pre>
                     </div>
@@ -309,10 +309,10 @@ export function CopilotPage() {
       });
       setTitle('');
       setContent('');
-      notify('success', 'Knowledge document indexed');
+      notify('success', 'Document added');
       void qc.invalidateQueries({ queryKey: ['copilot-docs'] });
     } catch (e) {
-      notify('error', e instanceof ApiError ? e.message : 'Failed to index document');
+      notify('error', e instanceof ApiError ? e.message : 'The document was not added. Try again.');
     }
   };
 
@@ -336,7 +336,7 @@ export function CopilotPage() {
       setQuestion('');
       void qc.invalidateQueries({ queryKey: ['copilot-conversations'] });
     } catch (e) {
-      notify('error', e instanceof ApiError ? e.message : 'Copilot request failed');
+      notify('error', e instanceof ApiError ? e.message : 'No answer came back. Try again.');
     } finally {
       setSending(false);
     }
@@ -364,17 +364,17 @@ export function CopilotPage() {
   return (
     <div className="min-h-full">
       <PageHeader
-        title="AI Operations Copilot"
-        subtitle="Grounded in your live shadow catalog, open quotes, and indexed SOPs with explicit confirmation for writes"
+        title="Ask a question"
+        subtitle="Answers come from your quotes and the documents you add here. Nothing changes until you confirm it."
       />
 
       <div className="mx-auto grid max-w-6xl grid-cols-1 gap-5 p-6 text-xs lg:grid-cols-3">
         <div className="space-y-4">
-          <SectionCard title="Tenant Knowledge Base (RAG)" subtitle="Policies, freight rules, and SOPs">
+          <SectionCard title="Your documents" subtitle="Freight policy, return rules, how-tos">
             <form onSubmit={ingestDoc} className="space-y-2.5">
               <input
                 required
-                placeholder="Document title (e.g. Freight Policy)"
+                placeholder="Title, such as Freight policy"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-1.5"
@@ -382,13 +382,13 @@ export function CopilotPage() {
               <textarea
                 required
                 rows={4}
-                placeholder="Paste SOP, shipping policy, or product notes..."
+                placeholder="Paste the text"
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-3 py-1.5"
               />
               <button type="submit" className="w-full rounded-lg bg-blue-600 py-2 font-semibold text-white hover:bg-blue-700">
-                Index Document
+                Add document
               </button>
             </form>
             <div className="mt-4 space-y-1.5 border-t border-slate-100 pt-3">
@@ -397,7 +397,7 @@ export function CopilotPage() {
                   <span className="flex items-center gap-1.5 truncate">
                     <FileText className="h-3.5 w-3.5 text-slate-400" /> {d.title}
                   </span>
-                  <span className="font-mono text-[11px] text-slate-400">{d.chunk_count} chunks</span>
+                  <span className="font-mono text-xs text-slate-400">{d.chunk_count} chunks</span>
                 </div>
               ))}
             </div>
@@ -412,7 +412,7 @@ export function CopilotPage() {
                   setConvId(undefined);
                   setMessages([]);
                 }}
-                className="text-[11px] font-semibold text-blue-600 hover:underline"
+                className="text-xs font-semibold text-blue-600 hover:underline"
               >
                 + New Thread
               </button>
@@ -438,14 +438,14 @@ export function CopilotPage() {
           </SectionCard>
         </div>
 
-        <div className="flex min-h-[520px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:col-span-2">
+        <div className="flex min-h-[520px] flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-5 lg:col-span-2">
           <div className="flex-1 space-y-3 overflow-y-auto max-h-[400px] pr-1">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center py-8 text-center">
                 <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-blue-50 text-blue-600">
                   <Bot className="h-5 w-5" />
                 </div>
-                <div className="text-sm font-semibold text-slate-900">Ask Copilot anything about your quotes or SOPs</div>
+                <div className="text-sm font-semibold text-slate-900">What do you want to know?</div>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {[
                     'Summarize our freight policy and active SKUs',
@@ -478,7 +478,7 @@ export function CopilotPage() {
                         <div className="font-semibold">
                           Guarded Action: {m.pending_action?.summary ?? m.pending_action?.type ?? 'Confirm execution'}
                         </div>
-                        <div className="text-[11px] text-amber-800">Status: {m.action_status ?? 'pending'}</div>
+                        <div className="text-xs text-amber-800">Status: {m.action_status ?? 'pending'}</div>
                       </div>
                       {m.action_status === 'pending' ? (
                         <button
@@ -507,7 +507,7 @@ export function CopilotPage() {
           >
             <input
               required
-              placeholder="Ask about SOPs, stock, open quotes, or request a draft quote..."
+              placeholder="Ask about a quote or a policy"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               className="flex-1 rounded-lg border border-slate-300 px-3.5 py-2 focus:border-blue-500 focus:outline-none"
@@ -540,13 +540,13 @@ export function PartnerPage() {
   return (
     <div className="min-h-full">
       <PageHeader
-        title="Reseller Partner Portal"
-        subtitle="Inspect managed tenant health, plan tiers, and onboarding status without exposing commercial quote data"
+        title="Partners"
+        subtitle="Accounts a reseller looks after. Quotes and prices are never shown here."
       />
       <div className="mx-auto max-w-4xl space-y-4 p-6 text-xs">
-        <SectionCard title="Partner Lookup">
+        <SectionCard title="Find a partner">
           <input
-            placeholder="Enter affiliated Partner UUID..."
+            placeholder="Partner ID"
             value={partnerId}
             onChange={(e) => setPartnerId(e.target.value)}
             className="w-full max-w-md rounded-lg border border-slate-300 px-3 py-2 font-mono"
@@ -562,7 +562,7 @@ export function PartnerPage() {
                 <div>
                   <span className="font-semibold text-slate-900">{t.name}</span>{' '}
                   <span className="font-mono text-slate-400">({t.slug})</span>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-xs text-slate-500">
                     Plan: {t.plan} · Data consent: {t.consented_data ? 'Granted' : 'Health only'}
                   </div>
                 </div>
@@ -609,8 +609,8 @@ export function BuyerQuoteLinkPage() {
 
   if (error) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] p-6">
-        <div className="max-w-md rounded-xl border border-red-200 bg-white p-8 text-center text-sm font-medium text-red-700 shadow-sm">
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md rounded-xl border border-red-200 bg-white p-8 text-center text-sm font-medium text-red-700">
           This quotation link is invalid or has expired.
         </div>
       </div>
@@ -633,11 +633,11 @@ export function BuyerQuoteLinkPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] px-4 py-10">
-      <div className="mx-auto max-w-4xl space-y-5 rounded-2xl border border-slate-200/90 bg-white p-8 shadow-sm text-xs">
+    <div className="min-h-screen bg-slate-50 px-4 py-10">
+      <div className="mx-auto max-w-4xl space-y-5 rounded-2xl border border-slate-200/90 bg-white p-8 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Customer Quotation</div>
+            <div className="text-xs font-semibold text-slate-400">Customer Quotation</div>
             <h1 className="mt-1 font-mono text-xl font-bold text-slate-900">
               {data.quoteNumber} (v{data.version})
             </h1>
@@ -647,13 +647,13 @@ export function BuyerQuoteLinkPage() {
             </div>
           </div>
           <div className="text-right">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">Quote Total</div>
+            <div className="text-xs text-slate-400">Quote Total</div>
             <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums">{formatMoney(data.total)}</div>
           </div>
         </div>
 
         <table className="w-full text-left">
-          <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500">
             <tr>
               <th className="px-3 py-2.5">#</th>
               <th className="px-3 py-2.5">SKU</th>

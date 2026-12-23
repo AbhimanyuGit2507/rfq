@@ -291,7 +291,8 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
   return out;
 }
 
-const BLOCKING_WITHOUT_APPROVAL = new Set([
+/** Problems that stop a quote until someone fixes them. A manager cannot approve past these. */
+export const BLOCKING_CODES: ReadonlySet<string> = new Set([
   'CUSTOMER_UNKNOWN',
   'NO_PRICE',
   'UOM_UNKNOWN',
@@ -313,7 +314,7 @@ export function classifySubmission(exceptions: RuleException[]): {
   blockingCodes: string[];
 } {
   const unresolvedCritical = exceptions.filter((e) => e.severity === 'critical');
-  const blocking = unresolvedCritical.filter((e) => BLOCKING_WITHOUT_APPROVAL.has(e.code));
+  const blocking = unresolvedCritical.filter((e) => BLOCKING_CODES.has(e.code));
   const managerOnly = unresolvedCritical.filter((e) => REQUIRES_MANAGER_APPROVAL.has(e.code));
   return {
     canSubmit: blocking.length === 0,

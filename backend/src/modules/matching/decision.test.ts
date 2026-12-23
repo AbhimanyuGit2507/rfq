@@ -49,6 +49,11 @@ describe('decideFromSearch', () => {
     expect(d.reason).toContain('buyer asked for length 1.5, item is 1');
   });
 
+  it('offers the nearest size first when nothing fits', () => {
+    const d = run('1/2-13 x 2-1/4 304 hex bolt', ['Hex Bolt 1/2-13 x 3/4 304', 'Hex Bolt 1/2-13 x 3 304', 'Hex Bolt 1/2-13 x 2 304']);
+    expect(d.alternatives[0]!.catalogItemId).toBe('Hex Bolt 1/2-13 x 2 304');
+  });
+
   it('does not match on too little information, or on nothing', () => {
     expect(run('hex bolt', ['Hex Bolt']).decision).toBe('needs_choice');
     expect(run('widget', []).decision).toBe('no_match');

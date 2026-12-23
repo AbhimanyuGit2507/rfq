@@ -15,6 +15,19 @@ export function formatMoney(val: string | number | null | undefined, currency = 
   }).format(num);
 }
 
+/** A price per unit, in full: fasteners sell for fractions of a cent, and $0.04 is not $0.0375. */
+export function formatUnitPrice(val: string | null | undefined, currency = 'USD'): string {
+  if (val === null || val === undefined || val === '') return '—';
+  const num = Number(val);
+  if (!Number.isFinite(num)) return val;
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  }).format(num);
+}
+
 export function formatQty(val: string | number | null | undefined): string {
   if (val === null || val === undefined || val === '') return '—';
   const s = String(val);

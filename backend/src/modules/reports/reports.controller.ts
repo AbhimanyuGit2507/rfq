@@ -64,7 +64,8 @@ export class ReportsController {
         (acc, v) => acc + v.lines.filter((l) => l.match_stage !== 'MANUAL').length,
         0,
       );
-      const lineAccuracy = totalLines > 0 ? Number((nonManualLines / totalLines).toFixed(4)) : 1;
+      // The share of lines the rep left as drafted. It is not accuracy: a wrong line nobody noticed counts too.
+      const untouchedLineShare = totalLines > 0 ? Number((nonManualLines / totalLines).toFixed(4)) : null;
 
       const exceptionCounts: Record<string, number> = {};
       for (const e of exceptions) {
@@ -78,7 +79,7 @@ export class ReportsController {
         approvedOrSentCount: versions.length,
         medianTimeToDraftMins: Number(medianDraftMins.toFixed(2)),
         winRate,
-        lineAccuracy,
+        untouchedLineShare,
         totalSentValue: totalSentValue.toFixed(2),
         avgBlendedMargin: avgMargin,
         exceptionCounts,
@@ -101,7 +102,7 @@ export class ReportsController {
         `approvedOrSentCount,${esc(data.approvedOrSentCount)}`,
         `medianTimeToDraftMins,${esc(data.medianTimeToDraftMins)}`,
         `winRate,${esc(data.winRate)}`,
-        `lineAccuracy,${esc(data.lineAccuracy)}`,
+        `untouchedLineShare,${esc(data.untouchedLineShare)}`,
         `totalSentValue,${esc(data.totalSentValue)}`,
         `avgBlendedMargin,${esc(data.avgBlendedMargin)}`,
         `llmCostUsd,${esc(data.llmCostUsd)}`,

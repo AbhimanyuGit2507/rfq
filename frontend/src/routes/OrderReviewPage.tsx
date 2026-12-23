@@ -1,0 +1,299 @@
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useParams } from 'react-router-dom';
+import { apiFetch, ApiError } from '../api/client';
+import { HexMark } from '../components/HexMark';
+import { PageHeader, StatusBadge, useToast } from '../components/ui';
+import { type ErpWriteResult, finishErpWrite } from '../lib/erp';
+import { formatQty, formatUnitPrice } from '../lib/format';
+import { CatalogDialog } from './workbench/dialogs';
+import type { Suggestion } from './workbench/types';
+
+interface Difference {
+  id: string;
+  kind: string;
+  severity: string;
+  message: string;
+  resolved_at: string | null;
+  resolution: string | null;
+  data?: { needsChoice?: boolean; alternatives?: Suggestion[] } | null;
+}
+
+interface Order {
+  id: string;
+  buyer_po_number: string | null;
+  status: string;
+  customer_id: string | null;
+  linkedQuote: { id: string; quote_number: string; rfq_id: string | null } | null;
+  lines: Array<{ id: string; line_no: number; raw_text: string; qty: string | null; uom: string | null; unit_price: string | null }>;
+  differences: Difference[];
+}
+
+const RESOLVED: Record<string, string> = {
+  accept_po: 'Following the order',
+  keep_quote: 'Keeping the quote',
+  remove_line: 'Line removed',
+  choose_item: 'Item chosen',
+  waive: 'Ignored',
+};
+
+/** The answers that make sense for each kind of difference. */
+function answersFor(d: Difference): Array<{ resolution: string; label: string }> {
+  if (d.data?.needsChoice) return [{ resolution: 'remove_line', label: 'Remove line' }];
+  if (d.kind === 'NEW_LINE') {
+    return [
+      { resolution: 'accept_po', label: 'Add it to the order' },
+      { resolution: 'remove_line', label: 'Remove line' },
+    ];
+  }
+  if (d.kind.startsWith('PRICE_')) {
+    return [
+      { resolution: 'keep_quote', label: 'Keep our price' },
+      { resolution: 'accept_po', label: 'Accept their price' },
+    ];
+  }
+  if (d.kind === 'QTY_CHANGED') return [{ resolution: 'accept_po', label: 'Use the ordered quantity' }];
+  if (d.kind === 'SHIP_TO_CHANGED') {
+    return [
+      { resolution: 'accept_po', label: 'Ship to the new address' },
+      { resolution: 'keep_quote', label: 'Keep the quoted address' },
+    ];
+  }
+  if (d.kind === 'QUOTE_EXPIRED') return [{ resolution: 'accept_po', label: 'Honor the quote anyway' }];
+  return [{ resolution: 'accept_po', label: 'Go with the order' }];
+}
+
+export function OrderReviewPage() {
+  const { id } = useParams<{ id: string }>();
+  const qc = useQueryClient();
+  const { notify } = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [searching, setSearching] = useState<string | null>(null);
+
+  const { data } = useQuery({ queryKey: ['order', id], queryFn: () => apiFetch<Order>(`/v1/orders/${id}`) });
+  const unlinked = Boolean(data && !data.linkedQuote && data.status !== 'written');
+  const { data: sent } = useQuery({
+    queryKey: ['rfqs', 'sent', ''],
+    queryFn: () =>
+      apiFetch<{ items: Array<{ quotationId: string | null; quoteNumber: string | null; customerName: string | null; subject: string | null }> }>(
+        '/v1/rfqs?tab=sent',
+      ),
+    enabled: unlinked,
+  });
+
+  if (!data) return <p className="p-6 text-slate-600">Opening the order…</p>;
+
+  const post = async (path: string, body?: object) => {
+    setBusy(true);
+    setError(null);
+    try {
+      return await apiFetch<ErpWriteResult>(`/v1/orders/${id}/${path}`, {
+        method: 'POST',
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not reach the server. Nothing was changed.');
+      return null;
+    } finally {
+      setBusy(false);
+      void qc.invalidateQueries({ queryKey: ['order', id] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+    }
+  };
+
+  const open = data.differences.filter((d) => !d.resolved_at);
+  const mustSettle = open.filter((d) => d.severity === 'critical').length;
+  const done = data.differences.filter((d) => d.resolved_at);
+
+  return (
+    <div className="min-h-full pb-10">
+      <PageHeader
+        title={`Purchase order ${data.buyer_po_number ?? 'without a number'}`}
+        actions={
+          <>
+            <StatusBadge value={data.status} />
+            {data.linkedQuote && (
+              <Link to={`/quote/${data.linkedQuote.id}/preview`} className="btn">
+                Open quote {data.linkedQuote.quote_number}
+              </Link>
+            )}
+            {data.status === 'pending_review' && (
+              <button
+                type="button"
+                disabled={busy || mustSettle > 0}
+                onClick={() => void post('approve').then((r) => r && notify('success', 'Order approved'))}
+                className="btn btn-primary"
+              >
+                {mustSettle > 0 ? `Settle ${mustSettle} to approve` : 'Approve order'}
+              </button>
+            )}
+            {data.status === 'approved' && (
+              <button
+                type="button"
+                disabled={busy || unlinked}
+                onClick={() =>
+                  void post('write').then((r) => {
+                    if (!r) return;
+                    const { kind, message } = finishErpWrite('Sales order', r);
+                    notify(kind, message);
+                  })
+                }
+                className="btn btn-primary"
+              >
+                Create the sales order
+              </button>
+            )}
+          </>
+        }
+      />
+
+      <div className="max-w-5xl space-y-6 px-6">
+        {error && (
+          <p role="alert" className="rounded-lg bg-red-50 px-4 py-2.5 text-sm font-medium text-red-800">
+            {error}
+          </p>
+        )}
+
+        {unlinked && (
+          <section className="rounded-xl bg-amber-200 p-4">
+            <h2 className="font-semibold">Which quote does this order answer?</h2>
+            <p className="mb-2 text-sm">Without a quote there are no agreed prices to check it against.</p>
+            <select
+              aria-label="Quote this order answers"
+              className="field max-w-md"
+              value=""
+              disabled={busy}
+              onChange={(e) => void post('link', { quotationId: e.target.value })}
+            >
+              <option value="" disabled>
+                Choose a sent quote
+              </option>
+              {sent?.items
+                .filter((q) => q.quotationId)
+                .map((q) => (
+                  <option key={q.quotationId} value={q.quotationId!}>
+                    {q.quoteNumber}, {q.customerName ?? q.subject}
+                  </option>
+                ))}
+            </select>
+          </section>
+        )}
+
+        {open.length > 0 && (
+          <section aria-labelledby="diff-heading">
+            <h2 id="diff-heading" className="mb-2 text-lg font-semibold">
+              {open.length === 1 ? 'One difference from the quote' : `${open.length} differences from the quote`}
+            </h2>
+            <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+              {open.map((d) => (
+                <li key={d.id} className="flex items-start gap-3 px-4 py-3">
+                  <HexMark state={d.severity === 'critical' ? 'open' : 'settled'} className="mt-0.5 h-5 w-5" />
+                  <div className="min-w-0 flex-1">
+                    <p>{d.message}</p>
+                    {d.data?.needsChoice && (
+                      <ul className="mt-2 divide-y divide-slate-200 border-y border-slate-200">
+                        {d.data.alternatives?.map((a) => (
+                          <li key={a.catalogItemId} className="flex items-center justify-between gap-4 py-2 text-sm">
+                            <span className="min-w-0">
+                              <span className="block font-semibold">{a.sku}</span>
+                              <span className="block truncate text-xs text-slate-600">{a.name}</span>
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="btn btn-quiet"
+                              onClick={() => void post('resolve', { diffId: d.id, catalogItemId: a.catalogItemId })}
+                            >
+                              Use
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {data.status === 'pending_review' && (
+                      <div className="-ml-3 mt-1 flex flex-wrap">
+                        {d.data?.needsChoice && (
+                          <button type="button" className="btn btn-quiet" onClick={() => setSearching(d.id)}>
+                            Search the catalog
+                          </button>
+                        )}
+                        {answersFor(d).map((a) => (
+                          <button
+                            key={a.resolution}
+                            type="button"
+                            disabled={busy}
+                            className="btn btn-quiet"
+                            onClick={() => void post('resolve', { diffId: d.id, resolution: a.resolution })}
+                          >
+                            {a.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {data.linkedQuote && data.differences.length === 0 && (
+          <p className="flex items-center gap-2 font-medium text-emerald-700">
+            <HexMark state="settled" className="h-5 w-5" /> The order agrees with quote {data.linkedQuote.quote_number}.
+          </p>
+        )}
+
+        <section aria-labelledby="order-lines">
+          <h2 id="order-lines" className="mb-2 text-lg font-semibold">
+            What they ordered
+          </h2>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full text-left text-sm">
+              <tbody className="divide-y divide-slate-200">
+                {data.lines.map((l) => (
+                  <tr key={l.id}>
+                    <td className="w-10 px-4 py-2.5 text-slate-500 tabular-nums">{l.line_no}</td>
+                    <td className="px-2 py-2.5">{l.raw_text}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
+                      {l.qty ? formatQty(l.qty) : 'No quantity'} {l.uom ?? ''}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
+                      {l.unit_price ? formatUnitPrice(l.unit_price) : 'No price'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {done.length > 0 && (
+          <section aria-labelledby="settled-diffs">
+            <h2 id="settled-diffs" className="mb-2 text-lg font-semibold">
+              Settled
+            </h2>
+            <ul className="space-y-1 text-sm">
+              {done.map((d) => (
+                <li key={d.id} className="text-slate-600">
+                  {d.message}. <span className="font-medium text-slate-900">{RESOLVED[d.resolution ?? ''] ?? d.resolution}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
+
+      {searching && (
+        <CatalogDialog
+          line={null}
+          onClose={() => setSearching(null)}
+          onPick={(item) => {
+            const diffId = searching;
+            setSearching(null);
+            void post('resolve', { diffId, catalogItemId: item.id });
+          }}
+        />
+      )}
+    </div>
+  );
+}

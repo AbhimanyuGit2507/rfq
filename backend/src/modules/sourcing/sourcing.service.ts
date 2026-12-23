@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { dec, roundHalfUp } from '@cd/pricing';
+import { dec } from '@cd/pricing';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { LlmService } from '../llm/llm.service.js';

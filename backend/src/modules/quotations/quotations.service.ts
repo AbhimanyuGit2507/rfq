@@ -726,7 +726,7 @@ export class QuotationsService {
     patch: {
       qty?: string;
       uom?: string;
-      unitPrice?: string;
+      unitPrice?: string | null;
       manualPriceReason?: string;
       note?: string | null;
     };
@@ -746,7 +746,8 @@ export class QuotationsService {
         data: {
           ...(params.patch.qty !== undefined ? { requested_qty: params.patch.qty } : {}),
           ...(params.patch.uom !== undefined ? { requested_uom: params.patch.uom } : {}),
-          ...(params.patch.unitPrice !== undefined
+          ...(params.patch.unitPrice === null ? { price_source: 'CATALOG_BASE' } : {}),
+          ...(typeof params.patch.unitPrice === 'string'
             ? {
                 unit_price: params.patch.unitPrice,
                 price_source: 'MANUAL',

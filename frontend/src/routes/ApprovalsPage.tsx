@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, ExternalLink, XCircle } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
-import { EmptyState, PageHeader, StatCard, useToast } from '../components/ui';
+import { HexMark } from '../components/HexMark';
+import { EmptyState, PageHeader, useToast } from '../components/ui';
 import { formatMoney, formatPct } from '../lib/format';
 
 export function ApprovalsPage() {
@@ -25,14 +26,13 @@ export function ApprovalsPage() {
           blendedMargin: string | null;
           total: string | null;
           criticalCount: number;
-          warningCount: number;
+          reasons: string[];
           subject: string | null;
         }>;
       }>('/v1/rfqs?tab=awaiting_approval'),
   });
 
   const items = data?.items ?? [];
-  const totalExposure = items.reduce((acc, i) => acc + Number(i.total ?? 0), 0);
 
   const decide = async (quotationId: string, rowVersion: number, action: 'approve' | 'reject') => {
     setBusyId(quotationId);
@@ -41,10 +41,10 @@ export function ApprovalsPage() {
         method: 'POST',
         body: JSON.stringify({ rowVersion, note: notes[quotationId] ?? '' }),
       });
-      notify('success', action === 'approve' ? 'Quote approved for sending' : 'Quote returned to draft');
+      notify('success', action === 'approve' ? 'Quote approved' : 'Sent back to the rep');
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'Decision failed');
+      notify('error', err instanceof ApiError ? err.message : 'The decision was not saved. Try again.');
     } finally {
       setBusyId(null);
     }
@@ -52,95 +52,67 @@ export function ApprovalsPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader
-        title="Manager Approvals Queue"
-        subtitle="Review quotes flagged for margin-floor breaches, credit limits, or low match confidence"
-      />
+      <PageHeader title="Approvals" subtitle="Quotes a rep finished that go below your margin, over a credit limit, or offer something other than what was asked for." />
 
-      <div className="space-y-5 p-6">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <StatCard label="Pending Decisions" value={items.length} tone={items.length > 0 ? 'warning' : 'success'} />
-          <StatCard label="Total Value Pending" value={formatMoney(totalExposure.toFixed(2))} />
-          <StatCard
-            label="Critical Alerts"
-            value={items.reduce((acc, i) => acc + i.criticalCount, 0)}
-            hint="Margin / credit policy violations"
-          />
-        </div>
-
+      <div className="px-6 pb-10">
         {isLoading ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-400">
-            Loading approvals...
-          </div>
+          <p className="text-slate-600">Loading…</p>
         ) : items.length === 0 ? (
-          <EmptyState
-            icon={CheckCircle2}
-            title="All caught up"
-            description="There are no quotes waiting for manager exception approval right now."
-          />
+          <EmptyState icon={CheckCircle2} title="Nothing waiting for you" />
         ) : (
-          <div className="space-y-3">
+          <ul className="space-y-3">
             {items.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:flex-row lg:items-center"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-sm font-semibold text-slate-900">{item.quoteNumber}</span>
-                    <span className="text-xs font-medium text-slate-700">
-                      {item.customerName ?? 'Unknown Customer'}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-md bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-inset ring-red-200">
-                      <AlertCircle className="h-3 w-3" /> {item.criticalCount} critical
-                    </span>
-                    {item.blendedMargin !== null && (
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-mono text-slate-700">
-                        Margin {formatPct(item.blendedMargin)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    {item.subject} · Total <strong className="font-mono text-slate-900">{formatMoney(item.total)}</strong>
-                  </div>
-                  <Link
-                    to={`/rfq/${item.id}`}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"
-                  >
-                    Inspect full workbench <ExternalLink className="h-3 w-3" />
+              <li key={item.id} className="rounded-xl border border-slate-200 bg-white p-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-6">
+                  <Link to={`/rfq/${item.id}`} className="font-semibold text-blue-700 hover:underline">
+                    {item.subject || item.quoteNumber}
                   </Link>
+                  <span className="tabular-nums">
+                    <span className="font-semibold">{formatMoney(item.total)}</span>
+                    {item.blendedMargin !== null && <span className="text-slate-600">, {formatPct(item.blendedMargin)} margin</span>}
+                  </span>
                 </div>
-
+                <div className="text-sm text-slate-600">
+                  {item.customerName ?? 'Customer not chosen'}, {item.quoteNumber}
+                </div>
+                <ul className="mt-3 space-y-1.5">
+                  {item.reasons.map((reason) => (
+                    <li key={reason} className="flex items-start gap-2 text-sm">
+                      <HexMark state="manager" className="mt-0.5 h-4 w-4" />
+                      {reason}
+                    </li>
+                  ))}
+                </ul>
                 {item.quotationId && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
                     <input
-                      type="text"
-                      placeholder="Approval or rejection note..."
+                      aria-label={`Note on ${item.quoteNumber}`}
+                      placeholder="Note to the rep (optional)"
                       value={notes[item.quotationId] ?? ''}
                       onChange={(e) => setNotes((p) => ({ ...p, [item.quotationId!]: e.target.value }))}
-                      className="w-56 rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+                      className="field max-w-sm flex-1 py-1.5"
                     />
                     <button
                       type="button"
                       disabled={busyId === item.quotationId}
                       onClick={() => void decide(item.quotationId!, item.rowVersion, 'approve')}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      className="btn btn-primary"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                      Approve quote
                     </button>
                     <button
                       type="button"
                       disabled={busyId === item.quotationId}
                       onClick={() => void decide(item.quotationId!, item.rowVersion, 'reject')}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                      className="btn"
                     >
-                      <XCircle className="h-3.5 w-3.5" /> Reject
+                      Send back
                     </button>
                   </div>
                 )}
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
       </div>
     </div>

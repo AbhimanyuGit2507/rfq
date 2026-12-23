@@ -44,6 +44,16 @@ export function describeEvidence(e: Evidence): string {
   }
 }
 
+/** How far off the sizes are, so 2 comes before 3/4 when the buyer asked for 2-1/4. */
+function distance(c: DecisionCandidate): number {
+  return c.evidence
+    .filter((e) => e.state === 'conflict')
+    .reduce((sum, e) => {
+      const gap = Math.abs(Number(e.requested) - Number(e.item));
+      return sum + (Number.isFinite(gap) ? gap / Math.max(Number(e.requested), 0.01) : 1);
+    }, 0);
+}
+
 /** Open questions about a candidate. A finish the buyer did not mention is shown but does not hold up a match. */
 function openQuestions(evidence: readonly Evidence[]): Evidence[] {
   return evidence.filter(
@@ -72,7 +82,7 @@ export function decideFromSearch(ordered: DecisionCandidate[], rejectedByReview:
 
   if (viable.length === 0) {
     const closest = [...ordered]
-      .sort((a, b) => a.conflicts.length - b.conflicts.length)
+      .sort((a, b) => a.conflicts.length - b.conflicts.length || distance(a) - distance(b))
       .slice(0, 3);
     return {
       decision: 'no_match',
