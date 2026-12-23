@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel
+
+from .auth import verify_internal_key
+from .parsers.pdf_parser import (
+    extract_ocr_layout_boxes,
+    normalise_image_to_png,
+    parse_pdf,
+    render_pdf_page_png,
+)
+from .parsers.spreadsheet import parse_csv, parse_xls, parse_xlsx
+from .pdf.renderer import render_quote_pdf_bytes
+
+MAX_FILE_BYTES = 40 * 1024 * 1024  # 40 MB (§12.1)
+
+app = FastAPI(title="cd-sidecar", version="0.1.0")
+
+
+class ParseRequest(BaseModel):
+    attachmentId: str
+    url: str
+    filename: str
+    mimeType: str
+
+
+class RenderPagesRequest(BaseModel):
+    url: str
+    pages: list[int]
+    dpi: int = 200
+    uploadUrls: dict[str, str] | None = None
+
+
+class OcrRequest(BaseModel):
+    url: str
+    pages: list[int] = [1]
+
+
+class RenderQuotePdfRequest(BaseModel):
+    model: dict[str, Any]
+    uploadUrl: str | None = None
+
+
+@app.get("/healthz")
+def healthz() -> dict[str, str]:
+    return {"status": "ok", "service": "sidecar", "version": "0.1.0"}
+
+
+async def _fetch_bytes(url: str) -> bytes:
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.get(url)
+        resp.raise_for_status()
+        data = resp.content
+        if len(data) > MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail="Attachment exceeds 40 MB limit")
+        return data
+
+
+@app.post("/v1/parse", dependencies=[Depends(verify_internal_key)])
+async def parse_attachment(req: ParseRequest) -> dict[str, Any]:
+    data = await _fetch_bytes(req.url)
+    ext = Path(req.filename).suffix.lower()
+    mime = req.mimeType.lower()
+
+    if ext == ".xlsx" or "spreadsheetml" in mime:
+        return parse_xlsx(req.attachmentId, data)
+    if ext == ".xls" or mime == "application/vnd.ms-excel":
+        return parse_xls(req.attachmentId, data)
+    if ext == ".csv" or "csv" in mime:
+        return parse_csv(req.attachmentId, data)
+    if ext == ".pdf" or mime == "application/pdf":
+        return parse_pdf(req.attachmentId, data)
+    if ext in {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".webp", ".bmp"} or mime.startswith("image/"):
+        return {
+            "attachmentId": req.attachmentId,
+            "kind": "image",
+            "tables": [],
+            "textBlocks": [],
+            "scanPages": [{"page": 1, "imageKey": ""}],
+            "warnings": [],
+        }
+
+    return {
+        "attachmentId": req.attachmentId,
+        "kind": "other",
+        "tables": [],
+        "textBlocks": [],
+        "scanPages": [],
+        "warnings": [f"Unsupported attachment type: {req.mimeType}"],
+    }
+
+
+@app.post("/v1/render-pages", dependencies=[Depends(verify_internal_key)])
+async def render_pages(req: RenderPagesRequest) -> list[dict[str, Any]]:
+    data = await _fetch_bytes(req.url)
+    is_pdf = data[:4] == b"%PDF"
+    results: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        for p in req.pages:
+            png = render_pdf_page_png(data, p, req.dpi) if is_pdf else normalise_image_to_png(data)
+            upload_url = (req.uploadUrls or {}).get(str(p))
+            if upload_url:
+                put_resp = await client.put(upload_url, content=png, headers={"Content-Type": "image/png"})
+                put_resp.raise_for_status()
+                results.append({"page": p, "bytes": len(png)})
+            else:
+                results.append({"page": p, "bytes": len(png), "pngBase64": base64.b64encode(png).decode("ascii")})
+    return results
+
+
+@app.post("/v1/ocr", dependencies=[Depends(verify_internal_key)])
+async def ocr_layout(req: OcrRequest) -> dict[str, Any]:
+    data = await _fetch_bytes(req.url)
+    return {"blocks": extract_ocr_layout_boxes(data, req.pages)}
+
+
+@app.post("/v1/render/quote-pdf", dependencies=[Depends(verify_internal_key)])
+async def render_quote_pdf(req: RenderQuotePdfRequest) -> dict[str, Any]:
+    pdf_bytes, sha256, pages, template_ver = render_quote_pdf_bytes(req.model)
+    if req.uploadUrl:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            put_resp = await client.put(
+                req.uploadUrl, content=pdf_bytes, headers={"Content-Type": "application/pdf"}
+            )
+            put_resp.raise_for_status()
+        return {"sha256": sha256, "bytes": len(pdf_bytes), "pages": pages, "templateVersion": template_ver}
+    return {
+        "sha256": sha256,
+        "bytes": len(pdf_bytes),
+        "pages": pages,
+        "templateVersion": template_ver,
+        "pdfBase64": base64.b64encode(pdf_bytes).decode("ascii"),
+    }
+

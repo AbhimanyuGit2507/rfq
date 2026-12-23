@@ -1,0 +1,290 @@
+import crypto from 'node:crypto';
+import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import { CreateUserRequestSchema, UserRoleSchema } from '@cd/contracts';
+import { z } from 'zod';
+import { getConfig } from '../../common/config.js';
+import { AppError } from '../../common/errors.js';
+import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { AuditService } from '../audit/audit.service.js';
+import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
+import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { AuthService } from '../auth/auth.service.js';
+import { PlatformService } from '../platform/platform.service.js';
+import { TenancyService } from '../tenancy/tenancy.service.js';
+
+const PatchSettingsSchema = z.object({
+  verticalPack: z.string().optional(),
+  regionPack: z.enum(['us', 'ca', 'uk']).optional(),
+  branding: z.record(z.string(), z.unknown()).optional(),
+  quoteValidityDays: z.number().int().min(1).max(365).optional(),
+  defaultFreight: z.record(z.string(), z.unknown()).nullable().optional(),
+  repViewAll: z.boolean().optional(),
+  requireShipTo: z.boolean().optional(),
+  requireDueDate: z.boolean().optional(),
+  featureFlags: z.record(z.string(), z.boolean()).optional(),
+});
+
+const PatchThresholdsSchema = z.object({
+  items: z.array(
+    z.object({
+      key: z.string().min(1),
+      scope: z.enum(['tenant', 'category']).default('tenant'),
+      scopeRef: z.string().default(''),
+      value: z.string().min(1),
+    }),
+  ),
+});
+
+const PatchUserSchema = z.object({
+  name: z.string().min(1).optional(),
+  role: UserRoleSchema.optional(),
+  status: z.enum(['active', 'disabled']).optional(),
+});
+
+const CreateMailboxSchema = z.object({
+  displayAddress: z.string().email(),
+});
+
+@Controller('v1')
+export class SettingsController {
+  constructor(
+    private readonly tenancy: TenancyService,
+    private readonly platform: PlatformService,
+    private readonly auth: AuthService,
+    private readonly audit: AuditService,
+  ) {}
+
+  @Get('settings')
+  async getSettings(@CurrentSession() session: AuthenticatedSession) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      return tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
+    });
+  }
+
+  @Patch('settings')
+  @RequirePermission('thresholds:manage')
+  async patchSettings(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(PatchSettingsSchema)) body: z.infer<typeof PatchSettingsSchema>,
+  ) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const updated = await tx.tenantSettings.update({
+        where: { tenant_id: session.tenantId },
+        data: {
+          ...(body.verticalPack !== undefined ? { vertical_pack: body.verticalPack } : {}),
+          ...(body.regionPack !== undefined ? { region_pack: body.regionPack } : {}),
+          ...(body.branding !== undefined ? { branding: body.branding as object } : {}),
+          ...(body.quoteValidityDays !== undefined ? { quote_validity_days: body.quoteValidityDays } : {}),
+          ...(body.defaultFreight !== undefined ? { default_freight: body.defaultFreight as object } : {}),
+          ...(body.repViewAll !== undefined ? { rep_view_all: body.repViewAll } : {}),
+          ...(body.requireShipTo !== undefined ? { require_ship_to: body.requireShipTo } : {}),
+          ...(body.requireDueDate !== undefined ? { require_due_date: body.requireDueDate } : {}),
+          ...(body.featureFlags !== undefined ? { feature_flags: body.featureFlags as object } : {}),
+          updated_at: new Date(),
+        },
+      });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'settings.update',
+        entity: 'tenant_settings',
+        entityId: updated.id,
+        after: updated,
+      });
+      return updated;
+    });
+  }
+
+  @Get('thresholds')
+  async getThresholds(@CurrentSession() session: AuthenticatedSession) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      return { items: await tx.threshold.findMany({ orderBy: { key: 'asc' } }) };
+    });
+  }
+
+  @Patch('thresholds')
+  @RequirePermission('thresholds:manage')
+  async patchThresholds(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(PatchThresholdsSchema)) body: z.infer<typeof PatchThresholdsSchema>,
+  ) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      for (const item of body.items) {
+        await tx.threshold.upsert({
+          where: {
+            tenant_id_key_scope_scope_ref: {
+              tenant_id: session.tenantId,
+              key: item.key,
+              scope: item.scope,
+              scope_ref: item.scopeRef,
+            },
+          },
+          create: {
+            tenant_id: session.tenantId,
+            key: item.key,
+            scope: item.scope,
+            scope_ref: item.scopeRef,
+            value: item.value,
+          },
+          update: { value: item.value, updated_at: new Date() },
+        });
+      }
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'thresholds.update',
+        entity: 'thresholds',
+        entityId: session.tenantId,
+        after: body.items,
+      });
+      return { items: await tx.threshold.findMany({ orderBy: { key: 'asc' } }) };
+    });
+  }
+
+  @Get('users')
+  @RequirePermission('admin:users')
+  async listUsers(@CurrentSession() session: AuthenticatedSession) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      return { items: await tx.user.findMany({ orderBy: { created_at: 'asc' } }) };
+    });
+  }
+
+  @Post('users')
+  @RequirePermission('admin:users')
+  async createUser(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(CreateUserRequestSchema)) body: z.infer<typeof CreateUserRequestSchema>,
+  ) {
+    const userId = crypto.randomUUID();
+    const passHash = body.password ? await this.auth.hashPassword(body.password) : null;
+
+    const created = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const u = await tx.user.create({
+        data: {
+          id: userId,
+          tenant_id: session.tenantId,
+          name: body.name,
+          email: body.email.trim().toLowerCase(),
+          role: body.role,
+          status: passHash ? 'active' : 'invited',
+        },
+      });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'user.create',
+        entity: 'user',
+        entityId: u.id,
+        after: { email: u.email, role: u.role },
+      });
+      return u;
+    });
+
+    await this.platform.createIdentity(userId, session.tenantId, body.email, passHash);
+    return created;
+  }
+
+  @Patch('users/:id')
+  @RequirePermission('admin:users')
+  async patchUser(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(PatchUserSchema)) body: z.infer<typeof PatchUserSchema>,
+  ) {
+    const updated = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const existing = await tx.user.findUnique({ where: { id } });
+      if (!existing) throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
+      const u = await tx.user.update({
+        where: { id },
+        data: {
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.role !== undefined ? { role: body.role } : {}),
+          ...(body.status !== undefined ? { status: body.status } : {}),
+          updated_at: new Date(),
+        },
+      });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'user.update',
+        entity: 'user',
+        entityId: id,
+        before: existing,
+        after: u,
+      });
+      return u;
+    });
+    if (body.status !== undefined) {
+      await this.platform.setIdentityDisabled(id, body.status === 'disabled');
+    }
+    return updated;
+  }
+
+  @Get('mailboxes')
+  async listMailboxes(@CurrentSession() session: AuthenticatedSession) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      return { items: await tx.mailbox.findMany({ orderBy: { created_at: 'asc' } }) };
+    });
+  }
+
+  @Post('mailboxes')
+  @RequirePermission('admin:mailboxes')
+  async createMailbox(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(CreateMailboxSchema)) body: z.infer<typeof CreateMailboxSchema>,
+  ) {
+    const cfg = getConfig();
+    const tenantRows = await this.platform.listActiveTenants();
+    const t = tenantRows.find((r) => r.id === session.tenantId);
+    const slug = t?.slug ?? session.tenantId.slice(0, 8);
+    const rand6 = crypto.randomBytes(3).toString('hex');
+    const intakeAddress = `${slug}-${rand6}@${cfg.INTAKE_DOMAIN}`;
+    const mailboxId = crypto.randomUUID();
+
+    const mb = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const created = await tx.mailbox.create({
+        data: {
+          id: mailboxId,
+          tenant_id: session.tenantId,
+          kind: 'redirect',
+          display_address: body.displayAddress.toLowerCase(),
+          intake_address: intakeAddress,
+          status: 'active',
+        },
+      });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'mailbox.create',
+        entity: 'mailbox',
+        entityId: created.id,
+      });
+      return created;
+    });
+
+    await this.platform.registerIntakeRoute(intakeAddress, session.tenantId, mailboxId, true);
+    return mb;
+  }
+
+  @Post('mailboxes/:id/test')
+  @RequirePermission('admin:mailboxes')
+  async testMailbox(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const mb = await tx.mailbox.findUnique({ where: { id } });
+      if (!mb) throw new AppError('NOT_FOUND', 'Mailbox not found', HttpStatus.NOT_FOUND);
+      return {
+        mailboxId: mb.id,
+        intakeAddress: mb.intake_address,
+        status: mb.status,
+        lastMessageAt: mb.last_message_at,
+        redirectHealthy: mb.status === 'active',
+      };
+    });
+  }
+}
+

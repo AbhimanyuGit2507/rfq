@@ -1,0 +1,36 @@
+{
+  "name": "cd-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "packages/*",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "lint": "eslint packages backend/src frontend/src && npx depcruise backend/src packages --config .dependency-cruiser.cjs",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:unit": "vitest run packages/contracts packages/pricing packages/vertical-packs packages/connectors",
+    "db:migrate:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
+    "db:generate": "prisma generate --schema prisma/schema.prisma",
+    "db:drift-check": "node scripts/check-db-drift.mjs",
+    "local:up": "bash scripts/start-local.sh",
+    "local:down": "bash scripts/stop-local.sh"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "@types/node": "^22.13.10",
+    "dependency-cruiser": "^16.10.0",
+    "eslint": "^9.22.0",
+    "prettier": "^3.5.3",
+    "prisma": "^7.10.1",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^3.0.9"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

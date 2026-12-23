@@ -1,0 +1,879 @@
+import { describe, expect, it } from 'vitest';
+import fc from 'fast-check';
+import { ItemPricingData, LiveCommercialSnapshot, PricedLine } from '@cd/contracts';
+import {
+  classifySubmission,
+  computeLine,
+  computeTotals,
+  convertUnits,
+  dec,
+  evaluateRules,
+  PriceRuleInput,
+  resolvePrice,
+  ThresholdConfig,
+} from '../index.js';
+
+const boltItem: ItemPricingData = {
+  catalogItemId: '11111111-1111-1111-1111-111111111111',
+  erpItemId: 'ERP-BOLT-1',
+  sku: 'HB-050-13-200-304',
+  baseUom: 'EA',
+  conversions: [
+    { uom: 'EA', factor: '1', sellable: false },
+    { uom: 'BX', factor: '12', sellable: true },
+    { uom: 'CS', factor: '144', sellable: true },
+  ],
+  listPrice: '1.500000',
+  standardCost: '1.000000',
+  costUpdatedAt: '2026-12-01',
+  categoryCode: 'fasteners',
+  isActive: true,
+};
+
+const defaultThresholds: ThresholdConfig = {
+  confidenceGreen: 0.85,
+  marginFloor: '0.22',
+  categoryMarginFloors: {},
+  qtyAnomalyMultiplier: '3',
+  costStaleDays: 30,
+  volatileCategories: ['copper'],
+  requireShipTo: false,
+  requireDueDate: false,
+};
+
+describe('packages/pricing — §15.7 Test Vectors', () => {
+  it('1. Clean conversion: 24 EA -> 2 BX @ $18.00/BX = $36.00', () => {
+    const conv = convertUnits(boltItem, '24', 'EA');
+    expect(conv.sellQty).toBe('2');
+    expect(conv.sellUom).toBe('BX');
+    expect(conv.conversionFactor).toBe('12.000000');
+    expect(conv.exceptions.some((e) => e.code === 'UOM_CONVERSION_APPLIED')).toBe(true);
+
+    const price = resolvePrice(boltItem, null, conv.sellQty, conv.sellUom, null, [], '2026-12-16');
+    expect(price.unitPrice).toBe('18.000000');
+    const calc = computeLine(conv.sellQty, price.unitPrice, price.unitCost);
+    expect(calc.extendedPrice).toBe('36.00');
+  });
+
+  it('2. Broken pack: 18 EA -> 2 BX ($36.00) + BROKEN_PACK_WARNING', () => {
+    const conv = convertUnits(boltItem, '18', 'EA');
+    expect(conv.sellQty).toBe('2');
+    expect(conv.sellUom).toBe('BX');
+    const warn = conv.exceptions.find((e) => e.code === 'BROKEN_PACK_WARNING');
+    expect(warn).toBeDefined();
+    expect(warn?.data?.requested).toBe('18');
+    expect(warn?.data?.delivered).toBe('24');
+  });
+
+  it('3. Hundred unit: 5 C @ $12.00/C, base EA, C=100 sellable -> 5 C (500 EA), $60.00', () => {
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [
+        { uom: 'EA', factor: '1', sellable: false },
+        { uom: 'C', factor: '100', sellable: true },
+      ],
+      listPrice: '0.120000',
+    };
+    const conv = convertUnits(item, '5', 'C');
+    expect(conv.sellQty).toBe('5');
+    expect(conv.sellUom).toBe('C');
+    expect(conv.baseQty).toBe('500.0000');
+    const price = resolvePrice(item, null, conv.sellQty, conv.sellUom, null, [], '2026-12-16');
+    expect(price.unitPrice).toBe('12.000000');
+    expect(computeLine(conv.sellQty, price.unitPrice, null).extendedPrice).toBe('60.00');
+  });
+
+  it('4. Percent off list: list $40.00, 15% off -> $34.00', () => {
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [{ uom: 'EA', factor: '1', sellable: true }],
+      listPrice: '40.000000',
+    };
+    const rule: PriceRuleInput = {
+      id: 'R-12',
+      customerId: 'cust-1',
+      catalogItemId: item.catalogItemId,
+      categoryCode: null,
+      ruleType: 'PCT_OFF_LIST',
+      rulePayload: { pct: '15' },
+      priority: 100,
+      effectiveFrom: null,
+      effectiveTo: null,
+      source: 'ADMIN',
+    };
+    const res = resolvePrice(item, { id: 'cust-1', priceLevel: null }, '1', 'EA', null, [rule], '2026-12-16');
+    expect(res.unitPrice).toBe('34.000000');
+    expect(res.priceSource).toBe('LOCAL_RULE');
+  });
+
+  it('5. Cost plus: cost $8.00, +25% -> $10.00, margin 20.000000%', () => {
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [{ uom: 'EA', factor: '1', sellable: true }],
+      standardCost: '8.000000',
+      listPrice: '20.000000',
+    };
+    const rule: PriceRuleInput = {
+      id: 'R-CP',
+      customerId: 'cust-1',
+      catalogItemId: null,
+      categoryCode: null,
+      ruleType: 'COST_PLUS_PCT',
+      rulePayload: { pct: '25', cost_basis: 'standard' },
+      priority: 100,
+      effectiveFrom: null,
+      effectiveTo: null,
+      source: 'ADMIN',
+    };
+    const res = resolvePrice(item, { id: 'cust-1', priceLevel: null }, '1', 'EA', null, [rule], '2026-12-16');
+    expect(res.unitPrice).toBe('10.000000');
+    const calc = computeLine('1', res.unitPrice, res.unitCost);
+    expect(calc.margin).toBe('0.200000');
+  });
+
+  it('6. Quantity break: qty 250 EA, breaks 1->2.00, 100->1.80, 500->1.50 -> $1.80, $450.00', () => {
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [{ uom: 'EA', factor: '1', sellable: true }],
+    };
+    const rule: PriceRuleInput = {
+      id: 'R-QB',
+      customerId: null,
+      catalogItemId: item.catalogItemId,
+      categoryCode: null,
+      ruleType: 'QTY_BREAK',
+      rulePayload: {
+        uom: 'EA',
+        breaks: [
+          { min_qty: '1', unit_price: '2.00' },
+          { min_qty: '100', unit_price: '1.80' },
+          { min_qty: '500', unit_price: '1.50' },
+        ],
+      },
+      priority: 100,
+      effectiveFrom: null,
+      effectiveTo: null,
+      source: 'ERP_IMPORT',
+    };
+    const res = resolvePrice(item, null, '250', 'EA', null, [rule], '2026-12-16');
+    expect(res.unitPrice).toBe('1.800000');
+    expect(res.priceSource).toBe('CATALOG_TIER');
+    expect(computeLine('250', res.unitPrice, res.unitCost).extendedPrice).toBe('450.00');
+  });
+
+  it('7. Margin floor breach: price $10.00, cost $7.50, floor 30% -> margin 25%, MARGIN_FLOOR_BREACH', () => {
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [{ uom: 'EA', factor: '1', sellable: true }],
+    };
+    const calc = computeLine('1', '10.000000', '7.500000');
+    expect(calc.margin).toBe('0.250000');
+    const line: PricedLine = {
+      lineNo: 1,
+      catalogItemId: item.catalogItemId,
+      requestedQty: '1',
+      requestedUom: 'EA',
+      qty: '1',
+      uom: 'EA',
+      conversionFactor: '1.000000',
+      baseQty: '1.0000',
+      unitPrice: '10.000000',
+      priceSource: 'MANUAL',
+      priceSourceRef: null,
+      priceExplanation: 'Manual',
+      unitCost: '7.500000',
+      costSource: 'STANDARD_COST',
+      extendedPrice: calc.extendedPrice,
+      margin: calc.margin,
+      isFreight: false,
+    };
+    const quote = computeTotals([line], null);
+    const ex = evaluateRules({
+      quote,
+      lineContexts: [
+        {
+          line,
+          item,
+          matchConfidence: 0.99,
+          hasAttributeConflict: false,
+          sourceVia: 'table',
+          customerAvgQty: null,
+          customerOrderCount: 0,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+      ],
+      customer: { id: 'c1', creditLimit: null, openBalance: null, creditHold: false },
+      header: { shipTo: 'WH1', requestedDate: '2026-12-20' },
+      live: null,
+      thresholds: { ...defaultThresholds, marginFloor: '0.30' },
+      todayIso: '2026-12-16',
+    });
+    expect(ex.some((e) => e.code === 'MARGIN_FLOOR_BREACH' && e.severity === 'critical')).toBe(true);
+    expect(classifySubmission(ex).requiresManagerApproval).toBe(true);
+  });
+
+  it('8. Rounding: 3 @ $0.3333 -> $1.00', () => {
+    expect(computeLine('3', '0.3333', null).extendedPrice).toBe('1.00');
+  });
+
+  it('9. Credit check: limit 50k, bal 42k, openOrders 5k, quote 4k -> exposure 51k, CRITICAL_CREDIT_HOLD', () => {
+    const line: PricedLine = {
+      lineNo: 1,
+      catalogItemId: boltItem.catalogItemId,
+      requestedQty: '1',
+      requestedUom: 'BX',
+      qty: '1',
+      uom: 'BX',
+      conversionFactor: '12.000000',
+      baseQty: '12.0000',
+      unitPrice: '4000.000000',
+      priceSource: 'MANUAL',
+      priceSourceRef: null,
+      priceExplanation: 'Manual',
+      unitCost: '2000.000000',
+      costSource: 'STANDARD_COST',
+      extendedPrice: '4000.00',
+      margin: '0.500000',
+      isFreight: false,
+    };
+    const quote = computeTotals([line], null);
+    const ex = evaluateRules({
+      quote,
+      lineContexts: [
+        {
+          line,
+          item: boltItem,
+          matchConfidence: 0.99,
+          hasAttributeConflict: false,
+          sourceVia: 'table',
+          customerAvgQty: null,
+          customerOrderCount: 0,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+      ],
+      customer: { id: 'c1', creditLimit: '50000', openBalance: '42000', creditHold: false },
+      header: { shipTo: 'Main', requestedDate: null },
+      live: {
+        at: '2026-12-16T00:00:00Z',
+        live: true,
+        items: {},
+        customer: {
+          creditLimit: '50000',
+          openBalance: '42000',
+          openOrders: '5000',
+          creditHold: false,
+        },
+      },
+      thresholds: defaultThresholds,
+      todayIso: '2026-12-16',
+    });
+    const creditEx = ex.find((e) => e.code === 'CRITICAL_CREDIT_HOLD');
+    expect(creditEx).toBeDefined();
+    expect(creditEx?.data?.exposure).toBe('51000.00');
+  });
+
+  it('10. Quantity anomaly: avg 40 over 5 orders, req 400, multiplier 3 -> QTY_ANOMALY', () => {
+    const line: PricedLine = {
+      lineNo: 1,
+      catalogItemId: boltItem.catalogItemId,
+      requestedQty: '400',
+      requestedUom: 'EA',
+      qty: '400',
+      uom: 'EA',
+      conversionFactor: '1.000000',
+      baseQty: '400.0000',
+      unitPrice: '2.000000',
+      priceSource: 'CATALOG_BASE',
+      priceSourceRef: null,
+      priceExplanation: 'Catalog',
+      unitCost: '1.000000',
+      costSource: 'STANDARD_COST',
+      extendedPrice: '800.00',
+      margin: '0.500000',
+      isFreight: false,
+    };
+    const itemEa: ItemPricingData = { ...boltItem, conversions: [{ uom: 'EA', factor: '1', sellable: true }] };
+    const ex = evaluateRules({
+      quote: computeTotals([line], null),
+      lineContexts: [
+        {
+          line,
+          item: itemEa,
+          matchConfidence: 0.99,
+          hasAttributeConflict: false,
+          sourceVia: 'table',
+          customerAvgQty: '40',
+          customerOrderCount: 5,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+      ],
+      customer: { id: 'c1', creditLimit: null, openBalance: null, creditHold: false },
+      header: { shipTo: null, requestedDate: null },
+      live: null,
+      thresholds: defaultThresholds,
+      todayIso: '2026-12-16',
+    });
+    expect(ex.some((e) => e.code === 'QTY_ANOMALY')).toBe(true);
+  });
+
+  it('11. Ambiguous unit M on item with EA, BX only -> UOM_AMBIGUOUS', () => {
+    const conv = convertUnits(boltItem, '5', 'M');
+    expect(conv.exceptions.some((e) => e.code === 'UOM_AMBIGUOUS' && e.severity === 'critical')).toBe(true);
+  });
+
+  it('12. Live wins: live contract $9.10 vs local rule $9.50 -> $9.10 ERP_CONTRACT', () => {
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [{ uom: 'EA', factor: '1', sellable: true }],
+    };
+    const rule: PriceRuleInput = {
+      id: 'R-950',
+      customerId: 'c1',
+      catalogItemId: item.catalogItemId,
+      categoryCode: null,
+      ruleType: 'FIXED_PRICE',
+      rulePayload: { unit_price: '9.50', uom: 'EA' },
+      priority: 1,
+      effectiveFrom: null,
+      effectiveTo: null,
+      source: 'ADMIN',
+    };
+    const live: LiveCommercialSnapshot = {
+      at: '2026-12-16T00:00:00Z',
+      live: true,
+      items: {
+        'ERP-BOLT-1': {
+          erpItemId: 'ERP-BOLT-1',
+          unitPrice: '9.10',
+          priceUom: 'EA',
+          isActive: true,
+          validUoms: ['EA'],
+        },
+      },
+    };
+    const res = resolvePrice(item, { id: 'c1', priceLevel: null }, '1', 'EA', live, [rule], '2026-12-16');
+    expect(res.unitPrice).toBe('9.100000');
+    expect(res.priceSource).toBe('ERP_CONTRACT');
+  });
+
+  it('13. Expired rule (effective_to yesterday) -> ignored', () => {
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [{ uom: 'EA', factor: '1', sellable: true }],
+      listPrice: '20.000000',
+    };
+    const expiredRule: PriceRuleInput = {
+      id: 'R-EXP',
+      customerId: 'c1',
+      catalogItemId: item.catalogItemId,
+      categoryCode: null,
+      ruleType: 'FIXED_PRICE',
+      rulePayload: { unit_price: '5.00', uom: 'EA' },
+      priority: 1,
+      effectiveFrom: null,
+      effectiveTo: '2026-12-15',
+      source: 'ADMIN',
+    };
+    const res = resolvePrice(item, { id: 'c1', priceLevel: null }, '1', 'EA', null, [expiredRule], '2026-12-16');
+    expect(res.unitPrice).toBe('20.000000');
+    expect(res.priceSource).toBe('CATALOG_BASE');
+  });
+
+  it('14. Freight pct: subtotal $1,234.56, freight 5% -> $61.73, total $1,296.29', () => {
+    const line: PricedLine = {
+      lineNo: 1,
+      catalogItemId: boltItem.catalogItemId,
+      requestedQty: '1',
+      requestedUom: 'EA',
+      qty: '1',
+      uom: 'EA',
+      conversionFactor: '1.000000',
+      baseQty: '1.0000',
+      unitPrice: '1234.560000',
+      priceSource: 'MANUAL',
+      priceSourceRef: null,
+      priceExplanation: 'Manual',
+      unitCost: null,
+      costSource: null,
+      extendedPrice: '1234.56',
+      margin: null,
+      isFreight: false,
+    };
+    const quote = computeTotals([line], { mode: 'pct', value: '5', label: 'Freight' });
+    expect(quote.subtotal).toBe('1234.56');
+    expect(quote.freightAmount).toBe('61.73');
+    expect(quote.total).toBe('1296.29');
+  });
+});
+
+describe('packages/pricing — additional branch coverage & edge cases', () => {
+  it('handles null UOM (UOM_ASSUMED), unknown UOM, PRICE_LEVEL, customer category/wide/tenant rules, NO_PRICE, and all evaluateRules branches', () => {
+    const assumed = convertUnits(boltItem, '5', null);
+    expect(assumed.sellUom).toBe('EA');
+    expect(assumed.exceptions[0]?.code).toBe('UOM_ASSUMED');
+
+    const unknown = convertUnits(boltItem, '5', 'PALLET');
+    expect(unknown.exceptions[0]?.code).toBe('UOM_UNKNOWN');
+
+    const noPriceItem: ItemPricingData = {
+      ...boltItem,
+      listPrice: null,
+      standardCost: null,
+      isActive: false,
+      costUpdatedAt: '2026-01-01',
+      categoryCode: 'copper',
+      conversions: [{ uom: 'EA', factor: '1', sellable: true }],
+    };
+
+    const rules: PriceRuleInput[] = [
+      {
+        id: 'R-LVL',
+        customerId: null,
+        catalogItemId: null,
+        categoryCode: null,
+        ruleType: 'PRICE_LEVEL',
+        rulePayload: { level: 'Wholesale', pct: '-10' },
+        priority: 50,
+        effectiveFrom: '2026-01-01',
+        effectiveTo: '2027-01-01',
+        source: 'ADMIN',
+      },
+      {
+        id: 'R-CAT',
+        customerId: 'c2',
+        catalogItemId: null,
+        categoryCode: 'copper',
+        ruleType: 'PCT_OFF_LIST',
+        rulePayload: { pct: '10' },
+        priority: 10,
+        effectiveFrom: null,
+        effectiveTo: null,
+        source: 'ADMIN',
+      },
+      {
+        id: 'R-CUST',
+        customerId: 'c3',
+        catalogItemId: null,
+        categoryCode: null,
+        ruleType: 'FIXED_PRICE',
+        rulePayload: { unit_price: '4.00', uom: 'EA' },
+        priority: 20,
+        effectiveFrom: null,
+        effectiveTo: null,
+        source: 'ADMIN',
+      },
+    ];
+
+    const noPriceRes = resolvePrice(noPriceItem, { id: 'c1', priceLevel: null }, '2', 'EA', null, [], '2026-12-16');
+    expect(noPriceRes.priceSource).toBe('MANUAL');
+    expect(noPriceRes.exceptions.some((e) => e.code === 'NO_PRICE')).toBe(true);
+    expect(noPriceRes.exceptions.some((e) => e.code === 'NO_COST')).toBe(true);
+
+    const catRes = resolvePrice({ ...noPriceItem, listPrice: '10.00' }, { id: 'c2', priceLevel: null }, '2', 'EA', null, rules, '2026-12-16');
+    expect(catRes.unitPrice).toBe('9.000000');
+
+    const custRes = resolvePrice({ ...noPriceItem, listPrice: '10.00' }, { id: 'c3', priceLevel: null }, '2', 'EA', null, rules, '2026-12-16');
+    expect(custRes.unitPrice).toBe('4.000000');
+
+    const lvlRes = resolvePrice({ ...noPriceItem, listPrice: '10.00' }, { id: 'c4', priceLevel: 'Wholesale' }, '2', 'EA', null, rules, '2026-12-16');
+    expect(lvlRes.unitPrice).toBe('9.000000');
+
+    const liveCostRes = resolvePrice(
+      { ...noPriceItem, listPrice: '10.00' },
+      null,
+      '2',
+      'EA',
+      {
+        at: '2026-12-16T00:00:00Z',
+        live: true,
+        items: { 'ERP-BOLT-1': { erpItemId: 'ERP-BOLT-1', unitCost: '3.00', priceUom: 'EA', qtyAvailable: '1', isActive: false, validUoms: ['EA'] } },
+      },
+      [
+        {
+          id: 'R-LIVE-CP',
+          customerId: null,
+          catalogItemId: null,
+          categoryCode: null,
+          ruleType: 'COST_PLUS_PCT',
+          rulePayload: { pct: '50', cost_basis: 'live' },
+          priority: 1,
+          effectiveFrom: null,
+          effectiveTo: null,
+          source: 'ADMIN',
+        },
+      ],
+      '2026-12-16',
+    );
+    expect(liveCostRes.unitPrice).toBe('4.500000');
+
+    // Evaluate all remaining rule branches: CUSTOMER_UNKNOWN, MISSING_REQUIRED_FIELDS, SCAN_SOURCE, UNMATCHED_LINE, DUPLICATE_LINE, STALE_COST_ALERT, INSUFFICIENT_STOCK, MISSING_QTY, LOW_SKU_CONFIDENCE
+    const l1: PricedLine = {
+      lineNo: 1,
+      catalogItemId: noPriceItem.catalogItemId,
+      requestedQty: null,
+      requestedUom: 'EA',
+      qty: '10',
+      uom: 'EA',
+      conversionFactor: '1.000000',
+      baseQty: '10.0000',
+      unitPrice: '5.000000',
+      priceSource: 'MANUAL',
+      priceSourceRef: null,
+      priceExplanation: 'Manual',
+      unitCost: null,
+      costSource: null,
+      extendedPrice: '50.00',
+      margin: null,
+      isFreight: false,
+    };
+    const l2: PricedLine = { ...l1, lineNo: 2, catalogItemId: null, requestedQty: '1' };
+    const l3: PricedLine = { ...l1, lineNo: 3, requestedQty: '1' };
+    const freightLine: PricedLine = { ...l1, lineNo: 4, isFreight: true };
+
+    const quote = computeTotals([l1, l2, l3, freightLine], { mode: 'flat', value: '25.00', label: 'Freight' });
+    expect(quote.freightAmount).toBe('25.00');
+    expect(quote.blendedMargin).toBeNull();
+
+    const allEx = evaluateRules({
+      quote,
+      lineContexts: [
+        {
+          line: l1,
+          item: noPriceItem,
+          matchConfidence: 0.5,
+          hasAttributeConflict: true,
+          sourceVia: 'scan',
+          customerAvgQty: null,
+          customerOrderCount: 0,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+        {
+          line: l2,
+          item: null,
+          matchConfidence: 0,
+          hasAttributeConflict: false,
+          sourceVia: 'free_text',
+          customerAvgQty: null,
+          customerOrderCount: 0,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+        {
+          line: l3,
+          item: noPriceItem,
+          matchConfidence: 0.7,
+          hasAttributeConflict: false,
+          sourceVia: 'table',
+          customerAvgQty: null,
+          customerOrderCount: 0,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+        {
+          line: freightLine,
+          item: null,
+          matchConfidence: null,
+          hasAttributeConflict: false,
+          sourceVia: null,
+          customerAvgQty: null,
+          customerOrderCount: 0,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+      ],
+      customer: null,
+      header: { shipTo: null, requestedDate: null },
+      live: {
+        at: '2026-12-16T00:00:00Z',
+        live: true,
+        items: {
+          'ERP-BOLT-1': { erpItemId: 'ERP-BOLT-1', qtyAvailable: '1', isActive: false, validUoms: ['EA'] },
+        },
+      },
+      thresholds: { ...defaultThresholds, requireShipTo: true, requireDueDate: true },
+      todayIso: '2026-12-16',
+    });
+
+    const codes = new Set(allEx.map((e) => e.code));
+    expect(codes.has('CUSTOMER_UNKNOWN')).toBe(true);
+    expect(codes.has('MISSING_REQUIRED_FIELDS')).toBe(true);
+    expect(codes.has('SCAN_SOURCE')).toBe(true);
+    expect(codes.has('MISSING_QTY')).toBe(true);
+    expect(codes.has('UNMATCHED_LINE')).toBe(true);
+    expect(codes.has('DUPLICATE_LINE')).toBe(true);
+    expect(codes.has('ITEM_INACTIVE')).toBe(true);
+    expect(codes.has('LOW_SKU_CONFIDENCE')).toBe(true);
+    expect(codes.has('STALE_COST_ALERT')).toBe(true);
+    expect(codes.has('INSUFFICIENT_STOCK')).toBe(true);
+    expect(classifySubmission(allEx).canSubmit).toBe(false);
+  });
+
+  it('covers remaining unit, rule-sorting, cost, and date branches for 100% branch coverage', () => {
+    // baseUom missing from conversions -> auto-added sellable base; no sellable unit configured
+    const autoBase: ItemPricingData = {
+      ...boltItem,
+      baseUom: 'EA',
+      conversions: [{ uom: 'BX', factor: '12', sellable: false }],
+    };
+    expect(convertUnits(autoBase, '5', 'EA').sellUom).toBe('EA');
+
+    const noSellable: ItemPricingData = {
+      ...boltItem,
+      baseUom: 'EA',
+      conversions: [{ uom: 'EA', factor: '1', sellable: false }],
+    };
+    const noSellRes = convertUnits(noSellable, '2', 'EA');
+    expect(noSellRes.sellUom).toBe('EA');
+
+    // Rule sorting tiebreakers: priority, specificity, createdAt, effectiveFrom/To, invalid uom in rule
+    const item: ItemPricingData = {
+      ...boltItem,
+      conversions: [
+        { uom: 'EA', factor: '1', sellable: true },
+        { uom: 'BX', factor: '12', sellable: true },
+      ],
+      listPrice: '10.00',
+      standardCost: '5.00',
+    };
+    const multiRules: PriceRuleInput[] = [
+      {
+        id: 'R-FUTURE',
+        customerId: 'c1',
+        catalogItemId: item.catalogItemId,
+        categoryCode: null,
+        ruleType: 'FIXED_PRICE',
+        rulePayload: { unit_price: '1.00', uom: 'EA' },
+        priority: 1,
+        effectiveFrom: '2099-01-01',
+        effectiveTo: null,
+        source: 'ADMIN',
+      },
+      {
+        id: 'R-BAD-UOM',
+        customerId: 'c1',
+        catalogItemId: item.catalogItemId,
+        categoryCode: null,
+        ruleType: 'FIXED_PRICE',
+        rulePayload: { unit_price: '2.00', uom: 'PALLET' },
+        priority: 5,
+        effectiveFrom: null,
+        effectiveTo: null,
+        source: 'ADMIN',
+      },
+      {
+        id: 'R-OLD',
+        customerId: 'c1',
+        catalogItemId: null,
+        categoryCode: null,
+        ruleType: 'PCT_OFF_LIST',
+        rulePayload: { pct: '10' },
+        priority: 10,
+        effectiveFrom: null,
+        effectiveTo: null,
+        source: 'ADMIN',
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 'R-NEW',
+        customerId: 'c1',
+        catalogItemId: null,
+        categoryCode: null,
+        ruleType: 'PCT_OFF_LIST',
+        rulePayload: { pct: '20' },
+        priority: 10,
+        effectiveFrom: null,
+        effectiveTo: null,
+        source: 'ADMIN',
+        createdAt: '2026-06-01T00:00:00Z',
+      },
+      {
+        id: 'R-TENANT-CAT',
+        customerId: null,
+        catalogItemId: null,
+        categoryCode: 'fasteners',
+        ruleType: 'COST_PLUS_PCT',
+        rulePayload: { pct: '50', cost_basis: 'standard' },
+        priority: 10,
+        effectiveFrom: null,
+        effectiveTo: null,
+        source: 'ADMIN',
+      },
+      {
+        id: 'R-TENANT-ALL',
+        customerId: null,
+        catalogItemId: null,
+        categoryCode: null,
+        ruleType: 'PCT_OFF_LIST',
+        rulePayload: { pct: '5' },
+        priority: 10,
+        effectiveFrom: null,
+        effectiveTo: null,
+        source: 'ADMIN',
+      },
+    ];
+    // Newer customer-wide rule wins over older at same priority & specificity; bad UOM skipped
+    const rCust = resolvePrice(item, { id: 'c1', priceLevel: null }, '1', 'EA', null, multiRules, '2026-12-16');
+    expect(rCust.unitPrice).toBe('8.000000');
+
+    // Tenant specificity: category beats all-items at equal priority
+    const rTenant = resolvePrice(item, null, '1', 'EA', null, multiRules, '2026-12-16');
+    expect(rTenant.unitPrice).toBe('7.500000');
+
+    // Invalid QTY_BREAK uom returns null -> falls back to catalog base; break below min_qty falls back
+    const qbFallback = resolvePrice(
+      item,
+      null,
+      '1',
+      'EA',
+      {
+        at: '2026-12-16T00:00:00Z',
+        live: true,
+        items: { 'ERP-BOLT-1': { erpItemId: 'ERP-BOLT-1', unitCost: '4.00', isActive: true, validUoms: ['EA'] } },
+      },
+      [
+        {
+          id: 'R-QB-BAD',
+          customerId: null,
+          catalogItemId: item.catalogItemId,
+          categoryCode: null,
+          ruleType: 'QTY_BREAK',
+          rulePayload: { uom: 'EA', breaks: [{ min_qty: '100', unit_price: '1.00' }] },
+          priority: 1,
+          effectiveFrom: null,
+          effectiveTo: null,
+          source: 'ERP_IMPORT',
+        },
+      ],
+      '2026-12-16',
+    );
+    expect(qbFallback.priceSource).toBe('CATALOG_BASE');
+    expect(qbFallback.costSource).toBe('ERP_LIVE');
+
+    // Live cost with invalid priceUom falls back to standardCost
+    const badLiveUom = resolvePrice(
+      item,
+      null,
+      '1',
+      'EA',
+      {
+        at: '2026-12-16T00:00:00Z',
+        live: false,
+        items: { 'ERP-BOLT-1': { erpItemId: 'ERP-BOLT-1', unitCost: '4.00', priceUom: 'ZZZ', isActive: true, validUoms: ['EA'] } },
+      },
+      [],
+      '2026-12-16',
+    );
+    expect(badLiveUom.costSource).toBe('STANDARD_COST');
+
+    // Invalid date in stale cost check + requireDueDate only
+    const l1: PricedLine = {
+      lineNo: 1,
+      catalogItemId: item.catalogItemId,
+      requestedQty: '1',
+      requestedUom: 'EA',
+      qty: '1',
+      uom: 'EA',
+      conversionFactor: '1.000000',
+      baseQty: '1.0000',
+      unitPrice: '0.000000',
+      priceSource: 'MANUAL',
+      priceSourceRef: null,
+      priceExplanation: 'zero',
+      unitCost: null,
+      costSource: null,
+      extendedPrice: '0.00',
+      margin: null,
+      isFreight: false,
+    };
+    const exDue = evaluateRules({
+      quote: computeTotals([l1], null),
+      lineContexts: [
+        {
+          line: l1,
+          item: { ...item, categoryCode: 'copper', costUpdatedAt: 'not-a-date' },
+          matchConfidence: null,
+          hasAttributeConflict: false,
+          sourceVia: null,
+          customerAvgQty: null,
+          customerOrderCount: 0,
+          unitExceptions: [],
+          priceExceptions: [],
+        },
+      ],
+      customer: { id: 'c1', creditLimit: null, openBalance: null, creditHold: true },
+      header: { shipTo: 'WH1', requestedDate: null },
+      live: null,
+      thresholds: { ...defaultThresholds, requireShipTo: false, requireDueDate: true },
+      todayIso: '2026-12-16',
+    });
+    expect(exDue.some((e) => e.code === 'CRITICAL_CREDIT_HOLD')).toBe(true);
+    expect(exDue.some((e) => e.code === 'MISSING_REQUIRED_FIELDS')).toBe(true);
+  });
+});
+
+describe('packages/pricing — property tests (fast-check)', () => {
+  it('delivered base qty is always >= requested base qty', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 10000 }), fc.integer({ min: 2, max: 200 }), (qty, pack) => {
+        const item: ItemPricingData = {
+          ...boltItem,
+          conversions: [
+            { uom: 'EA', factor: '1', sellable: false },
+            { uom: 'BX', factor: String(pack), sellable: true },
+          ],
+        };
+        const res = convertUnits(item, String(qty), 'EA');
+        expect(dec(res.deliveredBaseQty).gte(dec(qty))).toBe(true);
+      }),
+    );
+  });
+
+  it('totals always equal sum of non-freight lines + freight and money fields are strings', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            qty: fc.integer({ min: 1, max: 500 }),
+            price: fc.integer({ min: 1, max: 10000 }),
+          }),
+          { minLength: 1, maxLength: 20 },
+        ),
+        (rows) => {
+          const lines: PricedLine[] = rows.map((r, i) => {
+            const unitPrice = (r.price / 100).toFixed(6);
+            const calc = computeLine(String(r.qty), unitPrice, null);
+            return {
+              lineNo: i + 1,
+              catalogItemId: boltItem.catalogItemId,
+              requestedQty: String(r.qty),
+              requestedUom: 'EA',
+              qty: String(r.qty),
+              uom: 'EA',
+              conversionFactor: '1.000000',
+              baseQty: `${r.qty}.0000`,
+              unitPrice,
+              priceSource: 'CATALOG_BASE',
+              priceSourceRef: null,
+              priceExplanation: 'test',
+              unitCost: null,
+              costSource: null,
+              extendedPrice: calc.extendedPrice,
+              margin: calc.margin,
+              isFreight: false,
+            };
+          });
+          const quote = computeTotals(lines, { mode: 'flat', value: '15.00', label: 'Freight' });
+          const expectedSum = lines.reduce((acc, l) => acc.plus(dec(l.extendedPrice)), dec(0));
+          expect(typeof quote.subtotal).toBe('string');
+          expect(typeof quote.total).toBe('string');
+          expect(quote.subtotal).toBe(expectedSum.toFixed(2));
+          expect(quote.total).toBe(expectedSum.plus(dec('15.00')).toFixed(2));
+        },
+      ),
+    );
+  });
+});

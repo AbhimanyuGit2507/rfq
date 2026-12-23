@@ -1,0 +1,197 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { getRegionPack } from '@cd/vertical-packs';
+import { AppError } from '../../common/errors.js';
+import { AuditService } from '../audit/audit.service.js';
+import { EventsGateway } from '../events/events.gateway.js';
+import { LlmService } from '../llm/llm.service.js';
+import { PlatformService } from '../platform/platform.service.js';
+import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
+
+function addBusinessDays(from: Date, businessDays: number): Date {
+  const d = new Date(from.getTime());
+  let remaining = businessDays;
+  while (remaining > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const day = d.getUTCDay();
+    if (day !== 0 && day !== 6) remaining--;
+  }
+  return d;
+}
+
+@Injectable()
+export class FollowupsService {
+  constructor(
+    private readonly tenancy: TenancyService,
+    private readonly platform: PlatformService,
+    private readonly llm: LlmService,
+    private readonly audit: AuditService,
+    private readonly events: EventsGateway,
+  ) {}
+
+  async scheduleForSentQuote(
+    tx: TenantTx,
+    tenantId: string,
+    quotationId: string,
+    steps = [3, 7, 14],
+  ): Promise<void> {
+    const now = new Date();
+    for (const stepDays of steps) {
+      const dueAt = addBusinessDays(now, stepDays);
+      await tx.followup.upsert({
+        where: {
+          tenant_id_quotation_id_step: {
+            tenant_id: tenantId,
+            quotation_id: quotationId,
+            step: stepDays,
+          },
+        },
+        create: {
+          tenant_id: tenantId,
+          quotation_id: quotationId,
+          step: stepDays,
+          due_at: dueAt,
+          status: 'scheduled',
+        },
+        update: {},
+      });
+    }
+  }
+
+  async cancelAllForQuotation(
+    tx: TenantTx,
+    quotationId: string,
+    reason: string,
+  ): Promise<void> {
+    await tx.followup.updateMany({
+      where: {
+        quotation_id: quotationId,
+        status: { in: ['scheduled', 'drafted'] },
+      },
+      data: {
+        status: 'cancelled',
+        cancelled_reason: reason,
+        updated_at: new Date(),
+      },
+    });
+  }
+
+  /** Processes due follow-ups across all active tenants (§19). */
+  async runTick(targetTenantId?: string): Promise<{ drafted: number }> {
+    const tenants = targetTenantId
+      ? [{ id: targetTenantId }]
+      : await this.platform.listActiveTenants();
+    let drafted = 0;
+
+    for (const t of tenants) {
+      const due = await this.tenancy.withTenant(t.id, async (tx) => {
+        return tx.followup.findMany({
+          where: { status: 'scheduled', due_at: { lte: new Date() } },
+          take: 50,
+        });
+      });
+
+      for (const f of due) {
+        const quote = await this.tenancy.withTenant(t.id, async (tx) => {
+          const current = await tx.followup.findUnique({ where: { id: f.id } });
+          if (!current || current.status !== 'scheduled') return null;
+          const q = await tx.quotation.findUnique({ where: { id: f.quotation_id } });
+          if (!q || q.outcome) return null;
+          const v = await tx.quoteVersion.findUnique({
+            where: {
+              tenant_id_quotation_id_version: {
+                tenant_id: t.id,
+                quotation_id: q.id,
+                version: q.current_version,
+              },
+            },
+          });
+          const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: t.id } });
+          return { q, v, currency: getRegionPack(settings?.region_pack).currency };
+        });
+
+        if (!quote || !quote.v) {
+          await this.tenancy.withTenant(t.id, (tx) =>
+            this.cancelAllForQuotation(tx, f.quotation_id, 'outcome_set'),
+          );
+          continue;
+        }
+
+        const hdr = (quote.v.header ?? {}) as Record<string, string | null>;
+        let opener = 'Following up on the quotation we sent recently.';
+        try {
+          const { output } = await this.llm.run<{ opener: string }>(
+            'draft_followup_opener',
+            { quoteNumber: quote.q.quote_number, customerName: hdr.customerName, stepDays: f.step },
+            { tenantId: t.id },
+          );
+          opener = output.opener;
+        } catch {
+          // Deterministic fallback opener
+        }
+
+        const subject = `Follow-up: Quote ${quote.q.quote_number}`;
+        const body = `Hi ${hdr.contactName ?? 'there'},\n\n${opener}\n\nQuote ${quote.q.quote_number} total: ${quote.currency} ${Number(quote.v.total ?? 0).toFixed(2)} (valid until ${hdr.validUntil ?? 'TBD'}).\n\nPlease let us know if we can help move this forward.`;
+
+        const wonRace = await this.tenancy.withTenant(t.id, async (tx) => {
+          const claimed = await tx.followup.updateMany({
+            where: { id: f.id, status: 'scheduled' },
+            data: {
+              status: 'drafted',
+              draft_subject: subject,
+              draft_body: body,
+              updated_at: new Date(),
+            },
+          });
+          if (claimed.count !== 1) return false;
+          await tx.notification.create({
+            data: {
+              tenant_id: t.id,
+              user_id: quote.q.owner_user_id,
+              kind: 'followup.due',
+              payload: { followupId: f.id, quotationId: quote.q.id, quoteNumber: quote.q.quote_number },
+            },
+          });
+          return true;
+        });
+        if (wonRace) {
+          this.events.emitToTenant(t.id, 'followup.due', { id: f.id });
+          drafted++;
+        }
+      }
+    }
+
+    return { drafted };
+  }
+
+  async updateStatus(
+    tenantId: string,
+    id: string,
+    userId: string,
+    action: 'skip' | 'cancel' | 'mark-sent',
+  ) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const f = await tx.followup.findUnique({ where: { id } });
+      if (!f) throw new AppError('NOT_FOUND', 'Follow-up not found', HttpStatus.NOT_FOUND);
+      const nextStatus = action === 'skip' ? 'skipped' : action === 'cancel' ? 'cancelled' : 'sent';
+      const updated = await tx.followup.update({
+        where: { id },
+        data: {
+          status: nextStatus,
+          ...(action === 'cancel' ? { cancelled_reason: 'manual_cancel' } : {}),
+          ...(action === 'mark-sent' ? { sent_at: new Date() } : {}),
+          updated_at: new Date(),
+        },
+      });
+      await this.audit.log(tx, {
+        tenantId,
+        actorType: 'user',
+        actorId: userId,
+        action: `followup.${nextStatus}`,
+        entity: 'followup',
+        entityId: id,
+      });
+      return updated;
+    });
+  }
+}
+

@@ -1,0 +1,53 @@
+id: pvf
+version: 1
+attributes:
+  - key: nominal_size
+    type: text
+    reliability: high
+  - key: schedule
+    type: enum
+    values: [sch40, sch80, sch160]
+    synonyms:
+      "40": sch40
+      "s40": sch40
+      "80": sch80
+      "s80": sch80
+    reliability: medium
+  - key: material
+    type: enum
+    values: [carbon_steel, stainless_304, stainless_316, brass, pvc, cpvc]
+    synonyms:
+      "cs": carbon_steel
+      "304": stainless_304
+      "316": stainless_316
+      "ss": stainless_304
+    reliability: high
+  - key: pressure_class
+    type: enum
+    values: ["150", "300", "600", "3000"]
+    reliability: medium
+extractors:
+  - name: nps_size
+    regex: '(?<nps>\d+/\d+|\d+(?:\.\d+)?)\s*(?:"|in|inch|nps)'
+    emits:
+      nominal_size: "NPS {nps}"
+  - name: dn_size
+    regex: '\bDN\s*(?<dn>\d+)\b'
+    emits:
+      nominal_size: "DN {dn}"
+noise_words: [please, need, asap, qty, the, for]
+abbreviations:
+  ss: stainless
+  bv: ball valve
+  flg: flange
+equivalences:
+  - ["DN 15", "NPS 1/2"]
+  - ["DN 20", "NPS 3/4"]
+  - ["DN 25", "NPS 1"]
+  - ["DN 50", "NPS 2"]
+uom_synonyms:
+  ea: EA
+  each: EA
+  ft: FT
+  lf: FT
+  stick: EA

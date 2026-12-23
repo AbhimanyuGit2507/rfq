@@ -1,0 +1,75 @@
+id: fasteners
+version: 1
+attributes:
+  - key: diameter
+    type: length
+    base_unit: in
+    tolerance: "0.001"
+    reliability: high
+  - key: thread_pitch
+    type: text
+    normalise: thread_pitch
+    reliability: high
+  - key: length
+    type: length
+    base_unit: in
+    tolerance: "0.001"
+    reliability: high
+  - key: material
+    type: enum
+    values: [steel, stainless_304, stainless_316, brass, aluminum, nylon]
+    synonyms:
+      "18-8": stainless_304
+      "304ss": stainless_304
+      "304": stainless_304
+      "ss304": stainless_304
+      "316": stainless_316
+      "ss316": stainless_316
+      "316ss": stainless_316
+      "ss": stainless_304
+    reliability: medium
+  - key: finish
+    type: enum
+    values: [plain, zinc, hot_dip_galvanized, black_oxide]
+    synonyms:
+      "galv": hot_dip_galvanized
+      "hdg": hot_dip_galvanized
+      "zn": zinc
+    reliability: low
+  - key: head
+    type: enum
+    values: [hex, socket, flat, button, pan, carriage]
+    synonyms:
+      "hx": hex
+      "shcs": socket
+    reliability: medium
+extractors:
+  - name: inch_thread
+    regex: '(?<dia>\d+/\d+|\d+(?:\.\d+)?)"?\s*-\s*(?<tpi>\d+)\s*[xX]\s*(?<len>\d+(?:\s+\d+/\d+|/\d+|\.\d+)?)"?'
+    emits:
+      diameter: "{dia} in"
+      thread_pitch: "{tpi} tpi"
+      length: "{len} in"
+  - name: metric_thread
+    regex: '\bM(?<dia>\d+(?:\.\d+)?)\s*[xX]\s*(?<pitch>\d+(?:\.\d+)?)\s*[xX]\s*(?<len>\d+(?:\.\d+)?)\b'
+    emits:
+      diameter: "{dia} mm"
+      thread_pitch: "{pitch} mm"
+      length: "{len} mm"
+noise_words: [please, need, asap, urgent, usual, qty, pcs, the, of, for]
+abbreviations:
+  ss: stainless
+  galv: galvanized
+  hx: hex
+  shcs: socket head cap screw
+equivalences: []
+uom_synonyms:
+  ea: EA
+  each: EA
+  pc: EA
+  pcs: EA
+  bx: BX
+  box: BX
+  cs: CS
+  case: CS
+

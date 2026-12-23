@@ -1,0 +1,44 @@
+id: electrical
+version: 1
+attributes:
+  - key: gauge
+    type: text
+    reliability: high
+  - key: voltage
+    type: text
+    reliability: high
+  - key: insulation
+    type: enum
+    values: [thhn, thwn, xhhw, nm_b, mc]
+    synonyms:
+      "thhn/thwn": thhn
+      "romex": nm_b
+    reliability: medium
+  - key: nema_rating
+    type: enum
+    values: [nema_1, nema_3r, nema_4, nema_4x, nema_12]
+    synonyms:
+      "3r": nema_3r
+      "4x": nema_4x
+    reliability: medium
+extractors:
+  - name: wire_gauge
+    regex: '\b(?<awg>\d+/\d+|\d+)\s*(?:AWG|THHN)\b'
+    emits:
+      gauge: "{awg} AWG"
+  - name: volts
+    regex: '\b(?<v>\d{2,4})\s*V(?:AC|DC)?\b'
+    emits:
+      voltage: "{v}V"
+noise_words: [please, need, qty, asap]
+abbreviations:
+  cond: conduit
+  emt: electrical metallic tubing
+equivalences: []
+uom_synonyms:
+  ft: FT
+  feet: FT
+  rl: RL
+  roll: RL
+  ea: EA
+

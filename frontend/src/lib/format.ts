@@ -1,0 +1,42 @@
+/**
+ * Safe decimal-string formatting helpers (§24.2).
+ * Client NEVER computes or rounds money in arithmetic; formats server-provided strings only.
+ */
+export function formatMoney(val: string | number | null | undefined, currency = 'USD'): string {
+  if (val === null || val === undefined || val === '') return '—';
+  const str = String(val);
+  const num = Number(str);
+  if (!Number.isFinite(num)) return str;
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+}
+
+export function formatQty(val: string | number | null | undefined): string {
+  if (val === null || val === undefined || val === '') return '—';
+  const s = String(val);
+  if (s.includes('.')) {
+    return s.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
+  }
+  return s;
+}
+
+export function formatPct(marginDecimal: string | number | null | undefined): string {
+  if (marginDecimal === null || marginDecimal === undefined || marginDecimal === '') return '—';
+  const n = Number(marginDecimal);
+  if (!Number.isFinite(n)) return '—';
+  return `${(n * 100).toFixed(1)}%`;
+}
+
+export function formatRelativeAge(isoDate: string): string {
+  const diffMs = Date.now() - Date.parse(isoDate);
+  const mins = Math.max(0, Math.floor(diffMs / 60_000));
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+

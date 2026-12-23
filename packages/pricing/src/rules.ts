@@ -1,0 +1,299 @@
+import {
+  ItemPricingData,
+  LiveCommercialSnapshot,
+  PricedLine,
+  PricedQuote,
+  RuleException,
+} from '@cd/contracts';
+import { dec } from './decimal.js';
+import { getUomFactor } from './units.js';
+
+export interface ThresholdConfig {
+  confidenceGreen: number;
+  marginFloor: string;
+  categoryMarginFloors: Record<string, string>;
+  qtyAnomalyMultiplier: string;
+  costStaleDays: number;
+  volatileCategories: string[];
+  requireShipTo: boolean;
+  requireDueDate: boolean;
+}
+
+export interface LineRuleContext {
+  line: PricedLine;
+  item: ItemPricingData | null;
+  matchConfidence: number | null;
+  hasAttributeConflict: boolean;
+  sourceVia: 'table' | 'free_text' | 'scan' | null;
+  customerAvgQty: string | null;
+  customerOrderCount: number;
+  unitExceptions: RuleException[];
+  priceExceptions: RuleException[];
+}
+
+export interface EvaluateRulesInput {
+  quote: PricedQuote;
+  lineContexts: LineRuleContext[];
+  customer: {
+    id: string;
+    creditLimit: string | null;
+    openBalance: string | null;
+    creditHold: boolean;
+  } | null;
+  header: {
+    shipTo: string | null;
+    requestedDate: string | null;
+  };
+  live: LiveCommercialSnapshot | null;
+  thresholds: ThresholdConfig;
+  todayIso: string;
+}
+
+function daysBetweenIso(earlierIso: string, laterIso: string): number {
+  const t1 = Date.parse(earlierIso.slice(0, 10));
+  const t2 = Date.parse(laterIso.slice(0, 10));
+  if (Number.isNaN(t1) || Number.isNaN(t2)) return 0;
+  return Math.floor((t2 - t1) / 86_400_000);
+}
+
+export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
+  const out: RuleException[] = [];
+  const { quote, lineContexts, customer, header, live, thresholds, todayIso } = input;
+
+  if (!customer) {
+    out.push({
+      code: 'CUSTOMER_UNKNOWN',
+      severity: 'critical',
+      message: 'Customer could not be identified; select customer before submitting',
+    });
+  }
+
+  if (!live || !live.live) {
+    out.push({
+      code: 'PRICES_NOT_LIVE',
+      severity: 'info',
+      message: 'Prices and stock reflect local catalog snapshot (ERP live connection not active)',
+    });
+  }
+
+  if ((thresholds.requireShipTo && !header.shipTo) || (thresholds.requireDueDate && !header.requestedDate)) {
+    const missing: string[] = [];
+    if (thresholds.requireShipTo && !header.shipTo) missing.push('ship-to');
+    if (thresholds.requireDueDate && !header.requestedDate) missing.push('requested date');
+    out.push({
+      code: 'MISSING_REQUIRED_FIELDS',
+      severity: 'warning',
+      message: `Missing required header fields: ${missing.join(', ')}`,
+      data: { missing },
+    });
+  }
+
+  // Credit exposure check (§15.6, §15.7)
+  if (customer) {
+    const liveCust = live?.customer;
+    const hold = liveCust ? liveCust.creditHold : customer.creditHold;
+    const limitStr = liveCust?.creditLimit ?? customer.creditLimit;
+    const balStr = liveCust?.openBalance ?? customer.openBalance ?? '0';
+    const openOrdersStr = liveCust?.openOrders ?? '0';
+
+    if (hold) {
+      out.push({
+        code: 'CRITICAL_CREDIT_HOLD',
+        severity: 'critical',
+        message: 'Customer account is on credit hold',
+        data: { creditHold: true },
+      });
+    } else if (limitStr !== null && limitStr !== undefined) {
+      const exposure = dec(balStr).plus(dec(openOrdersStr)).plus(dec(quote.total));
+      if (exposure.gt(dec(limitStr))) {
+        out.push({
+          code: 'CRITICAL_CREDIT_HOLD',
+          severity: 'critical',
+          message: `Quote exposure $${exposure.toFixed(2)} exceeds credit limit $${dec(limitStr).toFixed(2)}`,
+          data: {
+            exposure: exposure.toFixed(2),
+            creditLimit: dec(limitStr).toFixed(2),
+          },
+        });
+      }
+    }
+  }
+
+  const seenItems = new Map<string, number>();
+
+  for (const ctx of lineContexts) {
+    const { line, item } = ctx;
+    if (line.isFreight) continue;
+
+    out.push(...ctx.unitExceptions, ...ctx.priceExceptions);
+
+    if (ctx.sourceVia === 'scan') {
+      out.push({
+        code: 'SCAN_SOURCE',
+        severity: 'info',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: 'Line extracted from scanned document or image; verify text and quantity',
+      });
+    }
+
+    if (line.requestedQty === null) {
+      out.push({
+        code: 'MISSING_QTY',
+        severity: 'critical',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: 'Quantity is missing on this line',
+      });
+    }
+
+    if (!item || !line.catalogItemId) {
+      out.push({
+        code: 'UNMATCHED_LINE',
+        severity: 'critical',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: 'No matching catalog SKU found',
+      });
+      continue;
+    }
+
+    const prevLine = seenItems.get(item.catalogItemId);
+    if (prevLine !== undefined) {
+      out.push({
+        code: 'DUPLICATE_LINE',
+        severity: 'warning',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: `Duplicate SKU also appears on line ${prevLine}`,
+        data: { firstLineNo: prevLine, catalogItemId: item.catalogItemId },
+      });
+    } else {
+      seenItems.set(item.catalogItemId, line.lineNo);
+    }
+
+    const liveItem = item.erpItemId && live ? live.items[item.erpItemId] : undefined;
+    const isActive = liveItem ? liveItem.isActive : item.isActive;
+    if (!isActive) {
+      out.push({
+        code: 'ITEM_INACTIVE',
+        severity: 'critical',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: `SKU ${item.sku ?? item.catalogItemId} is inactive or superseded`,
+      });
+    }
+
+    if (ctx.hasAttributeConflict || (ctx.matchConfidence !== null && ctx.matchConfidence < thresholds.confidenceGreen)) {
+      const severity = ctx.hasAttributeConflict ? 'critical' : 'warning';
+      out.push({
+        code: 'LOW_SKU_CONFIDENCE',
+        severity,
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: ctx.hasAttributeConflict
+          ? 'Matched SKU has an attribute conflict with buyer request'
+          : `Match confidence (${ctx.matchConfidence}) below threshold (${thresholds.confidenceGreen})`,
+        data: { confidence: ctx.matchConfidence, conflict: ctx.hasAttributeConflict },
+      });
+    }
+
+    // Margin floor check (category floor else tenant floor)
+    if (line.margin !== null) {
+      const floorStr =
+        (item.categoryCode ? thresholds.categoryMarginFloors[item.categoryCode] : undefined) ??
+        thresholds.marginFloor;
+      if (dec(line.margin).lt(dec(floorStr))) {
+        out.push({
+          code: 'MARGIN_FLOOR_BREACH',
+          severity: 'critical',
+          lineId: line.lineId,
+          lineNo: line.lineNo,
+          message: `Line margin ${dec(line.margin).mul(100).toFixed(1)}% is below floor ${dec(floorStr).mul(100).toFixed(1)}%`,
+          data: { margin: line.margin, floor: floorStr },
+        });
+      }
+    }
+
+    // Stale cost alert
+    if (item.costUpdatedAt && item.categoryCode && thresholds.volatileCategories.includes(item.categoryCode)) {
+      const ageDays = daysBetweenIso(item.costUpdatedAt, todayIso);
+      if (ageDays > thresholds.costStaleDays) {
+        out.push({
+          code: 'STALE_COST_ALERT',
+          severity: 'warning',
+          lineId: line.lineId,
+          lineNo: line.lineNo,
+          message: `Standard cost is ${ageDays} days old in volatile category ${item.categoryCode}`,
+          data: { ageDays, thresholdDays: thresholds.costStaleDays },
+        });
+      }
+    }
+
+    // Quantity anomaly (min 3 prior orders, §15.6)
+    if (ctx.customerAvgQty && ctx.customerOrderCount >= 3) {
+      const factor = getUomFactor(item, line.uom) ?? dec(1);
+      const baseQty = dec(line.qty).mul(factor);
+      const thresholdQty = dec(ctx.customerAvgQty).mul(dec(thresholds.qtyAnomalyMultiplier));
+      if (baseQty.gt(thresholdQty)) {
+        out.push({
+          code: 'QTY_ANOMALY',
+          severity: 'warning',
+          lineId: line.lineId,
+          lineNo: line.lineNo,
+          message: `Requested base qty ${baseQty.toFixed()} exceeds ${thresholds.qtyAnomalyMultiplier}x customer avg (${ctx.customerAvgQty})`,
+          data: { requestedBaseQty: baseQty.toFixed(), avgQty: ctx.customerAvgQty },
+        });
+      }
+    }
+
+    // Live stock check
+    if (live?.live && liveItem?.qtyAvailable !== undefined) {
+      const baseQty = dec(line.baseQty);
+      if (dec(liveItem.qtyAvailable).lt(baseQty)) {
+        out.push({
+          code: 'INSUFFICIENT_STOCK',
+          severity: 'warning',
+          lineId: line.lineId,
+          lineNo: line.lineNo,
+          message: `Available stock ${liveItem.qtyAvailable} is less than requested ${baseQty.toFixed()}`,
+          data: { available: liveItem.qtyAvailable, needed: baseQty.toFixed() },
+        });
+      }
+    }
+  }
+
+  return out;
+}
+
+const BLOCKING_WITHOUT_APPROVAL = new Set([
+  'CUSTOMER_UNKNOWN',
+  'NO_PRICE',
+  'UOM_UNKNOWN',
+  'UOM_AMBIGUOUS',
+  'ITEM_INACTIVE',
+  'UNMATCHED_LINE',
+  'MISSING_QTY',
+]);
+
+const REQUIRES_MANAGER_APPROVAL = new Set([
+  'CRITICAL_CREDIT_HOLD',
+  'MARGIN_FLOOR_BREACH',
+  'LOW_SKU_CONFIDENCE',
+]);
+
+export function classifySubmission(exceptions: RuleException[]): {
+  canSubmit: boolean;
+  requiresManagerApproval: boolean;
+  blockingCodes: string[];
+} {
+  const unresolvedCritical = exceptions.filter((e) => e.severity === 'critical');
+  const blocking = unresolvedCritical.filter((e) => BLOCKING_WITHOUT_APPROVAL.has(e.code));
+  const managerOnly = unresolvedCritical.filter((e) => REQUIRES_MANAGER_APPROVAL.has(e.code));
+  return {
+    canSubmit: blocking.length === 0,
+    requiresManagerApproval: blocking.length === 0 && managerOnly.length > 0,
+    blockingCodes: blocking.map((b) => b.code),
+  };
+}
+

@@ -1,0 +1,133 @@
+import { z } from 'zod';
+import { DecimalStringSchema } from './decimal.js';
+import { FreightSchema, RuleTypeSchema } from './pricing.js';
+import { UserRoleSchema } from './permissions.js';
+
+export const ApiErrorCodeSchema = z.enum([
+  'UNAUTHENTICATED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'VALIDATION_FAILED',
+  'VERSION_CONFLICT',
+  'INVALID_TRANSITION',
+  'BLOCKING_EXCEPTIONS',
+  'ERP_UNAVAILABLE',
+  'ERP_VALIDATION_FAILED',
+  'RATE_LIMITED',
+  'PLAN_LIMIT',
+  'INTERNAL',
+]);
+export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
+
+export const ApiErrorBodySchema = z.object({
+  error: z.object({
+    code: ApiErrorCodeSchema,
+    message: z.string(),
+    details: z.record(z.string(), z.unknown()).optional(),
+    requestId: z.string(),
+  }),
+});
+export type ApiErrorBody = z.infer<typeof ApiErrorBodySchema>;
+
+export const PaginationQuerySchema = z.object({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+export const LoginRequestSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+export const MfaVerifyRequestSchema = z.object({
+  pendingToken: z.string().min(1),
+  code: z.string().length(6),
+});
+
+export const CreateUserRequestSchema = z.object({
+  email: z.string().email(),
+  name: z.string().min(1).max(200),
+  role: UserRoleSchema,
+  password: z.string().min(10).max(128).optional(),
+});
+
+export const QuoteHeaderPatchSchema = z.object({
+  rowVersion: z.number().int().positive(),
+  customerId: z.string().uuid().nullable().optional(),
+  shipTo: z.string().nullable().optional(),
+  requestedDate: z.string().nullable().optional(),
+  validityDays: z.number().int().min(1).max(365).optional(),
+  terms: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  freight: FreightSchema.nullable().optional(),
+});
+
+export const QuoteLinePatchSchema = z.object({
+  rowVersion: z.number().int().positive(),
+  qty: DecimalStringSchema.optional(),
+  uom: z.string().min(1).optional(),
+  unitPrice: DecimalStringSchema.optional(),
+  manualPriceReason: z.string().optional(),
+  note: z.string().nullable().optional(),
+});
+
+export const QuoteLineCreateSchema = z.object({
+  rowVersion: z.number().int().positive(),
+  catalogItemId: z.string().uuid().optional(),
+  rawBuyerText: z.string().optional(),
+  qty: DecimalStringSchema,
+  uom: z.string().min(1),
+  unitPrice: DecimalStringSchema.optional(),
+  note: z.string().optional(),
+});
+
+export const QuoteLineSwapSchema = z.object({
+  rowVersion: z.number().int().positive(),
+  catalogItemId: z.string().uuid(),
+});
+
+export const QuoteSubmitSchema = z.object({
+  rowVersion: z.number().int().positive(),
+});
+
+export const QuoteDecisionSchema = z.object({
+  rowVersion: z.number().int().positive(),
+  note: z.string().max(1000).optional(),
+});
+
+export const QuoteOutcomeSetSchema = z.object({
+  outcome: z.enum(['won', 'lost']),
+  reason: z.string().max(500).optional(),
+});
+
+export const PriceRuleCreateSchema = z.object({
+  customerId: z.string().uuid().nullable().optional(),
+  catalogItemId: z.string().uuid().nullable().optional(),
+  categoryCode: z.string().nullable().optional(),
+  ruleType: RuleTypeSchema,
+  rulePayload: z.record(z.string(), z.unknown()),
+  priority: z.number().int().min(1).max(10000).default(100),
+  effectiveFrom: z.string().nullable().optional(),
+  effectiveTo: z.string().nullable().optional(),
+});
+
+export const SocketEventNameSchema = z.enum([
+  'rfq.new',
+  'rfq.updated',
+  'quote.updated',
+  'quote.viewing',
+  'approval.requested',
+  'sync.progress',
+  'erp.writeback',
+  'followup.due',
+  'notification',
+]);
+export type SocketEventName = z.infer<typeof SocketEventNameSchema>;
+
+export const SocketEventPayloadSchema = z.object({
+  id: z.string().uuid(),
+  userId: z.string().uuid().optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+});
+export type SocketEventPayload = z.infer<typeof SocketEventPayloadSchema>;
+

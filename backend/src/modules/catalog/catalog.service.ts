@@ -1,0 +1,560 @@
+import crypto from 'node:crypto';
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { loadDefaultPack } from '@cd/vertical-packs';
+import { AppError } from '../../common/errors.js';
+import { sha256Hex } from '../../common/crypto.js';
+import { StorageService } from '../storage/storage.service.js';
+import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
+import { EmbeddingService, formatPgVector } from './embedding.service.js';
+import { normId, sanitiseTsTokens } from './normalise.js';
+
+export interface CatalogSearchRow {
+  id: string;
+  erp_item_id: string;
+  sku: string;
+  mpn: string | null;
+  name: string;
+  description: string | null;
+  category_code: string | null;
+  brand: string | null;
+  specs: Record<string, unknown>;
+  specs_overrides: Record<string, unknown>;
+  base_uom: string;
+  uom_conversions: Array<{ uom: string; factor: string; sellable: boolean; purchasable?: boolean }>;
+  list_price: string | null;
+  standard_cost: string | null;
+  qty_available_cache: string | null;
+  is_active: boolean;
+  rrf: number;
+  tier?: number;
+}
+
+function parseCsvLines(raw: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (inQuotes) {
+      if (ch === '"' && raw[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field.trim());
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && raw[i + 1] === '\n') i++;
+      row.push(field.trim());
+      if (row.some((c) => c.length > 0)) rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field.trim());
+    if (row.some((c) => c.length > 0)) rows.push(row);
+  }
+  return rows;
+}
+
+@Injectable()
+export class CatalogService {
+  constructor(
+    private readonly tenancy: TenancyService,
+    private readonly storage: StorageService,
+    private readonly embeddings: EmbeddingService,
+  ) {}
+
+  async createImportFromCsv(params: {
+    tenantId: string;
+    userId: string;
+    csvText: string;
+    mode: 'full' | 'delta';
+  }) {
+    const rows = parseCsvLines(params.csvText);
+    if (rows.length < 2) {
+      throw new AppError('VALIDATION_FAILED', 'CSV must include header row and at least 1 data row', HttpStatus.BAD_REQUEST);
+    }
+    const headers = rows[0]!;
+    const fileKey = `imports/${params.tenantId}/${crypto.randomUUID()}.csv`;
+    await this.storage.putObject(fileKey, params.csvText, 'text/csv');
+
+    const proposedMapping: Record<string, string | null> = {};
+    const find = (re: RegExp) => headers.find((h) => re.test(h.toLowerCase())) ?? null;
+    proposedMapping.sku = find(/^sku$|part.*no|item.*code/);
+    proposedMapping.erp_item_id = find(/erp.*id|item.*id/) ?? proposedMapping.sku;
+    proposedMapping.mpn = find(/mpn|mfr.*part/);
+    proposedMapping.upc = find(/upc|barcode/);
+    proposedMapping.name = find(/^name$|title|item.*name|desc/);
+    proposedMapping.description = find(/description|long.*desc/) ?? proposedMapping.name;
+    proposedMapping.category = find(/category|cat/);
+    proposedMapping.brand = find(/brand|mfr|manufacturer/);
+    proposedMapping.base_uom = find(/base.*uom|uom|unit/);
+    proposedMapping.list_price = find(/list.*price|price/);
+    proposedMapping.standard_cost = find(/cost|std.*cost/);
+    proposedMapping.qty_available = find(/avail|qty.*avail|stock/);
+    proposedMapping.uom_2 = find(/uom_2|pack.*uom/);
+    proposedMapping.factor_2 = find(/factor_2|pack.*qty/);
+
+    const imp = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      return tx.catalogImport.create({
+        data: {
+          tenant_id: params.tenantId,
+          kind: 'catalog',
+          mode: params.mode,
+          file_key: fileKey,
+          mapping: proposedMapping as object,
+          status: 'pending',
+          total_rows: rows.length - 1,
+          created_by: params.userId,
+        },
+      });
+    });
+
+    return {
+      importId: imp.id,
+      headers,
+      previewRows: rows.slice(1, 21),
+      proposedMapping,
+    };
+  }
+
+  async confirmImportMapping(params: {
+    tenantId: string;
+    importId: string;
+    mapping: Record<string, string | null>;
+  }) {
+    const imp = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      const found = await tx.catalogImport.findUnique({ where: { id: params.importId } });
+      if (!found) throw new AppError('NOT_FOUND', 'Catalog import not found', HttpStatus.NOT_FOUND);
+      return found;
+    });
+
+    const buf = await this.storage.getObjectBuffer(imp.file_key);
+    const rows = parseCsvLines(buf.toString('utf8'));
+    const headers = rows[0] ?? [];
+    const colIndex = new Map<string, number>();
+    headers.forEach((h, i) => colIndex.set(h, i));
+
+    const getCol = (row: string[], field: string): string => {
+      const hName = params.mapping[field];
+      if (!hName) return '';
+      const idx = colIndex.get(hName);
+      return idx !== undefined ? (row[idx] ?? '').trim() : '';
+    };
+
+    const pack = loadDefaultPack('fasteners');
+    const seenSkus = new Set<string>();
+    const rejects: string[] = ['row,sku,reason'];
+    const validRows: Array<{
+      erpItemId: string;
+      sku: string;
+      skuNorm: string;
+      mpn: string | null;
+      mpnNorm: string | null;
+      upc: string | null;
+      name: string;
+      description: string | null;
+      categoryCode: string | null;
+      brand: string | null;
+      baseUom: string;
+      uomConversions: Array<{ uom: string; factor: string; sellable: boolean; purchasable: boolean }>;
+      listPrice: string | null;
+      standardCost: string | null;
+      qtyAvailable: string | null;
+      specs: Record<string, unknown>;
+      textHash: string;
+      embedText: string;
+    }> = [];
+
+    for (let r = 1; r < rows.length; r++) {
+      const row = rows[r]!;
+      const sku = getCol(row, 'sku');
+      const name = getCol(row, 'name') || getCol(row, 'description');
+      if (!sku) {
+        rejects.push(`${r + 1},,"Missing SKU"`);
+        continue;
+      }
+      if (seenSkus.has(sku)) {
+        rejects.push(`${r + 1},"${sku}","Duplicate SKU in file"`);
+        continue;
+      }
+      seenSkus.add(sku);
+      if (!name) {
+        rejects.push(`${r + 1},"${sku}","Missing name/description"`);
+        continue;
+      }
+
+      const listPriceRaw = getCol(row, 'list_price');
+      const stdCostRaw = getCol(row, 'standard_cost');
+      const qtyAvailRaw = getCol(row, 'qty_available');
+
+      const parseOptDec = (s: string) => {
+        if (!s) return null;
+        const c = s.replace(/[$,]/g, '');
+        return /^-?\d+(\.\d+)?$/.test(c) ? c : 'INVALID';
+      };
+      const lp = parseOptDec(listPriceRaw);
+      const sc = parseOptDec(stdCostRaw);
+      if (lp === 'INVALID' || sc === 'INVALID') {
+        rejects.push(`${r + 1},"${sku}","Invalid price/cost decimal"`);
+        continue;
+      }
+
+      const baseUom = (getCol(row, 'base_uom') || 'EA').toUpperCase();
+      const conversions: Array<{ uom: string; factor: string; sellable: boolean; purchasable: boolean }> = [
+        { uom: baseUom, factor: '1', sellable: true, purchasable: true },
+      ];
+      const uom2 = getCol(row, 'uom_2').toUpperCase();
+      const fac2 = getCol(row, 'factor_2');
+      if (uom2 && fac2 && /^\d+(\.\d+)?$/.test(fac2) && Number(fac2) > 0) {
+        conversions.push({ uom: uom2, factor: fac2, sellable: true, purchasable: true });
+      }
+
+      const mpn = getCol(row, 'mpn') || null;
+      const upc = getCol(row, 'upc') || null;
+      const description = getCol(row, 'description') || null;
+      const categoryCode = getCol(row, 'category') || null;
+      const brand = getCol(row, 'brand') || null;
+      const erpItemId = getCol(row, 'erp_item_id') || sku;
+
+      const specs = pack.extract(`${name} ${description ?? ''}`);
+      const specSrc: Record<string, string> = {};
+      for (const k of Object.keys(specs)) specSrc[k] = 'regex';
+      const specsWithSrc = { ...specs, _src: specSrc };
+
+      const attrStr = Object.entries(specs)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' ');
+      const embedText = `${sku} | ${mpn ?? ''} | ${name} | ${description ?? ''} | ${attrStr}`;
+
+      validRows.push({
+        erpItemId,
+        sku,
+        skuNorm: normId(sku),
+        mpn,
+        mpnNorm: mpn ? normId(mpn) : null,
+        upc,
+        name,
+        description,
+        categoryCode,
+        brand,
+        baseUom,
+        uomConversions: conversions,
+        listPrice: lp,
+        standardCost: sc,
+        qtyAvailable: parseOptDec(qtyAvailRaw) === 'INVALID' ? null : parseOptDec(qtyAvailRaw),
+        specs: specsWithSrc,
+        textHash: sha256Hex(embedText),
+        embedText,
+      });
+    }
+
+    let rejectKey: string | null = null;
+    if (rejects.length > 1) {
+      rejectKey = `imports/${params.tenantId}/${imp.id}-rejects.csv`;
+      await this.storage.putObject(rejectKey, rejects.join('\n'), 'text/csv');
+    }
+
+    const embeddings = await this.embeddings.embedBatch(validRows.map((v) => v.embedText));
+
+    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      for (let i = 0; i < validRows.length; i++) {
+        const v = validRows[i]!;
+        const item = await tx.catalogItem.upsert({
+          where: { tenant_id_sku: { tenant_id: params.tenantId, sku: v.sku } },
+          create: {
+            tenant_id: params.tenantId,
+            erp_item_id: v.erpItemId,
+            sku: v.sku,
+            sku_norm: v.skuNorm,
+            mpn: v.mpn,
+            mpn_norm: v.mpnNorm,
+            upc: v.upc,
+            name: v.name,
+            description: v.description,
+            category_code: v.categoryCode,
+            brand: v.brand,
+            specs: v.specs as object,
+            base_uom: v.baseUom,
+            uom_conversions: v.uomConversions as object,
+            list_price: v.listPrice,
+            standard_cost: v.standardCost,
+            cost_updated_at: v.standardCost ? new Date() : null,
+            qty_available_cache: v.qtyAvailable,
+            is_active: true,
+            text_hash: v.textHash,
+            embedding_model: 'local-1024',
+          },
+          update: {
+            erp_item_id: v.erpItemId,
+            sku_norm: v.skuNorm,
+            mpn: v.mpn,
+            mpn_norm: v.mpnNorm,
+            upc: v.upc,
+            name: v.name,
+            description: v.description,
+            category_code: v.categoryCode,
+            brand: v.brand,
+            specs: v.specs as object,
+            base_uom: v.baseUom,
+            uom_conversions: v.uomConversions as object,
+            list_price: v.listPrice,
+            standard_cost: v.standardCost,
+            qty_available_cache: v.qtyAvailable,
+            is_active: true,
+            text_hash: v.textHash,
+            erp_synced_at: new Date(),
+          },
+        });
+
+        const vec = embeddings[i];
+        if (vec) {
+          await tx.$executeRaw`
+            UPDATE public.catalog_items
+            SET embedding = ${formatPgVector(vec)}::vector, embedding_model = 'local-1024'
+            WHERE id = ${item.id}::uuid
+          `;
+        }
+      }
+
+      if (imp.mode === 'full' && validRows.length > 0) {
+        const activeSkus = validRows.map((v) => v.sku);
+        await tx.catalogItem.updateMany({
+          where: { sku: { notIn: activeSkus } },
+          data: { is_active: false },
+        });
+      }
+
+      await tx.catalogImport.update({
+        where: { id: imp.id },
+        data: {
+          mapping: params.mapping as object,
+          status: 'completed',
+          valid_rows: validRows.length,
+          rejected_rows: rejects.length - 1,
+          reject_report_key: rejectKey,
+        },
+      });
+    });
+
+    return {
+      importId: imp.id,
+      status: 'completed',
+      validRows: validRows.length,
+      rejectedRows: rejects.length - 1,
+      rejectReportKey: rejectKey,
+    };
+  }
+
+  /** Tiered Retrieval SQL (ADR-011 & ADR-012 §14.2). Runs inside active withTenant tx. */
+  async tieredRetrievalInTx(
+    tx: TenantTx,
+    params: {
+      tenantId: string;
+      cleanedQuery: string;
+      extractedAttrs: Record<string, unknown>;
+      packId?: string;
+      limit?: number;
+    },
+  ): Promise<{ candidates: CatalogSearchRow[]; tierUsed: number }> {
+    const pack = loadDefaultPack(params.packId ?? 'fasteners');
+    const tokens = sanitiseTsTokens(params.cleanedQuery);
+    const queryVec = this.embeddings.hashEmbed(
+      `${params.cleanedQuery} ${Object.entries(params.extractedAttrs).map(([k, v]) => `${k}=${v}`).join(' ')}`,
+    );
+    const vecStr = formatPgVector(queryVec);
+
+    await tx.$executeRaw`SELECT set_config('pg_trgm.word_similarity_threshold', '0.3', true)`;
+
+    const runTierQuery = async (
+      categorical: Record<string, unknown>,
+      numericRanges: Array<{ key: string; min: number; max: number }>,
+    ): Promise<CatalogSearchRow[]> => {
+      const sqlParams: unknown[] = [
+        params.tenantId,
+        params.cleanedQuery,
+        tokens.length > 0 ? tokens : ['_none_'],
+        vecStr,
+        JSON.stringify(categorical),
+      ];
+      let rangeSql = '';
+      for (const nr of numericRanges) {
+        // Key comes exclusively from validated vertical pack definition
+        if (!/^[a-z0-9_]+$/.test(nr.key)) continue;
+        const pMin = sqlParams.push(nr.min);
+        const pMax = sqlParams.push(nr.max);
+        rangeSql += ` AND (specs->>'${nr.key}') ~ '^\\d+(\\.\\d+)?$' AND (specs->>'${nr.key}')::numeric BETWEEN $${pMin} AND $${pMax}`;
+      }
+
+      const sql = `
+        WITH filt AS (
+          SELECT id, search_text, search_tsv, embedding
+          FROM public.catalog_items
+          WHERE tenant_id = $1::uuid AND is_active
+            AND specs @> $5::jsonb
+            ${rangeSql}
+        ),
+        lex AS (
+          SELECT id, row_number() OVER (ORDER BY word_similarity($2, search_text) DESC) AS r
+          FROM filt WHERE $2 <% search_text
+          ORDER BY word_similarity($2, search_text) DESC LIMIT 50
+        ),
+        fts AS (
+          SELECT id, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+          FROM filt, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
+          WHERE search_tsv @@ tq
+          ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT 50
+        ),
+        vec AS (
+          SELECT id, row_number() OVER (ORDER BY embedding <=> $4::vector) AS r
+          FROM filt WHERE embedding IS NOT NULL
+          ORDER BY embedding <=> $4::vector LIMIT 50
+        ),
+        fused AS (
+          SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
+          FROM (SELECT * FROM lex UNION ALL SELECT * FROM fts UNION ALL SELECT * FROM vec) u
+          GROUP BY id
+        )
+        SELECT c.id, c.erp_item_id, c.sku, c.mpn, c.name, c.description, c.category_code, c.brand,
+               c.specs, c.specs_overrides, c.base_uom, c.uom_conversions,
+               c.list_price::text, c.standard_cost::text, c.qty_available_cache::text, c.is_active,
+               f.rrf
+        FROM fused f JOIN public.catalog_items c ON c.id = f.id
+        ORDER BY f.rrf DESC
+        LIMIT ${params.limit ?? 25}
+      `;
+      return tx.$queryRawUnsafe<CatalogSearchRow[]>(sql, ...sqlParams);
+    };
+
+    const buildFilters = (minRel: 'low' | 'medium' | 'high' | 'none') => {
+      const categorical: Record<string, unknown> = {};
+      const numericRanges: Array<{ key: string; min: number; max: number }> = [];
+      if (minRel === 'none') return { categorical, numericRanges };
+
+      for (const attr of pack.spec.attributes) {
+        const val = params.extractedAttrs[attr.key];
+        if (val === undefined || val === null) continue;
+        if (minRel === 'high' && attr.reliability !== 'high') continue;
+        if (minRel === 'medium' && attr.reliability === 'low') continue;
+
+        if (attr.type === 'length' && typeof val === 'number') {
+          const tol = Number(attr.tolerance) || 0.001;
+          numericRanges.push({ key: attr.key, min: val - tol, max: val + tol });
+        } else {
+          categorical[attr.key] = val;
+        }
+      }
+      return { categorical, numericRanges };
+    };
+
+    const f1 = buildFilters('low');
+    const hasFilters = Object.keys(f1.categorical).length > 0 || f1.numericRanges.length > 0;
+    let tierUsed = 3;
+    let rows: CatalogSearchRow[] = [];
+
+    if (hasFilters) {
+      rows = await runTierQuery(f1.categorical, f1.numericRanges);
+      tierUsed = 1;
+      if (rows.length < 5) {
+        const f2 = buildFilters('high');
+        rows = await runTierQuery(f2.categorical, f2.numericRanges);
+        tierUsed = 2;
+      }
+    }
+    if (rows.length < 5) {
+      rows = await runTierQuery({}, []);
+      tierUsed = 3;
+    }
+
+    rows = rows.map((r) => ({ ...r, tier: tierUsed }));
+
+    // Always union top-10 unfiltered lexical results (tier=0, §14.2)
+    const lexUnfiltered = await tx.$queryRawUnsafe<CatalogSearchRow[]>(
+      `
+      WITH lex AS (
+        SELECT id, row_number() OVER (ORDER BY word_similarity($2, search_text) DESC) AS r
+        FROM public.catalog_items WHERE tenant_id = $1::uuid AND is_active AND $2 <% search_text
+        ORDER BY word_similarity($2, search_text) DESC LIMIT 10
+      ),
+      fts AS (
+        SELECT id, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+        FROM public.catalog_items, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
+        WHERE tenant_id = $1::uuid AND is_active AND search_tsv @@ tq
+        ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT 10
+      ),
+      fused AS (
+        SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
+        FROM (SELECT * FROM lex UNION ALL SELECT * FROM fts) u
+        GROUP BY id
+      )
+      SELECT c.id, c.erp_item_id, c.sku, c.mpn, c.name, c.description, c.category_code, c.brand,
+             c.specs, c.specs_overrides, c.base_uom, c.uom_conversions,
+             c.list_price::text, c.standard_cost::text, c.qty_available_cache::text, c.is_active,
+             f.rrf
+      FROM fused f JOIN public.catalog_items c ON c.id = f.id
+      ORDER BY f.rrf DESC
+      LIMIT 10
+      `,
+      params.tenantId,
+      params.cleanedQuery,
+      tokens.length > 0 ? tokens : ['_none_'],
+    );
+
+    const byId = new Map<string, CatalogSearchRow>();
+    for (const r of rows) byId.set(r.id, r);
+    for (const r of lexUnfiltered) {
+      if (!byId.has(r.id)) {
+        byId.set(r.id, { ...r, tier: 0 });
+      }
+    }
+
+    return { candidates: Array.from(byId.values()).slice(0, params.limit ?? 25), tierUsed };
+  }
+
+  async searchManual(params: { tenantId: string; q: string; attrs?: Record<string, unknown> }) {
+    return this.tenancy.withTenant(params.tenantId, async (tx) => {
+      const trimmed = params.q.trim();
+      if (!trimmed) {
+        return tx.catalogItem.findMany({ where: { is_active: true }, take: 20, orderBy: { sku: 'asc' } });
+      }
+      const idNorm = normId(trimmed);
+      const exact = await tx.catalogItem.findMany({
+        where: {
+          is_active: true,
+          OR: [{ sku_norm: idNorm }, { mpn_norm: idNorm }, { upc: trimmed }],
+        },
+        take: 5,
+      });
+
+      const pack = loadDefaultPack('fasteners');
+      const cleaned = pack.cleanQueryText(trimmed);
+      const extractedAttrs = { ...pack.extract(trimmed), ...(params.attrs ?? {}) };
+      const { candidates } = await this.tieredRetrievalInTx(tx, {
+        tenantId: params.tenantId,
+        cleanedQuery: cleaned || trimmed,
+        extractedAttrs,
+        limit: 20,
+      });
+
+      const merged = new Map<string, unknown>();
+      for (const e of exact) merged.set(e.id, e);
+      for (const c of candidates) {
+        if (!merged.has(c.id)) merged.set(c.id, c);
+      }
+      return Array.from(merged.values()).slice(0, 20);
+    });
+  }
+}
+

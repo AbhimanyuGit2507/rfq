@@ -1,0 +1,29 @@
+{
+  "caseId": "acme-0001",
+  "tenantFixture": "fasteners-demo-v1",
+  "intents": ["NEW_RFQ"],
+  "customerErpId": "C-10233",
+  "header": {
+    "shipTo": "Plant 2, 400 Industrial Rd",
+    "requestedDate": null,
+    "buyerReference": "RFQ-8812"
+  },
+  "lines": [
+    {
+      "lineNo": 1,
+      "qty": "24",
+      "uom": "EA",
+      "expectedSku": "HB-050-13-200-304",
+      "acceptableSkus": []
+    },
+    {
+      "lineNo": 2,
+      "qty": "10",
+      "uom": "EA",
+      "expectedSku": "SHCS-M12-175-50-316",
+      "acceptableSkus": []
+    }
+  ],
+  "tags": ["free_text", "fasteners"]
+}
+

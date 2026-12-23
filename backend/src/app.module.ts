@@ -1,0 +1,182 @@
+import { Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { BullModule } from '@nestjs/bullmq';
+import { getConfig } from './common/config.js';
+import { GlobalExceptionFilter } from './common/errors.js';
+import { AdminController } from './modules/admin/admin.controller.js';
+import { ExportsService } from './modules/admin/exports.service.js';
+import { PartnersController } from './modules/admin/partners.controller.js';
+import { SettingsController } from './modules/admin/settings.controller.js';
+import { AuditService } from './modules/audit/audit.service.js';
+import { AuthController } from './modules/auth/auth.controller.js';
+import { SessionAuthGuard } from './modules/auth/auth.guard.js';
+import { AuthService } from './modules/auth/auth.service.js';
+import { SsoController } from './modules/auth/sso.controller.js';
+import { BillingController } from './modules/billing/billing.controller.js';
+import { CatalogController } from './modules/catalog/catalog.controller.js';
+import { CatalogService } from './modules/catalog/catalog.service.js';
+import { EmbeddingService } from './modules/catalog/embedding.service.js';
+import { CopilotController } from './modules/copilot/copilot.controller.js';
+import { CopilotService } from './modules/copilot/copilot.service.js';
+import { CustomersController } from './modules/customers/customers.controller.js';
+import { CustomersProcessor } from './modules/customers/customers.processor.js';
+import { CustomersService } from './modules/customers/customers.service.js';
+import { ErpController } from './modules/erp/erp.controller.js';
+import { ErpService } from './modules/erp/erp.service.js';
+import { EventsGateway } from './modules/events/events.gateway.js';
+import { FollowupsController } from './modules/followups/followups.controller.js';
+import { FollowupsProcessor } from './modules/followups/followups.processor.js';
+import { FollowupsService } from './modules/followups/followups.service.js';
+import { HealthController } from './modules/health/health.controller.js';
+import { SingletonGuardService } from './modules/health/singleton.guard.js';
+import { ChannelsController } from './modules/intake/channels.controller.js';
+import { IntakeController } from './modules/intake/intake.controller.js';
+import { IntakeProcessor } from './modules/intake/intake.processor.js';
+import { IntakeService } from './modules/intake/intake.service.js';
+import { LlmService } from './modules/llm/llm.service.js';
+import { AliasesController } from './modules/matching/matching.controller.js';
+import { MatchingProcessor } from './modules/matching/matching.processor.js';
+import { MatchingService } from './modules/matching/matching.service.js';
+import { OrdersController } from './modules/orders/orders.controller.js';
+import { OrdersProcessor } from './modules/orders/orders.processor.js';
+import { OrdersService } from './modules/orders/orders.service.js';
+import { PlatformService } from './modules/platform/platform.service.js';
+import { PriceRulesController } from './modules/pricing/price-rules.controller.js';
+import { QuotePricingService } from './modules/pricing/quote-pricing.service.js';
+import { BuyerLinksController } from './modules/quotations/buyer-links.controller.js';
+import { QuotationsController } from './modules/quotations/quotations.controller.js';
+import {
+  NotifyProcessor,
+  PriceProcessor,
+  RulesProcessor,
+} from './modules/quotations/quotations.processor.js';
+import { QuotationsService } from './modules/quotations/quotations.service.js';
+import { RfqsController } from './modules/quotations/rfqs.controller.js';
+import { RedisService } from './modules/redis/redis.service.js';
+import { ReportsController } from './modules/reports/reports.controller.js';
+import { SourcingController } from './modules/sourcing/sourcing.controller.js';
+import { SourcingService } from './modules/sourcing/sourcing.service.js';
+import { StorageService } from './modules/storage/storage.service.js';
+import { TenancyService } from './modules/tenancy/tenancy.service.js';
+import { QUEUES } from './modules/understanding/pipeline.constants.js';
+import { SidecarClient } from './modules/understanding/sidecar.client.js';
+import { UnderstandingProcessor } from './modules/understanding/understanding.processor.js';
+import { UnderstandingService } from './modules/understanding/understanding.service.js';
+
+const workerProviders =
+  process.env.MODE === 'api'
+    ? []
+    : [
+        IntakeProcessor,
+        UnderstandingProcessor,
+        CustomersProcessor,
+        MatchingProcessor,
+        PriceProcessor,
+        RulesProcessor,
+        NotifyProcessor,
+        OrdersProcessor,
+        FollowupsProcessor,
+      ];
+
+@Module({
+  imports: [
+    BullModule.forRootAsync({
+      useFactory: () => {
+        const cfg = getConfig();
+        const url = new URL(cfg.REDIS_URL);
+        return {
+          connection: {
+            host: url.hostname,
+            port: Number(url.port || 6379),
+            ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
+            maxRetriesPerRequest: null,
+          },
+        };
+      },
+    }),
+    BullModule.registerQueue(
+      { name: QUEUES.INTAKE },
+      { name: QUEUES.UNDERSTAND },
+      { name: QUEUES.CUSTOMERS },
+      { name: QUEUES.MATCH },
+      { name: QUEUES.PRICE },
+      { name: QUEUES.RULES },
+      { name: QUEUES.NOTIFY },
+      { name: QUEUES.ORDERS },
+      { name: QUEUES.SOURCING },
+      { name: QUEUES.FOLLOWUPS },
+    ),
+  ],
+  controllers: [
+    AuthController,
+    SsoController,
+    HealthController,
+    IntakeController,
+    ChannelsController,
+    CatalogController,
+    CustomersController,
+    AliasesController,
+    PriceRulesController,
+    QuotationsController,
+    BuyerLinksController,
+    RfqsController,
+    ErpController,
+    OrdersController,
+    FollowupsController,
+    SourcingController,
+    ReportsController,
+    BillingController,
+    CopilotController,
+    PartnersController,
+    SettingsController,
+    AdminController,
+  ],
+  providers: [
+    PlatformService,
+    TenancyService,
+    RedisService,
+    StorageService,
+    AuditService,
+    AuthService,
+    SingletonGuardService,
+    LlmService,
+    SidecarClient,
+    IntakeService,
+    UnderstandingService,
+    CustomersService,
+    EmbeddingService,
+    CatalogService,
+    MatchingService,
+    ErpService,
+    QuotePricingService,
+    EventsGateway,
+    FollowupsService,
+    QuotationsService,
+    OrdersService,
+    SourcingService,
+    CopilotService,
+    ExportsService,
+    ...workerProviders,
+    { provide: APP_FILTER, useClass: GlobalExceptionFilter },
+    { provide: APP_GUARD, useClass: SessionAuthGuard },
+  ],
+  exports: [
+    PlatformService,
+    TenancyService,
+    RedisService,
+    StorageService,
+    AuditService,
+    AuthService,
+    CatalogService,
+    MatchingService,
+    QuotationsService,
+    IntakeService,
+    UnderstandingService,
+    ErpService,
+    OrdersService,
+    FollowupsService,
+    SourcingService,
+    CopilotService,
+  ],
+})
+export class AppModule {}

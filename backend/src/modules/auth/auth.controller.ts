@@ -1,0 +1,148 @@
+import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { LoginRequestSchema, MfaVerifyRequestSchema, PRODUCT_NAME } from '@cd/contracts';
+import type { Response } from 'express';
+import { z } from 'zod';
+import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { TenancyService } from '../tenancy/tenancy.service.js';
+import { CurrentSession, Public } from './auth.guard.js';
+import type { RequestWithSession } from './auth.guard.js';
+import { AuthService } from './auth.service.js';
+import type { AuthenticatedSession } from './auth.service.js';
+import { setSessionCookie } from './session-cookie.js';
+
+const MfaConfirmSchema = z.object({
+  secretBase32: z.string().min(16),
+  code: z.string().length(6),
+});
+
+@Controller('v1/auth')
+export class AuthController {
+  constructor(
+    private readonly auth: AuthService,
+    private readonly tenancy: TenancyService,
+  ) {}
+
+  @Public()
+  @Post('login')
+  @HttpCode(200)
+  async login(
+    @Body(new ZodValidationPipe(LoginRequestSchema)) body: z.infer<typeof LoginRequestSchema>,
+    @Req() req: RequestWithSession,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.login({
+      email: body.email,
+      password: body.password,
+      ip: req.ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+      requestId: req.requestId ?? null,
+    });
+
+    if (result.mfaRequired) {
+      return { mfaRequired: true, pendingToken: result.pendingToken };
+    }
+
+    setSessionCookie(res, result.sessionToken);
+    return {
+      mfaRequired: false,
+      csrfToken: result.csrfToken,
+      user: {
+        id: result.session.userId,
+        tenantId: result.session.tenantId,
+        email: result.session.email,
+        name: result.session.name,
+        role: result.session.role,
+        permissions: result.session.permissions,
+      },
+    };
+  }
+
+  @Public()
+  @Post('mfa')
+  @HttpCode(200)
+  async verifyMfa(
+    @Body(new ZodValidationPipe(MfaVerifyRequestSchema)) body: z.infer<typeof MfaVerifyRequestSchema>,
+    @Req() req: RequestWithSession,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.verifyMfa({
+      pendingToken: body.pendingToken,
+      code: body.code,
+      ip: req.ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+      requestId: req.requestId ?? null,
+    });
+    setSessionCookie(res, result.sessionToken);
+    return {
+      mfaRequired: false,
+      csrfToken: result.csrfToken,
+      user: {
+        id: result.session.userId,
+        tenantId: result.session.tenantId,
+        email: result.session.email,
+        name: result.session.name,
+        role: result.session.role,
+        permissions: result.session.permissions,
+      },
+    };
+  }
+
+  @Post('logout')
+  @HttpCode(200)
+  async logout(@Req() req: RequestWithSession, @Res({ passthrough: true }) res: Response) {
+    const rawCookie = (req.cookies?.['cd_session'] as string | undefined) ?? '';
+    await this.auth.logout(rawCookie);
+    res.clearCookie('cd_session', { path: '/' });
+    return { ok: true };
+  }
+
+  @Get('me')
+  async me(@CurrentSession() session: AuthenticatedSession) {
+    const settings = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      return tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
+    });
+    return {
+      productName: PRODUCT_NAME,
+      csrfToken: session.csrfToken,
+      user: {
+        id: session.userId,
+        tenantId: session.tenantId,
+        email: session.email,
+        name: session.name,
+        role: session.role,
+        permissions: session.permissions,
+      },
+      settings: settings
+        ? {
+            currency: settings.currency,
+            timezone: settings.timezone,
+            verticalPack: settings.vertical_pack,
+            quoteValidityDays: settings.quote_validity_days,
+            sendMode: settings.send_mode,
+            featureFlags: settings.feature_flags,
+            branding: settings.branding,
+          }
+        : null,
+    };
+  }
+
+  @Post('mfa/setup')
+  async setupMfa(@CurrentSession() session: AuthenticatedSession) {
+    return this.auth.setupMfa(session.userId, session.email);
+  }
+
+  @Post('mfa/confirm')
+  async confirmMfa(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(MfaConfirmSchema)) body: z.infer<typeof MfaConfirmSchema>,
+  ) {
+    await this.auth.confirmMfa(
+      session.userId,
+      session.tenantId,
+      session.email,
+      body.secretBase32,
+      body.code,
+    );
+    return { ok: true };
+  }
+}

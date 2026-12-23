@@ -1,0 +1,980 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String    @db.Uuid
+  name           String
+  email          String
+  role           String
+  status         String    @default("active")
+  preferences    Json      @default("{}")
+  last_active_at DateTime? @db.Timestamptz
+  created_at     DateTime  @default(now()) @db.Timestamptz
+  updated_at     DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, email])
+  @@unique([tenant_id, id])
+  @@map("users")
+}
+
+model TenantSettings {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @unique @db.Uuid
+  vertical_pack       String   @default("fasteners")
+  vertical_pack_ver   Int      @default(1)
+  branding            Json     @default("{}")
+  quote_validity_days Int      @default(30)
+  default_freight     Json?
+  currency            String   @default("USD")
+  timezone            String   @default("America/New_York")
+  send_mode           String   @default("copy_reply")
+  feature_flags       Json     @default("{}")
+  rep_view_all        Boolean  @default(false)
+  require_ship_to     Boolean  @default(false)
+  require_due_date    Boolean  @default(false)
+  quote_seq_prefix    String   @default("Q")
+  region_pack         String   @default("us")
+  created_at          DateTime @default(now()) @db.Timestamptz
+  updated_at          DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@map("tenant_settings")
+}
+
+model Threshold {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  key        String
+  scope      String
+  scope_ref  String   @default("")
+  value      String
+  created_at DateTime @default(now()) @db.Timestamptz
+  updated_at DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, key, scope, scope_ref])
+  @@unique([tenant_id, id])
+  @@map("thresholds")
+}
+
+model Mailbox {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  kind            String
+  display_address String
+  intake_address  String
+  status          String    @default("active")
+  credentials_enc Bytes?
+  last_message_at DateTime? @db.Timestamptz
+  created_at      DateTime  @default(now()) @db.Timestamptz
+  updated_at      DateTime  @default(now()) @db.Timestamptz
+
+  messages Message[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, kind])
+  @@map("mailboxes")
+}
+
+model Message {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String   @db.Uuid
+  mailbox_id          String   @db.Uuid
+  channel             String
+  external_message_id String?
+  in_reply_to         String?
+  references_ids      String[] @default([])
+  external_thread_id  String?
+  sender_address      String
+  sender_name         String?
+  to_addresses        String[] @default([])
+  cc_addresses        String[] @default([])
+  subject             String?
+  body_text           String   @default("")
+  body_html_key       String?
+  raw_key             String
+  received_at         DateTime @db.Timestamptz
+  created_at          DateTime @default(now()) @db.Timestamptz
+  updated_at          DateTime @default(now()) @db.Timestamptz
+
+  mailbox      Mailbox              @relation(fields: [tenant_id, mailbox_id], references: [tenant_id, id])
+  attachments  Attachment[]
+  fingerprints MessageFingerprint[]
+  rfqs         Rfq[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, received_at(sort: Desc)])
+  @@index([tenant_id, external_message_id])
+  @@map("messages")
+}
+
+model Attachment {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  message_id  String   @db.Uuid
+  filename    String
+  mime_type   String
+  size_bytes  BigInt
+  storage_key String
+  sha256      String   @db.Char(64)
+  kind        String?
+  page_count  Int?
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @default(now()) @db.Timestamptz
+
+  message Message @relation(fields: [tenant_id, message_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, message_id])
+  @@map("attachments")
+}
+
+model MessageFingerprint {
+  tenant_id   String   @db.Uuid
+  fingerprint String   @db.Char(64)
+  kind        String
+  message_id  String   @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz
+
+  message Message @relation(fields: [tenant_id, message_id], references: [tenant_id, id])
+
+  @@id([tenant_id, fingerprint])
+  @@map("message_fingerprints")
+}
+
+model Rfq {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String    @db.Uuid
+  message_id          String    @db.Uuid
+  intent              String
+  split_index         Int       @default(0)
+  status              String
+  stage               String
+  customer_id         String?   @db.Uuid
+  contact_id          String?   @db.Uuid
+  customer_confidence Decimal?  @db.Decimal(4, 3)
+  header              Json      @default("{}")
+  owner_user_id       String?   @db.Uuid
+  related_quote_id    String?   @db.Uuid
+  failure_code        String?
+  duplicate_of_id     String?   @db.Uuid
+  received_at         DateTime  @db.Timestamptz
+  drafted_at          DateTime? @db.Timestamptz
+  created_at          DateTime  @default(now()) @db.Timestamptz
+  updated_at          DateTime  @default(now()) @db.Timestamptz
+
+  message    Message    @relation(fields: [tenant_id, message_id], references: [tenant_id, id])
+  lines      RfqLine[]
+  stage_runs StageRun[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status, received_at(sort: Desc)])
+  @@map("rfqs")
+}
+
+model RfqLine {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  rfq_id          String   @db.Uuid
+  line_no         Int
+  raw_text        String
+  qty             Decimal? @db.Decimal(18, 4)
+  uom_raw         String?
+  part_number_raw String?
+  description_raw String?
+  attributes      Json     @default("{}")
+  source          Json
+  created_at      DateTime @default(now()) @db.Timestamptz
+  updated_at      DateTime @default(now()) @db.Timestamptz
+
+  rfq Rfq @relation(fields: [tenant_id, rfq_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, rfq_id, line_no])
+  @@unique([tenant_id, id])
+  @@map("rfq_lines")
+}
+
+model StageRun {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  rfq_id      String    @db.Uuid
+  stage       String
+  attempt     Int
+  status      String
+  output      Json?
+  error       Json?
+  started_at  DateTime  @db.Timestamptz
+  finished_at DateTime? @db.Timestamptz
+
+  rfq Rfq @relation(fields: [tenant_id, rfq_id], references: [tenant_id, id])
+
+  @@index([tenant_id, rfq_id, stage])
+  @@map("stage_runs")
+}
+
+model LlmCall {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id      String   @db.Uuid
+  rfq_id         String?  @db.Uuid
+  task           String
+  provider       String
+  model          String
+  prompt_version String
+  input_tokens   Int?
+  output_tokens  Int?
+  cost_usd       Decimal? @db.Decimal(12, 6)
+  latency_ms     Int?
+  outcome        String
+  response_key   String?
+  created_at     DateTime @default(now()) @db.Timestamptz
+
+  @@index([tenant_id, created_at(sort: Desc)])
+  @@map("llm_calls")
+}
+
+model CatalogItem {
+  id                  String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id           String                       @db.Uuid
+  erp_item_id         String
+  sku                 String
+  sku_norm            String
+  mpn                 String?
+  mpn_norm            String?
+  upc                 String?
+  item_type           String                       @default("inventory")
+  name                String
+  description         String?
+  category_code       String?
+  brand               String?
+  specs               Json                         @default("{}")
+  specs_overrides     Json                         @default("{}")
+  base_uom            String                       @default("EA")
+  uom_conversions     Json                         @default("[]")
+  list_price          Decimal?                     @db.Decimal(18, 6)
+  standard_cost       Decimal?                     @db.Decimal(18, 6)
+  cost_updated_at     DateTime?                    @db.Timestamptz
+  qty_on_hand_cache   Decimal?                     @db.Decimal(18, 4)
+  qty_available_cache Decimal?                     @db.Decimal(18, 4)
+  stock_cached_at     DateTime?                    @db.Timestamptz
+  is_active           Boolean                      @default(true)
+  superseded_by       String?                      @db.Uuid
+  text_hash           String?                      @db.Char(64)
+  embedding           Unsupported("vector(1024)")?
+  embedding_model     String?
+  search_text         String?                      @default(dbgenerated())
+  search_tsv          Unsupported("tsvector")?     @default(dbgenerated())
+  erp_synced_at       DateTime                     @default(now()) @db.Timestamptz
+  created_at          DateTime                     @default(now()) @db.Timestamptz
+  updated_at          DateTime                     @default(now()) @db.Timestamptz
+
+  customer_part_numbers CustomerPartNumber[]
+  sku_aliases           SkuAlias[]
+  customer_item_history CustomerItemHistory[]
+
+  @@unique([tenant_id, erp_item_id])
+  @@unique([tenant_id, sku])
+  @@unique([tenant_id, id])
+  @@index([tenant_id, sku_norm])
+  @@index([tenant_id, mpn_norm])
+  @@index([tenant_id, upc])
+  @@map("catalog_items")
+}
+
+model UomCode {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  raw_code   String
+  norm_code  String
+  ambiguous  Boolean  @default(false)
+  created_at DateTime @default(now()) @db.Timestamptz
+  updated_at DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, raw_code])
+  @@unique([tenant_id, id])
+  @@map("uom_codes")
+}
+
+model CatalogImport {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String   @db.Uuid
+  kind              String   @default("catalog")
+  mode              String   @default("full")
+  file_key          String
+  mapping           Json     @default("{}")
+  status            String   @default("pending")
+  total_rows        Int      @default(0)
+  valid_rows        Int      @default(0)
+  rejected_rows     Int      @default(0)
+  reject_report_key String?
+  created_by        String?  @db.Uuid
+  created_at        DateTime @default(now()) @db.Timestamptz
+  updated_at        DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@map("catalog_imports")
+}
+
+model CustomerPartNumber {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  customer_id      String   @db.Uuid
+  part_number_norm String
+  part_number_raw  String
+  catalog_item_id  String   @db.Uuid
+  created_at       DateTime @default(now()) @db.Timestamptz
+  updated_at       DateTime @default(now()) @db.Timestamptz
+
+  catalog_item CatalogItem @relation(fields: [tenant_id, catalog_item_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, customer_id, part_number_norm])
+  @@unique([tenant_id, id])
+  @@map("customer_part_numbers")
+}
+
+model Customer {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String    @db.Uuid
+  erp_customer_id    String
+  name               String
+  email_domains      String[]  @default([])
+  price_level        String?
+  terms              String?
+  tax_code           String?
+  credit_limit_cache Decimal?  @db.Decimal(18, 6)
+  open_balance_cache Decimal?  @db.Decimal(18, 6)
+  credit_hold_cache  Boolean   @default(false)
+  credit_cached_at   DateTime? @db.Timestamptz
+  is_active          Boolean   @default(true)
+  created_at         DateTime  @default(now()) @db.Timestamptz
+  updated_at         DateTime  @default(now()) @db.Timestamptz
+
+  contacts              CustomerContact[]
+  ship_tos              CustomerShipTo[]
+  customer_item_history CustomerItemHistory[]
+
+  @@unique([tenant_id, erp_customer_id])
+  @@unique([tenant_id, id])
+  @@map("customers")
+}
+
+model CustomerContact {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  customer_id String   @db.Uuid
+  name        String?
+  email_norm  String?
+  phone_e164  String?
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @default(now()) @db.Timestamptz
+
+  customer Customer @relation(fields: [tenant_id, customer_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, email_norm])
+  @@map("customer_contacts")
+}
+
+model CustomerShipTo {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  customer_id String   @db.Uuid
+  erp_ref     String?
+  address     Json     @default("{}")
+  raw         String
+  is_default  Boolean  @default(false)
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @default(now()) @db.Timestamptz
+
+  customer Customer @relation(fields: [tenant_id, customer_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, id])
+  @@map("customer_ship_tos")
+}
+
+model CustomerItemHistory {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  customer_id     String    @db.Uuid
+  catalog_item_id String    @db.Uuid
+  avg_qty         Decimal   @default(0) @db.Decimal(18, 4)
+  last_qty        Decimal?  @db.Decimal(18, 4)
+  last_price      Decimal?  @db.Decimal(18, 6)
+  last_date       DateTime? @db.Date
+  order_count     Int       @default(0)
+  updated_at      DateTime  @default(now()) @db.Timestamptz
+
+  customer     Customer    @relation(fields: [tenant_id, customer_id], references: [tenant_id, id])
+  catalog_item CatalogItem @relation(fields: [tenant_id, catalog_item_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, customer_id, catalog_item_id])
+  @@map("customer_item_history")
+}
+
+model Vendor {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  erp_vendor_id        String
+  name                 String
+  emails               String[] @default([])
+  preferred_categories String[] @default([])
+  created_at           DateTime @default(now()) @db.Timestamptz
+  updated_at           DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, erp_vendor_id])
+  @@unique([tenant_id, id])
+  @@map("vendors")
+}
+
+model SkuAlias {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  customer_id     String?   @db.Uuid
+  raw_text_norm   String
+  catalog_item_id String    @db.Uuid
+  uom_hint        String?
+  source          String
+  confidence      Decimal   @db.Decimal(4, 3)
+  confirmations   Int       @default(1)
+  usage_count     Int       @default(0)
+  verified_by     String?   @db.Uuid
+  status          String    @default("active")
+  last_used_at    DateTime? @db.Timestamptz
+  created_at      DateTime  @default(now()) @db.Timestamptz
+  updated_at      DateTime  @default(now()) @db.Timestamptz
+
+  catalog_item CatalogItem @relation(fields: [tenant_id, catalog_item_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, id])
+  @@map("sku_aliases")
+}
+
+model CustomerPriceRule {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  customer_id     String?   @db.Uuid
+  catalog_item_id String?   @db.Uuid
+  category_code   String?
+  rule_type       String
+  rule_payload    Json
+  priority        Int       @default(100)
+  effective_from  DateTime? @db.Date
+  effective_to    DateTime? @db.Date
+  source          String    @default("ADMIN")
+  created_at      DateTime  @default(now()) @db.Timestamptz
+  updated_at      DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, customer_id, catalog_item_id, category_code])
+  @@map("customer_price_rules")
+}
+
+model QuoteSequence {
+  tenant_id  String @id @db.Uuid
+  year       Int
+  last_value Int    @default(0)
+
+  @@map("quote_sequences")
+}
+
+model Quotation {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  rfq_id          String?  @db.Uuid
+  quote_number    String
+  customer_id     String?  @db.Uuid
+  owner_user_id   String?  @db.Uuid
+  current_version Int      @default(1)
+  status          String
+  outcome         String?
+  outcome_reason  String?
+  created_at      DateTime @default(now()) @db.Timestamptz
+  updated_at      DateTime @default(now()) @db.Timestamptz
+
+  versions QuoteVersion[]
+
+  @@unique([tenant_id, quote_number])
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status])
+  @@map("quotations")
+}
+
+model QuoteVersion {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  quotation_id     String    @db.Uuid
+  version          Int
+  status           String
+  row_version      Int       @default(1)
+  header           Json
+  freight          Json?
+  subtotal         Decimal?  @db.Decimal(18, 6)
+  freight_amount   Decimal?  @db.Decimal(18, 6)
+  total            Decimal?  @db.Decimal(18, 6)
+  blended_margin   Decimal?  @db.Decimal(9, 6)
+  prices_live      Boolean   @default(false)
+  live_snapshot_at DateTime? @db.Timestamptz
+  frozen_at        DateTime? @db.Timestamptz
+  submitted_by     String?   @db.Uuid
+  approved_by      String?   @db.Uuid
+  approved_at      DateTime? @db.Timestamptz
+  approval_note    String?
+  sent_at          DateTime? @db.Timestamptz
+  sent_by          String?   @db.Uuid
+  pdf_key          String?
+  pdf_sha256       String?   @db.Char(64)
+  pdf_template_ver String?
+  created_at       DateTime  @default(now()) @db.Timestamptz
+  updated_at       DateTime  @default(now()) @db.Timestamptz
+
+  quotation  Quotation        @relation(fields: [tenant_id, quotation_id], references: [tenant_id, id])
+  lines      QuoteLine[]
+  exceptions QuoteException[]
+
+  @@unique([tenant_id, quotation_id, version])
+  @@unique([tenant_id, id])
+  @@map("quote_versions")
+}
+
+model QuoteLine {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String   @db.Uuid
+  version_id           String   @db.Uuid
+  line_no              Int
+  rfq_line_id          String?  @db.Uuid
+  raw_buyer_text       String?
+  catalog_item_id      String?  @db.Uuid
+  sku_snapshot         String?
+  mpn_snapshot         String?
+  description_snapshot String?
+  requested_qty        Decimal? @db.Decimal(18, 4)
+  requested_uom        String?
+  qty                  Decimal  @db.Decimal(18, 4)
+  uom                  String
+  conversion_factor    Decimal  @default(1) @db.Decimal(18, 6)
+  base_qty             Decimal  @db.Decimal(18, 4)
+  unit_price           Decimal  @db.Decimal(18, 6)
+  price_source         String
+  price_source_ref     String?
+  price_explanation    String?
+  unit_cost            Decimal? @db.Decimal(18, 6)
+  cost_source          String?
+  extended_price       Decimal  @db.Decimal(18, 6)
+  margin               Decimal? @db.Decimal(9, 6)
+  lead_time_days       Int?
+  stock_available      Decimal? @db.Decimal(18, 4)
+  match_stage          String?
+  match_confidence     Decimal? @db.Decimal(4, 3)
+  alternatives         Json?
+  is_freight           Boolean  @default(false)
+  note                 String?
+  created_at           DateTime @default(now()) @db.Timestamptz
+  updated_at           DateTime @default(now()) @db.Timestamptz
+
+  version QuoteVersion @relation(fields: [tenant_id, version_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, version_id, line_no])
+  @@unique([tenant_id, id])
+  @@map("quote_lines")
+}
+
+model QuoteException {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  version_id  String    @db.Uuid
+  line_id     String?   @db.Uuid
+  code        String
+  severity    String
+  message     String
+  data        Json?
+  resolved_at DateTime? @db.Timestamptz
+  resolved_by String?   @db.Uuid
+  resolution  String?
+  created_at  DateTime  @default(now()) @db.Timestamptz
+
+  version QuoteVersion @relation(fields: [tenant_id, version_id], references: [tenant_id, id])
+
+  @@index([tenant_id, version_id])
+  @@map("quote_exceptions")
+}
+
+model AuditEvent {
+  id         String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String                 @db.Uuid
+  actor_type String
+  actor_id   String?
+  action     String
+  entity     String
+  entity_id  String
+  before     Json?
+  after      Json?
+  request_id String?
+  ip         Unsupported("inet")?
+  at         DateTime               @default(now()) @db.Timestamptz
+
+  @@index([tenant_id, at(sort: Desc)])
+  @@index([tenant_id, entity, entity_id])
+  @@map("audit_events")
+}
+
+model UsageMeter {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  period     String   @db.Char(7)
+  metric     String
+  value      Decimal  @default(0) @db.Decimal(18, 6)
+  updated_at DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, period, metric])
+  @@map("usage_meters")
+}
+
+model Notification {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String    @db.Uuid
+  user_id    String?   @db.Uuid
+  kind       String
+  payload    Json      @default("{}")
+  read_at    DateTime? @db.Timestamptz
+  created_at DateTime  @default(now()) @db.Timestamptz
+
+  @@index([tenant_id, user_id, created_at(sort: Desc)])
+  @@map("notifications")
+}
+
+model ExportJob {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  requested_by String    @db.Uuid
+  status       String
+  file_key     String?
+  expires_at   DateTime? @db.Timestamptz
+  created_at   DateTime  @default(now()) @db.Timestamptz
+  updated_at   DateTime  @default(now()) @db.Timestamptz
+
+  @@map("exports")
+}
+
+model ErpConnection {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  provider        String
+  status          String    @default("connected")
+  external_ids    Json      @default("{}")
+  credentials_enc Bytes?
+  capabilities    Json      @default("{}")
+  max_concurrency Int       @default(1)
+  health          Json      @default("{}")
+  last_health_at  DateTime? @db.Timestamptz
+  created_at      DateTime  @default(now()) @db.Timestamptz
+  updated_at      DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, provider])
+  @@unique([tenant_id, id])
+  @@map("erp_connections")
+}
+
+model SyncCursor {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String    @db.Uuid
+  connection_id   String    @db.Uuid
+  entity          String
+  cursor          String?
+  last_success_at DateTime? @db.Timestamptz
+
+  @@unique([tenant_id, connection_id, entity])
+  @@map("sync_cursors")
+}
+
+model SyncRun {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  connection_id String    @db.Uuid
+  entity        String
+  mode          String
+  status        String
+  started_at    DateTime  @default(now()) @db.Timestamptz
+  finished_at   DateTime? @db.Timestamptz
+  counts        Json      @default("{}")
+  errors        Json      @default("[]")
+
+  @@index([tenant_id, started_at(sort: Desc)])
+  @@map("sync_runs")
+}
+
+model ErpWritebackLog {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String   @db.Uuid
+  quotation_id     String   @db.Uuid
+  version          Int
+  idempotency_key  String   @db.Char(64)
+  target_doc_type  String
+  dry_run_passed   Boolean  @default(false)
+  erp_external_id  String?
+  erp_reference    String?
+  status           String
+  attempts         Int      @default(1)
+  request_payload  Json     @default("{}")
+  response_payload Json?
+  approved_by      String?  @db.Uuid
+  created_at       DateTime @default(now()) @db.Timestamptz
+  updated_at       DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, quotation_id])
+  @@map("erp_writeback_logs")
+}
+
+model InboundOrder {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  rfq_id          String   @db.Uuid
+  quote_id        String?  @db.Uuid
+  quote_version   Int?
+  buyer_po_number String?
+  customer_id     String?  @db.Uuid
+  header          Json     @default("{}")
+  status          String   @default("pending_review")
+  created_at      DateTime @default(now()) @db.Timestamptz
+  updated_at      DateTime @default(now()) @db.Timestamptz
+
+  lines       InboundOrderLine[]
+  differences OrderDifference[]
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, status])
+  @@map("inbound_orders")
+}
+
+model InboundOrderLine {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  order_id        String   @db.Uuid
+  line_no         Int
+  raw_text        String
+  qty             Decimal? @db.Decimal(18, 4)
+  uom             String?
+  unit_price      Decimal? @db.Decimal(18, 6)
+  catalog_item_id String?  @db.Uuid
+  quote_line_id   String?  @db.Uuid
+
+  order InboundOrder @relation(fields: [tenant_id, order_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, order_id, line_no])
+  @@unique([tenant_id, id])
+  @@map("inbound_order_lines")
+}
+
+model OrderDifference {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  order_id      String    @db.Uuid
+  order_line_id String?   @db.Uuid
+  quote_line_id String?   @db.Uuid
+  kind          String
+  severity      String
+  message       String
+  data          Json?
+  resolution    String?
+  resolved_at   DateTime? @db.Timestamptz
+  resolved_by   String?   @db.Uuid
+
+  order InboundOrder @relation(fields: [tenant_id, order_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, id])
+  @@map("order_differences")
+}
+
+model Followup {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  quotation_id     String    @db.Uuid
+  step             Int
+  due_at           DateTime  @db.Timestamptz
+  status           String    @default("scheduled")
+  cancelled_reason String?
+  draft_subject    String?
+  draft_body       String?
+  sent_at          DateTime? @db.Timestamptz
+  created_at       DateTime  @default(now()) @db.Timestamptz
+  updated_at       DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, quotation_id, step])
+  @@index([tenant_id, status, due_at])
+  @@map("followups")
+}
+
+model BillingSubscription {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id            String    @unique @db.Uuid
+  provider             String    @default("stripe")
+  external_customer_id String?
+  external_sub_id      String?
+  plan                 String    @default("pilot")
+  status               String    @default("active")
+  included_units       Int       @default(300)
+  grace_until          DateTime? @db.Timestamptz
+  current_period_end   DateTime? @db.Timestamptz
+  updated_at           DateTime  @default(now()) @db.Timestamptz
+
+  @@map("billing_subscriptions")
+}
+
+model VendorRequest {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id          String    @db.Uuid
+  quotation_id       String    @db.Uuid
+  version_id         String    @db.Uuid
+  vendor_id          String    @db.Uuid
+  status             String    @default("drafted")
+  needed_by          DateTime? @db.Date
+  external_thread_id String?
+  email_subject      String?
+  email_body         String?
+  sent_at            DateTime? @db.Timestamptz
+  created_at         DateTime  @default(now()) @db.Timestamptz
+  updated_at         DateTime  @default(now()) @db.Timestamptz
+
+  lines  VendorRequestLine[]
+  quotes VendorQuote[]
+
+  @@unique([tenant_id, id])
+  @@map("vendor_requests")
+}
+
+model VendorRequestLine {
+  id                String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String  @db.Uuid
+  vendor_request_id String  @db.Uuid
+  quote_line_id     String  @db.Uuid
+  line_ref          String
+  sku               String?
+  description       String
+  qty               Decimal @db.Decimal(18, 4)
+  uom               String
+
+  vendor_request VendorRequest    @relation(fields: [tenant_id, vendor_request_id], references: [tenant_id, id])
+  quote_lines    VendorQuoteLine[]
+
+  @@unique([tenant_id, line_ref])
+  @@unique([tenant_id, id])
+  @@map("vendor_request_lines")
+}
+
+model VendorQuote {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id         String    @db.Uuid
+  vendor_request_id String    @db.Uuid
+  vendor_id         String    @db.Uuid
+  message_id        String?   @db.Uuid
+  valid_until       DateTime? @db.Date
+  freight_amount    Decimal?  @db.Decimal(18, 6)
+  notes             String?
+  received_at       DateTime  @default(now()) @db.Timestamptz
+
+  vendor_request VendorRequest     @relation(fields: [tenant_id, vendor_request_id], references: [tenant_id, id])
+  lines          VendorQuoteLine[]
+
+  @@unique([tenant_id, id])
+  @@map("vendor_quotes")
+}
+
+model VendorQuoteLine {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id              String   @db.Uuid
+  vendor_quote_id        String   @db.Uuid
+  vendor_request_line_id String   @db.Uuid
+  unit_price             Decimal  @db.Decimal(18, 6)
+  uom                    String
+  lead_time_days         Int?
+  moq                    Decimal? @db.Decimal(18, 4)
+  selected               Boolean  @default(false)
+
+  vendor_quote        VendorQuote       @relation(fields: [tenant_id, vendor_quote_id], references: [tenant_id, id])
+  vendor_request_line VendorRequestLine @relation(fields: [tenant_id, vendor_request_line_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, id])
+  @@map("vendor_quote_lines")
+}
+
+model TenantDocument {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  title       String
+  storage_key String?
+  created_by  String?  @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz
+
+  chunks TenantDocumentChunk[]
+
+  @@unique([tenant_id, id])
+  @@map("tenant_documents")
+}
+
+model TenantDocumentChunk {
+  id          String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String                       @db.Uuid
+  document_id String                       @db.Uuid
+  chunk_index Int
+  content     String
+  embedding   Unsupported("vector(1024)")?
+
+  document TenantDocument @relation(fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@unique([tenant_id, document_id, chunk_index])
+  @@map("tenant_document_chunks")
+}
+
+model CopilotConversation {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  title      String?
+  created_at DateTime @default(now()) @db.Timestamptz
+  updated_at DateTime @default(now()) @db.Timestamptz
+
+  messages CopilotMessage[]
+
+  @@unique([tenant_id, id])
+  @@map("copilot_conversations")
+}
+
+model CopilotMessage {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  conversation_id String   @db.Uuid
+  role            String
+  content         String
+  tool_calls      Json?
+  pending_action  Json?
+  action_status   String?
+  created_at      DateTime @default(now()) @db.Timestamptz
+
+  conversation CopilotConversation @relation(fields: [tenant_id, conversation_id], references: [tenant_id, id])
+
+  @@unique([tenant_id, id])
+  @@map("copilot_messages")
+}
+
+model BuyerQuoteLink {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String    @db.Uuid
+  quotation_id String    @db.Uuid
+  version      Int
+  token_hash   String    @db.Char(64)
+  expires_at   DateTime  @db.Timestamptz
+  status       String    @default("active")
+  buyer_name   String?
+  buyer_note   String?
+  responded_at DateTime? @db.Timestamptz
+  created_at   DateTime  @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, token_hash])
+  @@unique([tenant_id, id])
+  @@map("buyer_quote_links")
+}
+

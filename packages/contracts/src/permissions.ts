@@ -1,0 +1,77 @@
+import { z } from 'zod';
+
+export const UserRoleSchema = z.enum(['rep', 'manager', 'admin', 'readonly']);
+export type UserRole = z.infer<typeof UserRoleSchema>;
+
+export const PermissionSchema = z.enum([
+  'rfq:view_all',
+  'rfq:view_own',
+  'quote:edit',
+  'quote:submit',
+  'quote:approve_exceptions',
+  'quote:send',
+  'erp:write',
+  'rules:manage',
+  'thresholds:manage',
+  'aliases:suggest',
+  'aliases:manage',
+  'admin:users',
+  'admin:mailboxes',
+  'admin:connectors',
+  'admin:billing',
+  'admin:export',
+  'admin:replay',
+  'audit:view',
+]);
+export type Permission = z.infer<typeof PermissionSchema>;
+
+export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
+  rep: [
+    'rfq:view_own',
+    'quote:edit',
+    'quote:submit',
+    'quote:send',
+    'erp:write',
+    'aliases:suggest',
+  ],
+  manager: [
+    'rfq:view_all',
+    'rfq:view_own',
+    'quote:edit',
+    'quote:submit',
+    'quote:approve_exceptions',
+    'quote:send',
+    'erp:write',
+    'rules:manage',
+    'thresholds:manage',
+    'aliases:suggest',
+    'aliases:manage',
+    'audit:view',
+  ],
+  admin: [
+    'rfq:view_all',
+    'rfq:view_own',
+    'quote:edit',
+    'quote:submit',
+    'quote:approve_exceptions',
+    'quote:send',
+    'erp:write',
+    'rules:manage',
+    'thresholds:manage',
+    'aliases:suggest',
+    'aliases:manage',
+    'admin:users',
+    'admin:mailboxes',
+    'admin:connectors',
+    'admin:billing',
+    'admin:export',
+    'admin:replay',
+    'audit:view',
+  ],
+  readonly: ['rfq:view_all'],
+};
+
+export function hasPermission(role: UserRole, permission: Permission): boolean {
+  return ROLE_PERMISSIONS[role].includes(permission);
+}
+

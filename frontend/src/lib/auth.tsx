@@ -1,0 +1,104 @@
+import React, { createContext, useContext, useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Permission, UserRole, hasPermission } from '@cd/contracts';
+import { io } from 'socket.io-client';
+import { apiFetch, setCsrfToken } from '../api/client';
+
+export interface AuthMeResponse {
+  productName: string;
+  csrfToken: string;
+  user: {
+    id: string;
+    tenantId: string;
+    email: string;
+    name: string;
+    role: UserRole;
+    permissions: Permission[];
+  };
+  settings: {
+    currency: string;
+    timezone: string;
+    verticalPack: string;
+    quoteValidityDays: number;
+    sendMode: string;
+    featureFlags: Record<string, boolean>;
+    branding: Record<string, string>;
+  } | null;
+}
+
+interface AuthContextValue {
+  session: AuthMeResponse | null;
+  loading: boolean;
+  can: (perm: Permission) => boolean;
+  refetch: () => void;
+  logout: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue>({
+  session: null,
+  loading: true,
+  can: () => false,
+  refetch: () => {},
+  logout: async () => {},
+});
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
+  const { data, isLoading, refetch } = useQuery<AuthMeResponse | null>({
+    queryKey: ['auth', 'me'],
+    queryFn: async () => {
+      try {
+        const res = await apiFetch<AuthMeResponse>('/v1/auth/me');
+        setCsrfToken(res.csrfToken);
+        return res;
+      } catch {
+        return null;
+      }
+    },
+    retry: false,
+  });
+
+  useEffect(() => {
+    if (!data?.user) return;
+    const socket = io('/events', { withCredentials: true, transports: ['websocket', 'polling'] });
+    socket.on('rfq.new', () => {
+      void qc.invalidateQueries({ queryKey: ['rfqs'] });
+    });
+    socket.on('rfq.updated', (payload: { id?: string }) => {
+      void qc.invalidateQueries({ queryKey: ['rfqs'] });
+      if (payload?.id) void qc.invalidateQueries({ queryKey: ['rfq', payload.id] });
+    });
+    socket.on('quote.updated', (payload: { id?: string }) => {
+      void qc.invalidateQueries({ queryKey: ['rfqs'] });
+      if (payload?.id) void qc.invalidateQueries({ queryKey: ['quote', payload.id] });
+    });
+    socket.on('approval.requested', () => {
+      void qc.invalidateQueries({ queryKey: ['rfqs'] });
+    });
+    return () => {
+      socket.disconnect();
+    };
+  }, [data?.user, qc]);
+
+  const can = (perm: Permission) => {
+    if (!data?.user) return false;
+    return hasPermission(data.user.role, perm);
+  };
+
+  const logout = async () => {
+    await apiFetch('/v1/auth/logout', { method: 'POST' });
+    setCsrfToken('');
+    qc.setQueryData(['auth', 'me'], null);
+  };
+
+  return (
+    <AuthContext.Provider value={{ session: data ?? null, loading: isLoading, can, refetch, logout }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  return useContext(AuthContext);
+}
+
