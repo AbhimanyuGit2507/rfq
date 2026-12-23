@@ -17,6 +17,13 @@ const RespondSchema = z.object({
   note: z.string().max(2000).optional(),
 });
 
+/** A link shows one version. Once that version is revised its prices are no longer on offer. */
+function assertCurrent(linkVersion: number, currentVersion: number): void {
+  if (linkVersion !== currentVersion) {
+    throw new AppError('INVALID_TRANSITION', 'This quote has been revised. Ask your supplier for the new link.', HttpStatus.CONFLICT);
+  }
+}
+
 @Controller('v1')
 export class BuyerLinksController {
   constructor(
@@ -95,6 +102,7 @@ export class BuyerLinksController {
         include: { lines: { orderBy: { line_no: 'asc' } } },
       });
       if (!q || !v) throw new AppError('NOT_FOUND', 'Quote not found', HttpStatus.NOT_FOUND);
+      assertCurrent(link.version, q.current_version);
       // Never expose internal costs or margins to buyers (§22 / M18)
       return {
         linkStatus: link.status,
@@ -141,6 +149,11 @@ export class BuyerLinksController {
       if (link.status === 'accepted') {
         throw new AppError('INVALID_TRANSITION', 'Quote link has already been accepted', HttpStatus.CONFLICT);
       }
+      // Locked so a revision cannot start between this check and the acceptance.
+      const [q] = await tx.$queryRaw<Array<{ current_version: number }>>`
+        SELECT current_version FROM public.quotations WHERE id = ${link.quotation_id}::uuid FOR UPDATE`;
+      if (!q) throw new AppError('NOT_FOUND', 'Quote not found', HttpStatus.NOT_FOUND);
+      assertCurrent(link.version, q.current_version);
       const nextStatus = body.action === 'accept' ? 'accepted' : 'commented';
       const updated = await tx.buyerQuoteLink.update({
         where: { id: link.id },

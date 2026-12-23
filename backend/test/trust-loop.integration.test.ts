@@ -127,3 +127,18 @@ describe('the PDF', () => {
     expect(final.body.sha256).not.toBe(draft.body.sha256);
   });
 });
+
+describe('a buyer link', () => {
+  it('cannot accept a quote that has since been revised', async () => {
+    const { quote, version } = await ask('RFQ 5', 'Please quote\n60 ea 1/2-13 hex nut grade 8\n');
+    await stack.api('post', `/v1/quotes/${quote.id}/submit`, { rowVersion: version.row_version }).expect(201);
+    const link = await stack.api('post', `/v1/quotes/${quote.id}/buyer-link`).expect(201);
+    await stack.api('get', `/v1/buyer-links/${link.body.token}`).expect(200);
+    await stack.api('post', `/v1/quotes/${quote.id}/new-version`).expect(201);
+
+    await stack.api('get', `/v1/buyer-links/${link.body.token}`).expect(409);
+    await stack.api('post', `/v1/buyer-links/${link.body.token}/respond`, { action: 'accept' }).expect(409);
+    const after = await stack.api('get', `/v1/quotes/${quote.id}`).expect(200);
+    expect(after.body.quotation.outcome).not.toBe('won');
+  });
+});

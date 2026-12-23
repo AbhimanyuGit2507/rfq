@@ -611,7 +611,7 @@ export function BuyerQuoteLinkPage() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
         <div className="max-w-md rounded-xl border border-red-200 bg-white p-8 text-center text-sm font-medium text-red-700">
-          This quotation link is invalid or has expired.
+          {error instanceof ApiError && error.status === 409 ? error.message : 'This quotation link is invalid or has expired.'}
         </div>
       </div>
     );
