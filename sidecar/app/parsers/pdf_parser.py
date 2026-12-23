@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import re
 from typing import Any
 
 import fitz  # PyMuPDF
@@ -12,6 +13,47 @@ MIN_DIGITAL_CHARS = 200
 MIN_TEXT_AREA_RATIO = 0.30
 RENDER_DPI = 200
 MAX_IMAGE_LONG_SIDE = 2000
+
+
+# Only drawn lines make a table. Guessing columns from the gaps between words cuts words in two
+# ("304 stainless" became "30"), so a table without lines is read as text, row by row.
+RULED = {"vertical_strategy": "lines", "horizontal_strategy": "lines"}
+
+HEADER_WORDS = {
+    "item", "line", "no", "qty", "quantity", "uom", "um", "unit", "units", "part", "sku", "description",
+    "desc", "size", "material", "grade", "finish", "price", "mfg", "mpn", "product", "catalog", "pos",
+}
+
+
+def _looks_like_header(row: list[str]) -> bool:
+    words = [set(re.findall(r"[a-z]+", cell.lower())) for cell in row]
+    return sum(1 for w in words if w & HEADER_WORDS) >= 2
+
+
+def _text_outside(page: Any, boxes: list[tuple[float, float, float, float]]) -> str:
+    """The words that are not in a table, one line per printed row, wide gaps kept as three spaces."""
+
+    def inside(w: dict[str, Any]) -> bool:
+        x, y = (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2
+        return any(x0 <= x <= x1 and top <= y <= bottom for x0, top, x1, bottom in boxes)
+
+    rows: list[list[dict[str, Any]]] = []
+    for w in sorted((w for w in page.extract_words() if not inside(w)), key=lambda w: (w["top"] + w["bottom"]) / 2):
+        middle = (w["top"] + w["bottom"]) / 2
+        if rows and rows[-1][0]["top"] <= middle <= rows[-1][0]["bottom"]:
+            rows[-1].append(w)
+        else:
+            rows.append([w])
+
+    lines = []
+    for row in rows:
+        row.sort(key=lambda w: w["x0"])
+        line = row[0]["text"]
+        for left, right in zip(row, row[1:]):
+            wide = right["x0"] - left["x1"] > (right["bottom"] - right["top"])
+            line += ("   " if wide else " ") + right["text"]
+        lines.append(line)
+    return "\n".join(lines).strip()
 
 
 def _is_digital_page(page: fitz.Page) -> bool:
@@ -73,11 +115,6 @@ def parse_pdf(attachment_id: str, data: bytes) -> dict[str, Any]:
             page_no = idx + 1
             if _is_digital_page(page):
                 digital_pages.add(page_no)
-                txt = (page.get_text("text") or "").strip()
-                if txt:
-                    text_blocks.append(
-                        {"ref": {"attachmentId": attachment_id, "page": page_no}, "text": txt}
-                    )
             else:
                 scan_pages.append({"page": page_no, "imageKey": ""})
     finally:
@@ -87,26 +124,36 @@ def parse_pdf(attachment_id: str, data: bytes) -> dict[str, Any]:
         with pdfplumber.open(io.BytesIO(data)) as plumber_pdf:
             for page_no in sorted(digital_pages):
                 p = plumber_pdf.pages[page_no - 1]
-                extracted = p.extract_tables({"vertical_strategy": "lines", "horizontal_strategy": "lines"})
-                if not extracted:
-                    extracted = p.extract_tables({"vertical_strategy": "text", "horizontal_strategy": "text"})
-                for tbl in extracted or []:
-                    cleaned_rows = [[(cell or "").strip() for cell in row] for row in tbl if any((cell or "").strip() for cell in row)]
-                    if len(cleaned_rows) >= 2:
-                        headers = cleaned_rows[0]
-                        body = cleaned_rows[1:]
-                        tables.append(
-                            {
-                                "ref": {"attachmentId": attachment_id, "page": page_no},
-                                "headerRowIndex": 1,
-                                "headers": headers,
-                                "rows": body,
-                                "rowRefs": [
-                                    {"attachmentId": attachment_id, "page": page_no, "row": i + 2}
-                                    for i in range(len(body))
-                                ],
-                            }
-                        )
+                ref = {"attachmentId": attachment_id, "page": page_no}
+                table_boxes = []
+                for found in p.find_tables(RULED):
+                    rows = [[(cell or "").strip() for cell in row] for row in found.extract()]
+                    rows = [row for row in rows if any(row)]
+                    if len(rows) < 2:
+                        continue
+                    table_boxes.append(found.bbox)
+                    previous = tables[-1] if tables else None
+                    continues = (
+                        previous is not None
+                        and previous["ref"]["page"] == page_no - 1
+                        and len(previous["headers"]) == len(rows[0])
+                        and not _looks_like_header(rows[0])
+                    )
+                    headers = previous["headers"] if continues else rows[0]
+                    body = rows if continues else rows[1:]
+                    first_row = 1 if continues else 2
+                    tables.append(
+                        {
+                            "ref": ref,
+                            "headerRowIndex": 1,
+                            "headers": headers,
+                            "rows": body,
+                            "rowRefs": [{**ref, "row": i + first_row} for i in range(len(body))],
+                        }
+                    )
+                text = _text_outside(p, table_boxes)
+                if text:
+                    text_blocks.append({"ref": ref, "text": text})
 
     kind = "pdf_scan" if (len(scan_pages) > 0 and not digital_pages) else "pdf_digital"
     return {
