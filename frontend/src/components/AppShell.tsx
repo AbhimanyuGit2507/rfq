@@ -4,6 +4,7 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { LogOut, Menu, X } from 'lucide-react';
 import { apiFetch, setCsrfToken } from '../api/client';
 import { useAuth } from '../lib/auth';
+import { DeletionNotice } from '../routes/WorkspaceData';
 import { Logo } from './HexMark';
 
 interface NavItem {
@@ -117,7 +118,7 @@ export function AppShell() {
   };
 
   const tenants = tenantsData?.items ?? [];
-  const tenantName = tenants.find((t) => t.tenant_id === session?.user.tenantId)?.tenant_name;
+  const tenantName = session?.workspace.name;
 
   const rail = (
     <div className="flex h-full flex-col bg-slate-100">
@@ -188,6 +189,7 @@ export function AppShell() {
           <Logo className="h-6 w-6" />
           <span className="font-semibold">{session?.productName ?? 'Counterdesk'}</span>
         </header>
+        <DeletionNotice />
         <main className="flex-1 overflow-auto bg-slate-50">
           <Suspense fallback={null}>
             <Outlet />

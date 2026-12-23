@@ -31,6 +31,7 @@ const CopilotPage = page(phase3, 'CopilotPage');
 const PartnerPage = page(phase3, 'PartnerPage');
 const SourcingPage = page(phase3, 'SourcingPage');
 const ApprovalsPage = page(() => import('./routes/ApprovalsPage'), 'ApprovalsPage');
+const SetPasswordPage = page(() => import('./routes/SetPasswordPage'), 'SetPasswordPage');
 const QuotePreviewPage = page(() => import('./routes/QuotePreviewPage'), 'QuotePreviewPage');
 
 const queryClient = new QueryClient({
@@ -53,6 +54,7 @@ export function App() {
             <Suspense fallback={null}>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/set-password" element={<SetPasswordPage />} />
               <Route path="/q/:token" element={<BuyerQuoteLinkPage />} />
               <Route
                 path="/"

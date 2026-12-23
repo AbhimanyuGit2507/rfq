@@ -7,6 +7,7 @@ import { apiFetch, setCsrfToken } from '../api/client';
 export interface AuthMeResponse {
   productName: string;
   csrfToken: string;
+  workspace: { name: string; deleteAfter: string | null };
   user: {
     id: string;
     tenantId: string;

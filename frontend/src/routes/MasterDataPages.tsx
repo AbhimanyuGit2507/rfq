@@ -318,7 +318,7 @@ export function PriceRulesPage() {
   const { data } = useQuery({
     queryKey: ['price-rules'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; rule_type: string; priority: number; rule_payload: unknown }> }>('/v1/price-rules'),
+      apiFetch<{ items: Array<{ id: string; rule_type: string; priority: number; rule_payload: unknown }>; fromErp: number }>('/v1/price-rules'),
   });
 
   const testRule = async () => {
@@ -363,6 +363,13 @@ export function PriceRulesPage() {
             {testResult && <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-mono font-medium text-emerald-700">{testResult}</span>}
           </div>
         </SectionCard>
+
+        {Boolean(data?.fromErp) && (
+          <p className="text-sm text-slate-600">
+            {data!.fromErp.toLocaleString()} prices from your QuickBooks price levels are used when QuickBooks cannot be reached. Change them in
+            QuickBooks.
+          </p>
+        )}
 
         {!data?.items.length ? (
           <EmptyState icon={Scale} title="No price rules" description="Quotes use the contract price from the ERP, or the list price." />

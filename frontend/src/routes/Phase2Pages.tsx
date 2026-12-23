@@ -93,6 +93,14 @@ export function OrdersPage() {
   );
 }
 
+/** Why the reminders for a quote stopped. */
+const STOPPED: Record<string, string> = {
+  buyer_replied: 'The buyer answered',
+  po_linked: 'The buyer ordered',
+  buyer_accepted_link: 'The buyer accepted the quote',
+  outcome_set: 'The quote was decided',
+};
+
 export function FollowupsPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
@@ -107,6 +115,7 @@ export function FollowupsPage() {
           step: number;
           due_at: string;
           status: string;
+          cancelled_reason: string | null;
           draft_subject: string | null;
           draft_body: string | null;
         }>;
@@ -139,7 +148,7 @@ export function FollowupsPage() {
     <div className="min-h-full">
       <PageHeader
         title="Follow-ups"
-        subtitle="Drafts written 3, 7 and 14 days after a quote is sent. They stop when the buyer orders."
+        subtitle="Drafts written 3, 7 and 14 days after a quote is sent. They stop when the buyer answers or orders."
         actions={
           <button
             type="button"
@@ -195,6 +204,9 @@ export function FollowupsPage() {
                       Due {new Date(f.due_at).toLocaleDateString()}
                     </span>
                     <StatusBadge value={f.status} />
+                    {f.status === 'cancelled' && f.cancelled_reason && (
+                      <span className="text-slate-600">{STOPPED[f.cancelled_reason] ?? 'Stopped'}</span>
+                    )}
                     <Link to={`/quote/${f.quotation_id}/preview`} className="font-medium text-blue-600 hover:underline">
                       Open Quote →
                     </Link>

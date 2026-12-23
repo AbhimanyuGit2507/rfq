@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Download, Plus, Shield } from 'lucide-react';
+import { Plus, Shield } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { DEFAULT_MARGIN_FLOOR } from '@cd/contracts';
 import { ErpSettingsSection } from './ErpSettings';
+import { PeopleSettings } from './PeopleSettings';
+import { WorkspaceData } from './WorkspaceData';
 import { PageHeader, SectionCard, StatCard, StatusBadge, useToast } from '../components/ui';
 
 export function OnboardingPage() {
@@ -50,6 +53,8 @@ export function OnboardingPage() {
   );
 }
 
+const asPercent = (share: string) => String(Number((Number(share) * 100).toFixed(2)));
+
 export function SettingsPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
@@ -57,11 +62,7 @@ export function SettingsPage() {
   const [verticalPack, setVerticalPack] = useState('fasteners');
   const [regionPack, setRegionPack] = useState<'us' | 'ca' | 'uk'>('us');
   const [validityDays, setValidityDays] = useState('30');
-  const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserName, setNewUserName] = useState('');
-  const [newUserRole, setNewUserRole] = useState<'rep' | 'manager' | 'admin' | 'readonly'>('rep');
-  const [newUserPassword, setNewUserPassword] = useState('');
-  const [marginFloorDraft, setMarginFloorDraft] = useState('0.15');
+  const [marginFloorDraft, setMarginFloorDraft] = useState('');
 
   const { data: settings } = useQuery({
     queryKey: ['settings'],
@@ -79,12 +80,6 @@ export function SettingsPage() {
     queryFn: () =>
       apiFetch<{ items: Array<{ id: string; display_address: string; intake_address: string; status: string }> }>('/v1/mailboxes'),
   });
-  const { data: users } = useQuery({
-    queryKey: ['users'],
-    queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; name: string; email: string; role: string; status: string }> }>('/v1/users'),
-  });
-
   useEffect(() => {
     if (settings) {
       setVerticalPack(settings.vertical_pack);
@@ -94,8 +89,9 @@ export function SettingsPage() {
   }, [settings]);
 
   useEffect(() => {
-    const mf = thresholds?.items.find((t) => t.key === 'margin_floor');
-    if (mf) setMarginFloorDraft(mf.value);
+    const mf = thresholds?.items.find((t) => t.scope === 'tenant' && t.key === 'margin.floor') ??
+      thresholds?.items.find((t) => t.key === 'margin_floor');
+    if (thresholds) setMarginFloorDraft(asPercent(mf?.value ?? DEFAULT_MARGIN_FLOOR));
   }, [thresholds]);
 
   const saveSettings = async (e: React.FormEvent) => {
@@ -123,7 +119,7 @@ export function SettingsPage() {
       await apiFetch('/v1/thresholds', {
         method: 'PATCH',
         body: JSON.stringify({
-          items: [{ key: 'margin_floor', scope: 'tenant', scopeRef: '', value: marginFloorDraft }],
+          items: [{ key: 'margin.floor', scope: 'tenant', scopeRef: '', value: String(Number((Number(marginFloorDraft) / 100).toFixed(4))) }],
         }),
       });
       notify('success', 'Lowest margin saved');
@@ -142,28 +138,6 @@ export function SettingsPage() {
       void qc.invalidateQueries({ queryKey: ['mailboxes'] });
     } catch (err) {
       notify('error', err instanceof ApiError ? err.message : 'The address was not created. Try again.');
-    }
-  };
-
-  const addUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/v1/users', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: newUserName,
-          email: newUserEmail,
-          role: newUserRole,
-          ...(newUserPassword ? { password: newUserPassword } : {}),
-        }),
-      });
-      setNewUserName('');
-      setNewUserEmail('');
-      setNewUserPassword('');
-      notify('success', 'Team member invited');
-      void qc.invalidateQueries({ queryKey: ['users'] });
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The person was not added. Try again.');
     }
   };
 
@@ -206,21 +180,13 @@ export function SettingsPage() {
           <SectionCard title="Lowest margin" subtitle="A quote below this goes to a manager.">
             <form onSubmit={saveThreshold} className="mb-3 flex items-end gap-2">
               <div className="flex-1">
-                <label className="block font-medium text-slate-700">As a decimal: 0.15 means 15%</label>
-                <input value={marginFloorDraft} onChange={(e) => setMarginFloorDraft(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
+                <label className="block font-medium text-slate-700">Percent of the selling price</label>
+                <input type="number" min="0" max="99" step="0.1" required aria-label="Lowest margin in percent" value={marginFloorDraft} onChange={(e) => setMarginFloorDraft(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
               </div>
               <button type="submit" className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">
                 Save margin
               </button>
             </form>
-            <div className="divide-y divide-slate-100">
-              {thresholds?.items.map((t) => (
-                <div key={t.id} className="flex justify-between py-1.5">
-                  <span className="font-mono text-slate-600">{t.key} ({t.scope})</span>
-                  <span className="font-mono font-semibold text-slate-900">{t.value}</span>
-                </div>
-              ))}
-            </div>
           </SectionCard>
         </div>
 
@@ -252,42 +218,14 @@ export function SettingsPage() {
           </div>
         </SectionCard>
 
-        <SectionCard title={`People (${users?.items.length ?? 0})`}>
-          <form onSubmit={addUser} className="mb-3 flex flex-wrap gap-2">
-            <input required placeholder="Full name" value={newUserName} onChange={(e) => setNewUserName(e.target.value)} className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5" />
-            <input required type="email" placeholder="user@company.com" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} className="min-w-[180px] flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5" />
-            <select value={newUserRole} onChange={(e) => setNewUserRole(e.target.value as 'rep' | 'manager' | 'admin' | 'readonly')} className="rounded-lg border border-slate-300 px-2.5 py-1.5">
-              <option value="rep">Sales Rep</option>
-              <option value="manager">Manager</option>
-              <option value="admin">Admin</option>
-              <option value="readonly">Read-only</option>
-            </select>
-            <input type="password" placeholder="Optional password (10+ chars)" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} className="w-48 rounded-lg border border-slate-300 px-2.5 py-1.5" />
-            <button type="submit" className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">Add person</button>
-          </form>
-          <div className="divide-y divide-slate-100">
-            {users?.items.map((u) => (
-              <div key={u.id} className="flex items-center justify-between py-2">
-                <div>
-                  <span className="font-medium text-slate-900">{u.name}</span>{' '}
-                  <span className="text-slate-500">({u.email})</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-xs text-slate-700">{u.role}</span>
-                  <StatusBadge value={u.status} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </SectionCard>
+        <PeopleSettings />
+        <WorkspaceData />
       </div>
     </div>
   );
 }
 
 export function AdminPage() {
-  const { notify } = useToast();
-  const [exportUrl, setExportUrl] = useState<string | null>(null);
   const { data: health } = useQuery({
     queryKey: ['admin', 'health'],
     queryFn: () => apiFetch<{ db: string; redis: string; sidecar: string }>('/v1/admin/health'),
@@ -305,44 +243,14 @@ export function AdminPage() {
     queryFn: () => apiFetch<{ items: Array<{ id: string; action: string; entity: string; at: string }> }>('/v1/audit'),
   });
 
-  const runExport = async () => {
-    try {
-      const res = await apiFetch<{ downloadUrl: string }>('/v1/exports', { method: 'POST' });
-      setExportUrl(res.downloadUrl);
-      notify('success', 'Your data is ready to download');
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'Export failed');
-    }
-  };
-
   return (
     <div className="min-h-full">
       <PageHeader
         title="System"
         subtitle="Whether everything is running, what failed, and who did what."
-        actions={
-          <button
-            type="button"
-            onClick={() => void runExport()}
-            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-          >
-            <Download className="h-3.5 w-3.5" /> Download all data
-          </button>
-        }
       />
 
       <div className="mx-auto max-w-6xl space-y-5 p-6 text-xs">
-        {exportUrl && (
-          <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-emerald-900">
-            <span className="flex items-center gap-2 font-medium">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600" /> Your data is ready. The link works for 24 hours.
-            </span>
-            <a href={exportUrl} className="font-semibold underline">
-              Download ZIP
-            </a>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatCard label="Database" value={health?.db ?? '…'} tone={health?.db === 'ok' ? 'success' : 'default'} />
           <StatCard label="Work queue" value={health?.redis ?? '…'} tone={health?.redis === 'ok' ? 'success' : 'default'} />

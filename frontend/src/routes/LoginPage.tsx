@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { apiFetch, ApiError, setCsrfToken } from '../api/client';
 import { HexMark, Logo } from '../components/HexMark';
 import { useAuth } from '../lib/auth';
@@ -16,7 +16,8 @@ const DEMO_PASSWORD = 'Counterdesk123!';
 
 export function LoginPage() {
   const { session, refetch } = useAuth();
-  const [email, setEmail] = useState('');
+  const from = useLocation().state as { email?: string; passwordSet?: boolean } | null;
+  const [email, setEmail] = useState(from?.email ?? '');
   const [password, setPassword] = useState('');
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
@@ -75,6 +76,12 @@ export function LoginPage() {
           <h1 className="text-xl font-semibold">{pendingToken ? 'Enter your code' : 'Sign in'}</h1>
           {pendingToken && <p className="mt-1 text-sm text-slate-600">Six digits from your authenticator app.</p>}
 
+          {from?.passwordSet && !pendingToken && !error && (
+            <p role="status" className="mt-1 text-sm text-slate-600">
+              Your password is saved. Sign in with it now.
+            </p>
+          )}
+
           {error && (
             <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
               {error}
@@ -131,6 +138,7 @@ export function LoginPage() {
               <button type="submit" disabled={submitting} className="btn btn-primary w-full py-2.5 text-sm">
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
+              <p className="text-sm text-slate-600">Forgot your password? Ask your administrator for a new password link.</p>
             </form>
           )}
 

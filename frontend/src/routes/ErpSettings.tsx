@@ -3,6 +3,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, ApiError } from '../api/client';
 import { SectionCard, StatusBadge, useToast } from '../components/ui';
 
+type Entity = 'catalog' | 'customers' | 'price_rules';
+const NAMES: Record<Entity, string> = { catalog: 'items', customers: 'customers', price_rules: 'prices' };
+
 interface ChargeMapping {
   mapping: { freightItemId: string | null; miscItemId: string | null };
   candidates: Array<{ erpItemId: string; name: string }>;
@@ -23,9 +26,11 @@ export function ErpSettingsSection() {
   const { data: runs } = useQuery({
     queryKey: ['erp-sync-runs'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; entity: string; status: string; started_at: string; counts?: { upserted?: number } }> }>(
-        '/v1/erp/sync-runs',
-      ),
+      apiFetch<{
+        items: Array<{ id: string; entity: Entity; status: string; started_at: string; counts?: { upserted?: number } }>;
+        lastSuccess: Array<{ entity: Entity; last_success_at: string | null }>;
+      }>('/v1/erp/sync-runs'),
+    refetchInterval: 30_000,
   });
   const { data: charges } = useQuery({
     queryKey: ['erp-charges'],
@@ -54,16 +59,16 @@ export function ErpSettingsSection() {
       });
       setApiKey('');
       return 'QuickBooks Desktop is connected';
-    }, ['erp-health', 'erp-charges']);
+    }, ['erp-health', 'erp-charges', 'erp-sync-runs']);
   };
 
-  const sync = (entity: 'catalog' | 'customers') =>
+  const sync = (entity: Entity) =>
     void run(async () => {
       const res = await apiFetch<{ upserted: number }>('/v1/erp/sync', {
         method: 'POST',
         body: JSON.stringify({ entity, mode: 'delta' }),
       });
-      return `${res.upserted} ${entity === 'catalog' ? 'items' : 'customers'} updated`;
+      return `${res.upserted} ${NAMES[entity]} updated`;
     }, ['erp-sync-runs']);
 
   const mapCharge = (key: 'freightItemId' | 'miscItemId', value: string) =>
@@ -109,13 +114,22 @@ export function ErpSettingsSection() {
       </p>
 
       {connected && (
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" disabled={busy} onClick={() => sync('catalog')} className="btn">
-            Update items
-          </button>
-          <button type="button" disabled={busy} onClick={() => sync('customers')} className="btn">
-            Update customers
-          </button>
+        <div className="mt-5">
+          <h3 className="text-sm font-semibold">Updated every hour</h3>
+          <ul className="mt-1 divide-y divide-slate-200 text-sm">
+            {(Object.keys(NAMES) as Entity[]).map((entity) => {
+              const at = runs?.lastSuccess.find((l) => l.entity === entity)?.last_success_at;
+              return (
+                <li key={entity} className="flex flex-wrap items-center gap-3 py-2">
+                  <span className="w-24 capitalize">{NAMES[entity]}</span>
+                  <span className="flex-1 text-slate-600">{at ? `Last updated ${new Date(at).toLocaleString()}` : 'Not read yet'}</span>
+                  <button type="button" disabled={busy} onClick={() => sync(entity)} className="btn" aria-label={`Update ${NAMES[entity]} now`}>
+                    Update now
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 
@@ -155,7 +169,7 @@ export function ErpSettingsSection() {
           {runs!.items.slice(0, 5).map((r) => (
             <li key={r.id} className="flex items-center justify-between py-2">
               <span>
-                {r.counts?.upserted ?? 0} {r.entity === 'catalog' ? 'items' : r.entity}, {new Date(r.started_at).toLocaleString()}
+                {r.counts?.upserted ?? 0} {NAMES[r.entity] ?? r.entity}, {new Date(r.started_at).toLocaleString()}
               </span>
               <StatusBadge value={r.status} />
             </li>
