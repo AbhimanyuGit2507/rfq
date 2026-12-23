@@ -20,3 +20,30 @@
 - PostgreSQL managed PITR (≥ 7-day window, RPO ≤ 15 min, RTO ≤ 4 h) + daily logical `pg_dump` backups.
 - Quarterly restore to staging with row-count and checksum verification.
 
+
+## 6. Database Passwords
+- Migration `0002` creates the roles with passwords that are public. Before the first production migration run
+  `scripts/create-db-roles.mjs` with an admin connection and two passwords of your own. The migration then leaves the roles alone.
+- To change passwords later, run it again, then update `DATABASE_URL` and `DATABASE_MIGRATE_URL` and restart.
+- With `NODE_ENV=production` the backend does not start while a role still accepts a public password.
+
+## 7. Someone Cannot Sign In
+- An admin opens Settings, People, New password link, and passes the link on. It works once, for 3 days, and replaces older links.
+- Setting a password ends that person's open sessions.
+- When the only admin is locked out there is no ready-made command: call `AuthService.issuePasswordLink` from a one-off script with the production settings.
+
+## 8. Export and Deletion of a Workspace
+- Admins do both in Settings. The hourly `maintenance` queue removes old exports and carries out deletions.
+- A deletion that fails is logged as `Maintenance failed: workspace deletion` and tried again every hour. Files go first, then rows.
+- Backups keep the data until they expire. After restoring one, compare it with `platform.tenants.deleted_at` from before
+  the restore and delete those workspaces again. Tell customers the backup period when they ask for deletion.
+- Object storage: versions are removed too. Object lock, if switched on, prevents deletion.
+
+## 9. Error Tracking
+- Set `ERROR_TRACKING_DSN` to the DSN of a Sentry-compatible project. Empty means errors are only in the log.
+- Server errors, failed jobs, failed housekeeping and pages that break in the browser are reported with the place and the tenant id,
+  never with message text, prices or customer names.
+
+## 10. QuickBooks Data Is Old
+- Settings shows when items, customers and prices were last read. `sync_runs` has the reason of a failed run.
+- The computer with the company file has to be on. The next check is within 15 minutes of it coming back.
