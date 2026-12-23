@@ -7,15 +7,24 @@ export interface CompareQuoteLine {
   baseQty: string;
   unitPrice: string;
   uom: string;
+  /** Base units in one `uom`. Without it, prices are compared only when both units are the same. */
+  unitFactor?: string | null;
 }
 
 export interface CompareOrderLine {
   orderLineId: string;
   lineNo: number;
+  /** Null when the item is not certain and a person has to choose it. */
   catalogItemId: string | null;
+  /** Null when the quantity or its unit could not be read. */
   baseQty: string | null;
   unitPrice: string | null;
+  /** The unit `unitPrice` is for. */
   uom: string | null;
+  /** Base units in one `uom`, or null when the unit is unknown for this item. */
+  unitFactor?: string | null;
+  matchReason?: string | null;
+  alternatives?: unknown[];
 }
 
 export interface OrderDiffItem {
@@ -32,6 +41,23 @@ export interface OrderDiffItem {
   quoteLineId?: string;
   message: string;
   data?: Record<string, unknown>;
+}
+
+type Dec = ReturnType<typeof dec>;
+
+/** At least cents, and every further decimal the price really has. */
+function money(value: Dec): string {
+  const d = value.toDecimalPlaces(6);
+  return d.toFixed(Math.max(2, d.decimalPlaces()));
+}
+
+/** The quoted price expressed in the PO line's unit, or null when the units cannot be related. */
+function quotedPriceIn(ol: CompareOrderLine, ql: CompareQuoteLine): Dec | null {
+  if (ql.unitFactor && ol.unitFactor) {
+    return dec(ql.unitPrice).div(dec(ql.unitFactor)).mul(dec(ol.unitFactor)).toDecimalPlaces(6);
+  }
+  const sameUnit = ol.uom?.trim().toUpperCase() === ql.uom.trim().toUpperCase();
+  return sameUnit ? dec(ql.unitPrice) : null;
 }
 
 /**
@@ -70,36 +96,38 @@ export function compareOrder(params: {
     });
   }
 
-  const quoteByItem = new Map<string, { totalBaseQty: ReturnType<typeof dec>; unitPrice: string; firstLineId: string; sku: string | null }>();
+  const quoteByItem = new Map<string, { totalBaseQty: Dec; lines: CompareQuoteLine[]; firstLineId: string; sku: string | null }>();
   for (const ql of params.quoteLines) {
     const prev = quoteByItem.get(ql.catalogItemId);
     if (prev) {
       prev.totalBaseQty = prev.totalBaseQty.plus(dec(ql.baseQty));
+      prev.lines.push(ql);
     } else {
       quoteByItem.set(ql.catalogItemId, {
         totalBaseQty: dec(ql.baseQty),
-        unitPrice: ql.unitPrice,
+        lines: [ql],
         firstLineId: ql.quoteLineId,
         sku: ql.sku,
       });
     }
   }
 
-  const orderByItem = new Map<string, { totalBaseQty: ReturnType<typeof dec>; lines: CompareOrderLine[] }>();
+  const orderByItem = new Map<string, { totalBaseQty: Dec | null; lines: CompareOrderLine[] }>();
   for (const ol of params.orderLines) {
     if (!ol.catalogItemId) {
       diffs.push({
         kind: 'NEW_LINE',
-        severity: 'warning',
+        severity: 'critical',
         orderLineId: ol.orderLineId,
-        message: `Unmatched PO line #${ol.lineNo} not on quote`,
+        message: `PO line #${ol.lineNo} needs a person to choose the item${ol.matchReason ? `: ${ol.matchReason}` : ''}`,
+        data: { needsChoice: true, alternatives: ol.alternatives ?? [] },
       });
       continue;
     }
     const prev = orderByItem.get(ol.catalogItemId);
-    const q = ol.baseQty ? dec(ol.baseQty) : dec(0);
+    const q = ol.baseQty === null ? null : dec(ol.baseQty);
     if (prev) {
-      prev.totalBaseQty = prev.totalBaseQty.plus(q);
+      prev.totalBaseQty = prev.totalBaseQty && q ? prev.totalBaseQty.plus(q) : null;
       prev.lines.push(ol);
     } else {
       orderByItem.set(ol.catalogItemId, { totalBaseQty: q, lines: [ol] });
@@ -120,7 +148,17 @@ export function compareOrder(params: {
       continue;
     }
 
-    if (!ord.totalBaseQty.eq(qEntry.totalBaseQty)) {
+    if (ord.totalBaseQty === null) {
+      const unread = ord.lines.find((l) => l.baseQty === null)!;
+      diffs.push({
+        kind: 'QTY_CHANGED',
+        severity: 'critical',
+        orderLineId: unread.orderLineId,
+        quoteLineId: qEntry.firstLineId,
+        message: `SKU ${qEntry.sku ?? itemId}: the quantity or unit${unread.uom ? ` "${unread.uom}"` : ''} on PO line #${unread.lineNo} could not be converted; quoted ${qEntry.totalBaseQty.toFixed()} base units`,
+        data: { quotedQty: qEntry.totalBaseQty.toFixed(), orderQty: null },
+      });
+    } else if (!ord.totalBaseQty.eq(qEntry.totalBaseQty)) {
       diffs.push({
         kind: 'QTY_CHANGED',
         severity: 'warning',
@@ -132,28 +170,41 @@ export function compareOrder(params: {
     }
 
     for (const ol of ord.lines) {
-      if (ol.unitPrice !== null) {
-        const poPrice = dec(ol.unitPrice);
-        const qPrice = dec(qEntry.unitPrice);
-        if (poPrice.lt(qPrice)) {
-          diffs.push({
-            kind: 'PRICE_BELOW_QUOTE',
-            severity: 'critical',
-            orderLineId: ol.orderLineId,
-            quoteLineId: qEntry.firstLineId,
-            message: `PO price $${poPrice.toFixed(2)} is below quoted $${qPrice.toFixed(2)}`,
-            data: { quotedPrice: qPrice.toFixed(2), orderPrice: poPrice.toFixed(2) },
-          });
-        } else if (poPrice.gt(qPrice)) {
-          diffs.push({
-            kind: 'PRICE_ABOVE_QUOTE',
-            severity: 'info',
-            orderLineId: ol.orderLineId,
-            quoteLineId: qEntry.firstLineId,
-            message: `PO price $${poPrice.toFixed(2)} is above quoted $${qPrice.toFixed(2)}`,
-            data: { quotedPrice: qPrice.toFixed(2), orderPrice: poPrice.toFixed(2) },
-          });
-        }
+      if (ol.unitPrice === null) continue;
+      const poPrice = dec(ol.unitPrice).toDecimalPlaces(6);
+      const quoted = qEntry.lines.map((ql) => quotedPriceIn(ol, ql)).filter((p): p is Dec => p !== null);
+      const refs = { orderLineId: ol.orderLineId, quoteLineId: qEntry.firstLineId };
+      if (quoted.length === 0) {
+        const quotedUom = qEntry.lines[0]!.uom;
+        diffs.push({
+          kind: 'PRICE_BELOW_QUOTE',
+          severity: 'critical',
+          ...refs,
+          message: `PO price $${money(poPrice)}/${ol.uom ?? '?'} cannot be compared with the quoted price per ${quotedUom}; check it by hand`,
+          data: { notComparable: true, orderPrice: money(poPrice), uom: ol.uom, quotedUom },
+        });
+        continue;
+      }
+      // An item may be quoted at several quantities; any of those prices is a quoted price
+      const low = quoted.reduce((a, b) => (b.lt(a) ? b : a));
+      const high = quoted.reduce((a, b) => (b.gt(a) ? b : a));
+      const uom = (ol.uom ?? qEntry.lines[0]!.uom).toUpperCase();
+      if (poPrice.lt(low)) {
+        diffs.push({
+          kind: 'PRICE_BELOW_QUOTE',
+          severity: 'critical',
+          ...refs,
+          message: `PO price $${money(poPrice)}/${uom} is below quoted $${money(low)}/${uom}`,
+          data: { quotedPrice: money(low), orderPrice: money(poPrice), uom },
+        });
+      } else if (poPrice.gt(high)) {
+        diffs.push({
+          kind: 'PRICE_ABOVE_QUOTE',
+          severity: 'info',
+          ...refs,
+          message: `PO price $${money(poPrice)}/${uom} is above quoted $${money(high)}/${uom}`,
+          data: { quotedPrice: money(high), orderPrice: money(poPrice), uom },
+        });
       }
     }
   }
@@ -172,4 +223,3 @@ export function compareOrder(params: {
 
   return diffs;
 }
-

@@ -9,8 +9,13 @@ import { OrdersService } from './orders.service.js';
 
 const ResolveDiffSchema = z.object({
   diffId: z.string().uuid(),
-  resolution: z.string().min(1),
+  /** accept_po, keep_quote, remove_line or waive. Not needed when an item is chosen. */
+  resolution: z.string().min(1).default('choose_item'),
+  /** The item a person chose for a line that could not be matched with certainty. */
+  catalogItemId: z.string().uuid().optional(),
 });
+
+const LinkQuoteSchema = z.object({ quotationId: z.string().uuid() });
 
 @Controller('v1/orders')
 export class OrdersController {
@@ -59,10 +64,19 @@ export class OrdersController {
     return this.orders.resolveDifference(
       session.tenantId,
       orderId,
-      body.diffId,
-      body.resolution,
+      body,
       session.userId,
     );
+  }
+
+  @Post(':id/link')
+  @RequirePermission('quote:edit')
+  async link(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') orderId: string,
+    @Body(new ZodValidationPipe(LinkQuoteSchema)) body: z.infer<typeof LinkQuoteSchema>,
+  ) {
+    return this.orders.linkQuote(session.tenantId, orderId, body.quotationId, session.userId);
   }
 
   @Post(':id/approve')

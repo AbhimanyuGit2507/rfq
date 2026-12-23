@@ -38,7 +38,7 @@ export class CsvConnector implements ErpConnector {
     return {
       ok: true,
       status: 'healthy',
-      message: 'CSV standalone connector ready',
+      message: 'No accounting system connected; documents are exported as CSV',
       checkedAt: new Date().toISOString(),
     };
   }
@@ -66,11 +66,12 @@ export class CsvConnector implements ErpConnector {
     const items: LiveCommercialSnapshot['items'] = {};
     for (const id of req.erpItemIds) {
       const found = this.store?.catalog.find((c) => c.erpItemId === id);
+      if (!found) continue;
       items[id] = {
         erpItemId: id,
-        isActive: found ? found.isActive : true,
-        validUoms: found ? found.uomConversions.map((u) => u.uom) : ['EA'],
-        qtyAvailable: found?.qtyAvailable ?? undefined,
+        isActive: found.isActive,
+        validUoms: found.uomConversions.map((u) => u.uom),
+        qtyAvailable: found.qtyAvailable ?? undefined,
       };
     }
     return {
@@ -116,22 +117,38 @@ export class CsvConnector implements ErpConnector {
     doc: DraftErpDocument,
     idempotencyKey: string,
   ): Promise<ErpWriteResult> {
-    const existing = this.store?.writtenDocs.get(idempotencyKey);
-    if (existing) {
-      return { erpExternalId: existing.externalId, erpReference: existing.reference };
+    if (!this.store?.writtenDocs.has(idempotencyKey)) {
+      this.store?.writtenDocs.set(idempotencyKey, {
+        docType: doc.docType,
+        reference: doc.reference,
+        doc,
+        externalId: '',
+      });
     }
-    const externalId = `csv-${doc.docType.toLowerCase()}-${doc.reference}`;
-    this.store?.writtenDocs.set(idempotencyKey, {
-      docType: doc.docType,
-      reference: doc.reference,
-      doc,
-      externalId,
-    });
     return {
-      erpExternalId: externalId,
+      erpExternalId: '',
       erpReference: doc.reference,
-      rawResponse: { mode: 'csv_export', lines: doc.lines.length },
+      mode: 'csv_export',
+      exportCsv: toExportCsv(doc),
     };
   }
 }
 
+function csvCell(value: string | undefined): string {
+  let v = value ?? '';
+  // A leading = + - @ makes a spreadsheet run the cell as a formula
+  if (/^[=+\-@\t\r]/.test(v) && !/^-?\d+(\.\d+)?$/.test(v)) v = `'${v}`;
+  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+function toExportCsv(doc: DraftErpDocument): string {
+  const head = [doc.docType, doc.reference, doc.date, doc.erpCustomerId, doc.buyerPo];
+  const rows: Array<Array<string | undefined>> = [
+    ['doc_type', 'reference', 'date', 'customer', 'buyer_po', 'item', 'description', 'qty', 'uom', 'unit_price', 'amount'],
+    ...doc.lines.map((l) => [...head, l.erpItemId, l.description, l.qty, l.uom, l.unitPrice, undefined]),
+  ];
+  if (doc.freight) {
+    rows.push([...head, doc.freight.erpItemId, 'Freight', undefined, undefined, undefined, doc.freight.amount]);
+  }
+  return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}

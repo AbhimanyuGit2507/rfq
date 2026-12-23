@@ -22,10 +22,20 @@ export class ErpConnectorError extends Error {
     public readonly errorClass: ErpErrorClass,
     public readonly code: string,
     message: string,
+    options: { maybeCommitted?: boolean } = {},
   ) {
     super(message);
     this.name = 'ErpConnectorError';
+    this.maybeCommitted = options.maybeCommitted ?? errorClass === 'RETRYABLE';
   }
+
+  /** For a write: true when the ERP may have saved the document although the call failed. */
+  readonly maybeCommitted: boolean;
+}
+
+/** Thrown by connectors that have no real client yet. They work only with an injected test bench. */
+export function notImplemented(provider: ErpProvider): ErpConnectorError {
+  return new ErpConnectorError('FATAL', 'NOT_IMPLEMENTED', `The ${provider} connection is not available yet`);
 }
 
 export interface ConnCtx {
@@ -60,11 +70,15 @@ export interface ErpConnector {
     ctx: ConnCtx,
     docType: DocType,
     reference: string,
+    /** Key passed to `write`; lets the connector reject a different document with the same number. */
+    opts?: { idempotencyKey?: string },
   ): Promise<ErpDocRef | null>;
   write(
     ctx: ConnCtx,
     doc: DraftErpDocument,
     idempotencyKey: string,
   ): Promise<ErpWriteResult>;
+  /** Items that can carry freight or lines that are not in the catalog. */
+  listChargeItems?(ctx: ConnCtx): Promise<Array<{ erpItemId: string; name: string }>>;
   handleWebhook?(ctx: ConnCtx, payload: unknown): Promise<ChangeSet>;
 }
