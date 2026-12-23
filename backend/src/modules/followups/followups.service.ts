@@ -7,6 +7,8 @@ import { LlmService } from '../llm/llm.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 
+export const BUYER_REPLIED = 'buyer_replied';
+
 function addBusinessDays(from: Date, businessDays: number): Date {
   const d = new Date(from.getTime());
   let remaining = businessDays;
@@ -53,6 +55,11 @@ export class FollowupsService {
           status: 'scheduled',
         },
         update: {},
+      });
+      // A revised quote starts the steps again that the buyer's reply had stopped.
+      await tx.followup.updateMany({
+        where: { quotation_id: quotationId, step: stepDays, status: 'cancelled', cancelled_reason: BUYER_REPLIED },
+        data: { status: 'scheduled', cancelled_reason: null, draft_subject: null, draft_body: null, due_at: dueAt, updated_at: now },
       });
     }
   }

@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { isLimitedToOwn } from '../auth/request-visibility.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { QuotationsService } from './quotations.service.js';
@@ -28,8 +29,7 @@ export class RfqsController {
   ) {
     const limit = Math.min(100, Math.max(1, Number(limitRaw) || 50));
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
-      const repRestricted = session.role === 'rep' && !(settings?.rep_view_all ?? false);
+      const repRestricted = await isLimitedToOwn(tx, session);
 
       // The queue a request is in depends on its quote, so the filter has to run in the database.
       // Filtering after LIMIT hid older open requests behind newer sent ones.

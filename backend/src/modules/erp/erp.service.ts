@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
+import type { Queue } from 'bullmq';
 import {
   AcumaticaConnector,
   BcOnlineConnector,
@@ -20,6 +22,8 @@ import {
   DocType,
   ErpProvider,
   LiveCommercialSnapshot,
+  PriceRulePage,
+  RulePayloadByType,
 } from '@cd/contracts';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { getConfig } from '../../common/config.js';
@@ -34,6 +38,7 @@ import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { BuiltDocument, ErpChargeMapping, buildQuoteDocument } from './erp-document.js';
+import { QUEUES } from '../understanding/pipeline.constants.js';
 import { ErpLock, withRenewedLock } from './erp-lock.js';
 
 const LOCK_TTL_MS = 60_000;
@@ -52,6 +57,15 @@ export interface DocumentSource extends BuiltDocument {
   quotationId: string;
   version: number;
 }
+
+export type SyncEntity = 'catalog' | 'customers' | 'price_rules';
+interface SyncParams {
+  tenantId: string;
+  entity: SyncEntity;
+  mode?: 'full' | 'delta';
+}
+const SYNC_WAIT_MS = 20_000;
+const SYNC_WAIT_STEP_MS = 250;
 
 type ActiveConnection = NonNullable<Awaited<ReturnType<ErpService['getActiveConnection']>>>;
 
@@ -85,6 +99,7 @@ export class ErpService {
     private readonly audit: AuditService,
     private readonly events: EventsGateway,
     private readonly embeddings: EmbeddingService,
+    @InjectQueue(QUEUES.ERP_SYNC) private readonly syncQueue: Queue,
   ) {}
 
   setBenchState(tenantId: string, bench: QbdBenchState & IntuitBenchState): void {
@@ -186,11 +201,26 @@ export class ErpService {
       await this.platform.registerExternalRoute(params.provider.toLowerCase(), params.externalKey, params.tenantId);
     }
 
+    await this.syncSoon(params.tenantId);
     return { id: saved.id, provider: saved.provider, status: saved.status, capabilities: saved.capabilities };
   }
 
+  /** Asks for a sync of whatever is due. A tenant has at most one waiting or running. */
+  async syncSoon(tenantId: string): Promise<void> {
+    await this.syncQueue.add(
+      'erp.sync.tenant',
+      { tenantId },
+      { jobId: `erp-sync-${tenantId}`, removeOnComplete: true, removeOnFail: true },
+    );
+  }
+
+  /** True when prices can be read from this ERP ahead of time. */
+  canSyncPrices(provider: string, tenantId: string): boolean {
+    return Boolean(this.getConnector(provider as ErpProvider, tenantId).syncPriceRules);
+  }
+
   /** The tenant's ERP, also while it is offline. Only a disconnected ERP is not theirs any more. */
-  private async getActiveConnection(tenantId: string) {
+  async getActiveConnection(tenantId: string) {
     return this.tenancy.withTenant(tenantId, async (tx) => {
       return tx.erpConnection.findFirst({
         where: { status: { not: 'disconnected' } },
@@ -366,14 +396,32 @@ export class ErpService {
     return connRow;
   }
 
-  async syncEntity(params: {
-    tenantId: string;
-    entity: 'catalog' | 'customers';
-    mode?: 'full' | 'delta';
-  }) {
+  /** One sync at a time per tenant, saving included: two at once would each add the same new items. */
+  async syncEntity(params: SyncParams) {
+    for (let waited = 0; ; waited += SYNC_WAIT_STEP_MS) {
+      const res = await withRenewedLock(this.redis.getClient(), `cd:erp-sync:${params.tenantId}`, LOCK_TTL_MS, () => this.runSync(params));
+      if (!res.busy) return res.value;
+      if (waited >= SYNC_WAIT_MS) {
+        throw new AppError('RATE_LIMITED', 'An update from the ERP is already running. Try again in a few minutes.', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      await new Promise((r) => setTimeout(r, SYNC_WAIT_STEP_MS));
+    }
+  }
+
+  private async runSync(params: SyncParams) {
     const connRow = await this.requireConnection(params.tenantId);
     const connector = this.getConnector(connRow.provider as ErpProvider, params.tenantId);
     const creds = this.decryptCreds(connRow.credentials_enc);
+
+    if (params.entity === 'price_rules' && !connector.syncPriceRules) {
+      throw new AppError('VALIDATION_FAILED', 'Prices cannot be read from this ERP', HttpStatus.NOT_IMPLEMENTED);
+    }
+
+    const cursorKey = { tenant_id: params.tenantId, connection_id: connRow.id, entity: params.entity };
+    const cursorRow = await this.tenancy.withTenant(params.tenantId, (tx) =>
+      tx.syncCursor.findUnique({ where: { tenant_id_connection_id_entity: cursorKey } }),
+    );
+    const cursor = params.mode === 'full' || !cursorRow?.cursor ? null : { entity: params.entity, cursor: cursorRow.cursor };
 
     const runId = crypto.randomUUID();
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
@@ -383,7 +431,7 @@ export class ErpService {
           tenant_id: params.tenantId,
           connection_id: connRow.id,
           entity: params.entity,
-          mode: params.mode ?? 'delta',
+          mode: cursor ? 'delta' : 'full',
           status: 'running',
         },
       });
@@ -392,12 +440,6 @@ export class ErpService {
     let upserted = 0;
     try {
       const ctx = { tenantId: params.tenantId, credentials: creds };
-      const cursorKey = { tenant_id: params.tenantId, connection_id: connRow.id, entity: params.entity };
-      const cursorRow = await this.tenancy.withTenant(params.tenantId, (tx) =>
-        tx.syncCursor.findUnique({ where: { tenant_id_connection_id_entity: cursorKey } }),
-      );
-      const cursor =
-        params.mode === 'full' || !cursorRow ? null : { entity: params.entity, cursor: cursorRow.cursor };
 
       // Every page is read before anything is stored: a sync that fails half way must not
       // move the cursor or make the unread part look deleted.
@@ -414,21 +456,21 @@ export class ErpService {
         const pages = await drain(connector.syncCatalog(ctx, cursor));
         last = pages.at(-1);
         upserted = await this.storeCatalog(params.tenantId, pages, Boolean(last?.isFullSync));
+      } else if (params.entity === 'price_rules') {
+        upserted = await this.storePriceRules(params.tenantId, await drain(connector.syncPriceRules!(ctx)));
       } else {
         const pages = await drain(connector.syncCustomers(ctx, cursor));
         last = pages.at(-1);
         upserted = await this.storeCustomers(params.tenantId, pages);
       }
-      const nextCursor = last?.nextCursor;
-      if (nextCursor) {
-        await this.tenancy.withTenant(params.tenantId, (tx) =>
-          tx.syncCursor.upsert({
-            where: { tenant_id_connection_id_entity: cursorKey },
-            create: { ...cursorKey, cursor: nextCursor, last_success_at: new Date() },
-            update: { cursor: nextCursor, last_success_at: new Date() },
-          }),
-        );
-      }
+      const done = { ...(last?.nextCursor ? { cursor: last.nextCursor } : {}), last_success_at: new Date() };
+      await this.tenancy.withTenant(params.tenantId, (tx) =>
+        tx.syncCursor.upsert({
+          where: { tenant_id_connection_id_entity: cursorKey },
+          create: { ...cursorKey, ...done },
+          update: done,
+        }),
+      );
 
       await this.tenancy.withTenant(params.tenantId, async (tx) => {
         await tx.syncRun.update({
@@ -440,6 +482,11 @@ export class ErpService {
       return { runId, status: 'success', upserted };
     } catch (err) {
       await this.tenancy.withTenant(params.tenantId, async (tx) => {
+        if (err instanceof AppError && err.code === 'RATE_LIMITED') {
+          // Another call had the ERP; nothing was tried.
+          await tx.syncRun.delete({ where: { id: runId } });
+          return;
+        }
         await tx.syncRun.update({
           where: { id: runId },
           data: {
@@ -545,6 +592,38 @@ export class ErpService {
       );
     }
     return seenIds.length;
+  }
+
+  /** Replaces the rules read from the ERP before; rules made in the app are not touched. */
+  private async storePriceRules(tenantId: string, pages: PriceRulePage[]): Promise<number> {
+    const rules = pages.flatMap((p) => p.rules);
+    return this.tenancy.withTenant(
+      tenantId,
+      async (tx) => {
+        const ids = [...new Set(rules.flatMap((r) => (r.erpItemId ? [r.erpItemId] : [])))];
+        const items = await tx.$queryRaw<Array<{ id: string; erp_item_id: string }>>`
+          SELECT id, erp_item_id FROM public.catalog_items WHERE erp_item_id = ANY(${ids}::text[])
+        `;
+        const itemId = new Map(items.map((i) => [i.erp_item_id, i.id]));
+        // A price for an item that is not in the catalog must not turn into a price for every item.
+        const known = rules.filter((r) => !r.erpItemId || itemId.has(r.erpItemId));
+        await tx.customerPriceRule.deleteMany({ where: { source: 'ERP_IMPORT', rule_type: 'PRICE_LEVEL' } });
+        for (let i = 0; i < known.length; i += 1_000) {
+          await tx.customerPriceRule.createMany({
+            data: known.slice(i, i + 1_000).map((r) => ({
+              tenant_id: tenantId,
+              catalog_item_id: r.erpItemId ? itemId.get(r.erpItemId)! : null,
+              rule_type: r.ruleType,
+              rule_payload: RulePayloadByType[r.ruleType].parse(r.rulePayload) as object,
+              priority: r.priority,
+              source: 'ERP_IMPORT',
+            })),
+          });
+        }
+        return known.length;
+      },
+      { timeoutMs: 120_000 },
+    );
   }
 
   private async storeCustomers(tenantId: string, pages: CustomerPage[]): Promise<number> {

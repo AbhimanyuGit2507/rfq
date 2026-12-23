@@ -68,7 +68,8 @@ export class QuotePricingService {
     }
     return {
       confidenceGreen: Number(map.get('confidence.green') ?? DEFAULT_CONFIDENCE_GREEN),
-      marginFloor: map.get('margin.floor') ?? DEFAULT_MARGIN_FLOOR,
+      // The Settings page used to save this one as margin_floor, which nothing read.
+      marginFloor: map.get('margin.floor') ?? map.get('margin_floor') ?? DEFAULT_MARGIN_FLOOR,
       categoryMarginFloors: catFloors,
       qtyAnomalyMultiplier: map.get('qty.anomaly.multiplier') ?? DEFAULT_QTY_ANOMALY_MULTIPLIER,
       costStaleDays: Number(map.get('cost.stale.days') ?? DEFAULT_COST_STALE_DAYS),
@@ -129,7 +130,11 @@ export class QuotePricingService {
 
     const ruleRows = await tx.customerPriceRule.findMany({
       where: {
-        OR: [{ customer_id: null }, ...(params.customerId ? [{ customer_id: params.customerId }] : [])],
+        // Price levels read from the ERP can hold a price for every item in the catalog.
+        AND: [
+          { OR: [{ customer_id: null }, ...(params.customerId ? [{ customer_id: params.customerId }] : [])] },
+          { OR: [{ catalog_item_id: null }, { catalog_item_id: { in: itemIds } }] },
+        ],
       },
     });
     const rules: PriceRuleInput[] = ruleRows.map((r) => ({

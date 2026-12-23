@@ -4,6 +4,7 @@ import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { assertVisible, visiblePage } from '../auth/request-visibility.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { OrdersService } from './orders.service.js';
 
@@ -27,7 +28,9 @@ export class OrdersController {
   @Get()
   async list(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const visible = await visiblePage(tx, session, 'order', { limit: 100 });
       const items = await tx.inboundOrder.findMany({
+        ...(visible ? { where: { id: { in: visible } } } : {}),
         include: { differences: true, lines: true },
         orderBy: { created_at: 'desc' },
         take: 100,
@@ -76,6 +79,7 @@ export class OrdersController {
     @Param('id') orderId: string,
     @Body(new ZodValidationPipe(LinkQuoteSchema)) body: z.infer<typeof LinkQuoteSchema>,
   ) {
+    await this.tenancy.withTenant(session.tenantId, (tx) => assertVisible(tx, session, 'quotation', body.quotationId));
     return this.orders.linkQuote(session.tenantId, orderId, body.quotationId, session.userId);
   }
 

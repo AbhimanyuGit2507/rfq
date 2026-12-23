@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { visiblePage } from '../auth/request-visibility.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { FollowupsService } from './followups.service.js';
 
@@ -14,8 +15,9 @@ export class FollowupsController {
   @Get()
   async list(@CurrentSession() session: AuthenticatedSession, @Query('status') status?: string) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const visible = await visiblePage(tx, session, 'followup', { limit: 100, oldestFirst: true, status });
       const items = await tx.followup.findMany({
-        where: status ? { status } : undefined,
+        where: { ...(status ? { status } : {}), ...(visible ? { id: { in: visible } } : {}) },
         orderBy: [{ due_at: 'asc' }],
         take: 100,
       });

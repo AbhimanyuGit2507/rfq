@@ -20,7 +20,7 @@ const ConnectSchema = z.object({
 });
 
 const SyncReqSchema = z.object({
-  entity: z.enum(['catalog', 'customers']).default('catalog'),
+  entity: z.enum(['catalog', 'customers', 'price_rules']).default('catalog'),
   mode: z.enum(['full', 'delta']).default('delta'),
 });
 
@@ -80,7 +80,15 @@ export class ErpController {
   async listSyncRuns(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const items = await tx.syncRun.findMany({ orderBy: { started_at: 'desc' }, take: 50 });
-      return { items };
+      const conn = await tx.erpConnection.findFirst({
+        where: { status: { not: 'disconnected' } },
+        orderBy: { updated_at: 'desc' },
+        select: { id: true },
+      });
+      const lastSuccess = conn
+        ? await tx.syncCursor.findMany({ where: { connection_id: conn.id }, select: { entity: true, last_success_at: true } })
+        : [];
+      return { items, lastSuccess };
     });
   }
 

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ApiErrorCode } from '@cd/contracts';
 import type { Request, Response } from 'express';
+import { reportError } from './error-tracking.js';
 import { logJson } from './logger.js';
 
 export class AppError extends HttpException {
@@ -25,7 +26,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const res = ctx.getResponse<Response>();
-    const req = ctx.getRequest<Request & { requestId?: string }>();
+    const req = ctx.getRequest<Request & { requestId?: string; session?: { tenantId: string } }>();
     const requestId = req?.requestId ?? 'unknown';
 
     if (exception instanceof AppError) {
@@ -74,6 +75,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     logJson('error', 'Unhandled exception', {
       requestId,
       err: exception instanceof Error ? exception.message : String(exception),
+    });
+    void reportError(exception, {
+      where: `${req?.method ?? ''} ${(req?.route as { path?: string } | undefined)?.path ?? 'unknown route'}`.trim(),
+      requestId,
+      tenantId: req?.session?.tenantId,
     });
 
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({

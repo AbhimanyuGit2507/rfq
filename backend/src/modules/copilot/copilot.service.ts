@@ -6,7 +6,8 @@ import { AuditService } from '../audit/audit.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
 import { LlmService } from '../llm/llm.service.js';
 import { CopilotOutput } from '../llm/llm.types.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { visiblePage } from '../auth/request-visibility.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 
 @Injectable()
 export class CopilotService {
@@ -72,6 +73,7 @@ export class CopilotService {
   async chat(params: {
     tenantId: string;
     userId: string;
+    role: UserRole;
     conversationId?: string;
     question: string;
   }) {
@@ -79,6 +81,8 @@ export class CopilotService {
     const vecStr = formatPgVector(qVec);
 
     const context = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      if (params.conversationId) await this.ownConversation(tx, params.userId, params.conversationId);
+      const visible = await visiblePage(tx, params, 'quotation', { limit: 5 });
       const [sopHits, itemHits, openQuotes] = await Promise.all([
         tx.$queryRaw<Array<{ title: string; content: string }>>`
           SELECT d.title, c.content
@@ -94,6 +98,7 @@ export class CopilotService {
           take: 5,
         }),
         tx.quotation.findMany({
+          ...(visible ? { where: { id: { in: visible } } } : {}),
           select: { id: true, quote_number: true, status: true },
           orderBy: { created_at: 'desc' },
           take: 5,
@@ -164,6 +169,12 @@ export class CopilotService {
     return saved;
   }
 
+  /** A conversation belongs to the person who started it. */
+  private async ownConversation(tx: TenantTx, userId: string, conversationId: string): Promise<void> {
+    const own = await tx.copilotConversation.findFirst({ where: { id: conversationId, user_id: userId }, select: { id: true } });
+    if (!own) throw new AppError('NOT_FOUND', 'Conversation not found', HttpStatus.NOT_FOUND);
+  }
+
   async confirmAction(params: {
     tenantId: string;
     userId: string;
@@ -174,6 +185,9 @@ export class CopilotService {
       throw new AppError('FORBIDDEN', 'Role cannot execute quote write actions', HttpStatus.FORBIDDEN);
     }
     return this.tenancy.withTenant(params.tenantId, async (tx) => {
+      const asked = await tx.copilotMessage.findUnique({ where: { id: params.messageId } });
+      if (!asked) throw new AppError('NOT_FOUND', 'Pending copilot action not found', HttpStatus.NOT_FOUND);
+      await this.ownConversation(tx, params.userId, asked.conversation_id);
       // Atomic row-locked claim within transaction: rolls back cleanly on error & serializes concurrent calls
       const claimed = await tx.copilotMessage.updateMany({
         where: { id: params.messageId, action_status: 'pending' },
@@ -216,8 +230,9 @@ export class CopilotService {
         });
         result = { quotationId: qId, quoteNumber: num };
       } else if (action.type === 'schedule_followup') {
+        const sent = await visiblePage(tx, params, 'quotation', { limit: 100, status: 'sent' });
         const latestSent = await tx.quotation.findFirst({
-          where: { status: 'sent', outcome: null },
+          where: { status: 'sent', outcome: null, ...(sent ? { id: { in: sent } } : {}) },
           orderBy: { updated_at: 'desc' },
         });
         if (!latestSent) {
@@ -243,8 +258,9 @@ export class CopilotService {
         });
         result = { followupId: fu.id, quotationId: latestSent.id, quoteNumber: latestSent.quote_number };
       } else if (action.type === 'add_quote_line') {
+        const drafts = await visiblePage(tx, params, 'quotation', { limit: 100, status: 'draft' });
         const latestDraft = await tx.quotation.findFirst({
-          where: { status: 'draft' },
+          where: { status: 'draft', ...(drafts ? { id: { in: drafts } } : {}) },
           orderBy: { updated_at: 'desc' },
         });
         const firstItem = await tx.catalogItem.findFirst({ where: { is_active: true } });

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/common/config.js';
 import { testEnv } from './env.js';
@@ -60,5 +61,31 @@ describe('model provider configuration', () => {
       classify: 'a',
       read_scan: 'b',
     });
+  });
+});
+
+describe('values from .env.example', () => {
+  const example = Object.fromEntries(
+    readFileSync(new URL('../../../.env.example', import.meta.url), 'utf8')
+      .split('\n')
+      .map((l) => /^([A-Z0-9_]+)=(.*)$/.exec(l))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => [m[1]!, m[2]!.trim()] as const),
+  );
+  const live = { NODE_ENV: 'production', LLM_PRIMARY_PROVIDER: 'anthropic', LLM_PRIMARY_API_KEY: 'key' };
+
+  it.each([
+    'DATABASE_URL',
+    'DATABASE_MIGRATE_URL',
+    'S3_ACCESS_KEY',
+    'S3_SECRET_KEY',
+    'TOKEN_ENCRYPTION_KEY',
+    'SESSION_SECRET',
+    'INTERNAL_API_KEY',
+    'INBOUND_MAIL_WEBHOOK_SECRET',
+  ])('refuses the published %s in production only', (key) => {
+    expect(example[key]).toBeTruthy();
+    expect(() => loadConfig(testEnv({ [key]: example[key] }))).not.toThrow();
+    expect(() => loadConfig(testEnv({ ...live, [key]: example[key] }))).toThrow(new RegExp(key));
   });
 });

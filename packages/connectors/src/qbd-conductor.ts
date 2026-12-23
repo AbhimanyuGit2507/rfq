@@ -7,6 +7,7 @@ import {
   ErpWriteResult,
   HealthReport,
   LiveCommercialSnapshot,
+  PriceRulePage,
   SyncCursor,
   ValidationReport,
 } from '@cd/contracts';
@@ -76,6 +77,7 @@ interface QbCustomer {
 }
 
 interface QbPriceLevel {
+  name: string;
   priceLevelType: 'fixed_percentage' | 'per_item';
   fixedPercentage: string | null;
   isActive: boolean;
@@ -284,6 +286,43 @@ export class QbdConductorConnector implements ErpConnector {
     for (const [i, page] of pages.entries()) {
       yield { customers: page, nextCursor: i === pages.length - 1 ? nextCursor : null, isFullSync };
     }
+  }
+
+  /** Every price level, each time: QuickBooks has no way to ask for the changed ones only. */
+  async *syncPriceRules(ctx: ConnCtx): AsyncIterable<PriceRulePage> {
+    this.ensureOnline();
+    const rule = (rulePayload: Record<string, unknown>, erpItemId?: string): PriceRulePage['rules'][number] => ({
+      ruleType: 'PRICE_LEVEL',
+      rulePayload,
+      priority: 100,
+      ...(erpItemId ? { erpItemId } : {}),
+    });
+    if (this.bench) {
+      const rules = Object.entries(this.bench.pricesByLevel ?? {}).flatMap(([level, prices]) =>
+        Object.entries(prices).map(([id, price]) => rule({ level, unit_price: price }, id)),
+      );
+      yield { rules, nextCursor: null };
+      return;
+    }
+    // This list has no pages. A `limit` would cut it off without saying so, so none is sent.
+    const res = await this.client.get<{ data?: QbPriceLevel[] }>(ctx, 'price-levels', { status: 'all' });
+    if (!Array.isArray(res.data)) {
+      throw new ErpConnectorError('RETRYABLE', 'CONDUCTOR_BAD_RESPONSE', 'QuickBooks price levels came back without data');
+    }
+    const rules: PriceRulePage['rules'] = [];
+    for (const l of res.data) {
+      if (!l.isActive) continue;
+      if (l.priceLevelType === 'fixed_percentage') {
+        if (l.fixedPercentage !== null) rules.push(rule({ level: l.name, pct: l.fixedPercentage }));
+        continue;
+      }
+      for (const p of l.perItemPriceLevels) {
+        if (!p.item.id) continue;
+        if (p.customPrice) rules.push(rule({ level: l.name, unit_price: p.customPrice }, p.item.id));
+        else if (p.customPricePercent) rules.push(rule({ level: l.name, pct: p.customPricePercent }, p.item.id));
+      }
+    }
+    yield { rules, nextCursor: null };
   }
 
   async getLiveSnapshot(

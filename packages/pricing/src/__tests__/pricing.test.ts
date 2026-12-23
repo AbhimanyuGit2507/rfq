@@ -893,3 +893,41 @@ describe('packages/pricing — property tests (fast-check)', () => {
     );
   });
 });
+
+describe('price levels read from the ERP', () => {
+  const customer = { id: 'c1', priceLevel: 'Contractor' };
+  const rule = (id: string, rulePayload: Record<string, unknown>, extra: Partial<PriceRuleInput> = {}): PriceRuleInput => ({
+    id,
+    customerId: null,
+    catalogItemId: null,
+    categoryCode: null,
+    ruleType: 'PRICE_LEVEL',
+    rulePayload,
+    priority: 100,
+    effectiveFrom: null,
+    effectiveTo: null,
+    source: 'ERP_IMPORT',
+    ...extra,
+  });
+  const itemPrice = rule('item', { level: 'Contractor', unit_price: '1.10' }, { catalogItemId: boltItem.catalogItemId });
+  const percent = rule('pct', { level: 'Contractor', pct: '-10' });
+  const everyone = rule('all', { pct: '50' }, { ruleType: 'PCT_OFF_LIST', source: 'ADMIN', priority: 1 });
+  const price = (rules: PriceRuleInput[], who: typeof customer | null = customer) =>
+    resolvePrice(boltItem, who, '2', 'BX', null, rules, '2026-12-16').unitPrice;
+
+  it('takes the price for the item before the percentage, and both before the discount for everyone', () => {
+    expect(price([everyone, percent, itemPrice])).toBe('13.200000');
+    expect(price([everyone, percent])).toBe('16.200000');
+  });
+
+  it('gives a level only to its own customers', () => {
+    expect(price([percent, itemPrice], { id: 'c2', priceLevel: 'Retail' })).toBe('18.000000');
+    expect(price([percent, itemPrice], null)).toBe('18.000000');
+    expect(price([rule('x', { level: 'Contractor', unit_price: '0.01' }, { catalogItemId: 'another-item' })])).toBe('18.000000');
+  });
+
+  it('lets a price agreed with the customer in the app win', () => {
+    const agreed = rule('own', { unit_price: '1.00', uom: 'EA' }, { ruleType: 'FIXED_PRICE', customerId: 'c1', source: 'ADMIN' });
+    expect(price([itemPrice, agreed])).toBe('12.000000');
+  });
+});

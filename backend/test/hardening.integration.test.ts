@@ -45,6 +45,16 @@ async function storedMail(body: string, id?: string) {
   const mailbox = await inTenant(TENANT, (tx) => tx.mailbox.findFirstOrThrow({ where: { kind: 'redirect' } }));
   return { tenantId: TENANT, mailboxId: mailbox.id, channel: 'REDIRECT', rawKey, requestId: 'r' };
 }
+/** Earlier requests may still be queueing their later stages, so only a new message is lost. */
+function loseNextMessage(queue: Queue): void {
+  const add = queue.add.bind(queue);
+  let lost = false;
+  vi.spyOn(queue, 'add').mockImplementation(async (name, data, opts) => {
+    if (name !== 'understand.classify' || lost) return add(name, data, opts);
+    lost = true;
+    throw new Error('redis is away');
+  });
+}
 const signed = (server: unknown, payload: { recipient: string; rawMimeBase64: string }) =>
   request(server as never)
     .post('/v1/webhooks/inbound-mail')
@@ -104,7 +114,7 @@ describe('uploads', () => {
     const url = `/v1/rfqs/upload/${init.body.uploadId}/complete`;
 
     const queue = (s.get(IntakeService) as unknown as { understandQueue: Queue }).understandQueue;
-    vi.spyOn(queue, 'add').mockRejectedValueOnce(new Error('redis is away'));
+    loseNextMessage(queue);
     await s.api('post', url, body).expect(500);
     const second = await s.api('post', url, body).expect(201);
     const rfq = await until('the RFQ', () =>
@@ -119,7 +129,7 @@ describe('mail intake after a queue failure', () => {
     const intake = s.get(IntakeService);
     const job = await storedMail('6 ea hex bolt 1/2-13 x 2 304 SS please');
     const queue = (intake as unknown as { understandQueue: Queue }).understandQueue;
-    vi.spyOn(queue, 'add').mockRejectedValueOnce(new Error('redis is away'));
+    loseNextMessage(queue);
     await expect(intake.processRawMime(job)).rejects.toThrow(/redis is away/);
 
     const retry = await intake.processRawMime(job);
@@ -135,7 +145,7 @@ describe('mail intake after a queue failure', () => {
     const intake = s.get(IntakeService);
     const body = '7 ea hex bolt 1/2-13 x 2 304 SS please';
     const queue = (intake as unknown as { understandQueue: Queue }).understandQueue;
-    vi.spyOn(queue, 'add').mockRejectedValueOnce(new Error('redis is away'));
+    loseNextMessage(queue);
     const first = await storedMail(body);
     await expect(intake.processRawMime(first)).rejects.toThrow();
     const second = await intake.processRawMime(await storedMail(body));

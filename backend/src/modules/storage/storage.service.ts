@@ -1,12 +1,22 @@
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import type { Readable } from 'node:stream';
 import { Injectable } from '@nestjs/common';
 import {
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
+  ListObjectVersionsCommand,
+  NoSuchKey,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { getConfig } from '../../common/config.js';
+
+/** Every key of a tenant starts with one of these and the tenant id. Deleting a workspace relies on it. */
+export const TENANT_FOLDERS = ['raw', 'att', 'html', 'scans', 'imports', 'llm', 'quotes', 'documents', 'exports'] as const;
 
 @Injectable()
 export class StorageService {
@@ -62,6 +72,55 @@ export class StorageService {
         Key: key,
       }),
     );
+  }
+
+  /** Uploads a file without holding it in memory. */
+  async putFile(key: string, path: string, contentType: string): Promise<void> {
+    await this.s3.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: createReadStream(path),
+        ContentLength: (await stat(path)).size,
+        ContentType: contentType,
+      }),
+    );
+  }
+
+  /** The object as a stream, or null when there is no such object. */
+  async getObjectStream(key: string): Promise<Readable | null> {
+    try {
+      const res = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      return (res.Body as Readable | undefined) ?? null;
+    } catch (err) {
+      if (err instanceof NoSuchKey) return null;
+      throw err;
+    }
+  }
+
+  /** Removes everything stored for a tenant, older versions included when the bucket keeps them. */
+  async deleteTenantObjects(tenantId: string): Promise<number> {
+    if (!/^[0-9a-f-]{36}$/.test(tenantId)) throw new Error('Not a tenant id');
+    let removed = 0;
+    for (const folder of TENANT_FOLDERS) {
+      const Prefix = `${folder}/${tenantId}/`;
+      for (;;) {
+        // The first page again each time: what it listed is gone by then.
+        const page = await this.s3.send(new ListObjectVersionsCommand({ Bucket: this.bucket, Prefix, MaxKeys: 1000 })).catch((err: unknown) => {
+          // Some S3-compatible stores have no versions.
+          if ((err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode === 501) return null;
+          throw err;
+        });
+        const found = page
+          ? [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])].map((o) => ({ Key: o.Key!, VersionId: o.VersionId }))
+          : ((await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix }))).Contents ?? []).map((o) => ({ Key: o.Key! }));
+        if (found.length === 0) break;
+        const res = await this.s3.send(new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: found.slice(0, 1000), Quiet: true } }));
+        if (res.Errors?.length) throw new Error(`Storage kept ${res.Errors.length} objects under ${folder}: ${res.Errors[0]?.Code}`);
+        removed += Math.min(found.length, 1000);
+      }
+    }
+    return removed;
   }
 
   async getPresignedGetUrl(key: string, expiresInSec = 900): Promise<string> {

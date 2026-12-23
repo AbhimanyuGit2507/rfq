@@ -397,3 +397,40 @@ describe('charge items for freight and miscellaneous lines', () => {
     expect(items).toEqual([{ erpItemId: 'I-FRT', name: 'Freight' }, { erpItemId: 'I-SVC', name: 'CUT' }]);
   });
 });
+
+describe('price levels as rules', () => {
+  beforeEach(() => {
+    calls = [];
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reads every active level, by percentage and by item, without a limit that would cut the list off', async () => {
+    const level = (over: object) => ({ isActive: true, priceLevelType: 'per_item', fixedPercentage: null, perItemPriceLevels: [], ...over });
+    stub(() => ({
+      body: {
+        data: [
+          level({ name: 'Wholesale', priceLevelType: 'fixed_percentage', fixedPercentage: '-12.5' }),
+          level({
+            name: 'Contractor',
+            perItemPriceLevels: [
+              { item: { id: 'I-BOLT' }, customPrice: '2.10', customPricePercent: null },
+              { item: { id: 'I-PLAIN' }, customPrice: null, customPricePercent: '-5' },
+              { item: { id: null }, customPrice: '9.99', customPricePercent: null },
+            ],
+          }),
+          level({ name: 'Old', isActive: false, priceLevelType: 'fixed_percentage', fixedPercentage: '-90' }),
+        ],
+      },
+    }));
+    const rules = [];
+    for await (const p of new QbdConductorConnector().syncPriceRules(ctx)) rules.push(...p.rules);
+    expect(rules.map((r) => [r.erpItemId ?? null, r.rulePayload])).toEqual([
+      [null, { level: 'Wholesale', pct: '-12.5' }],
+      ['I-BOLT', { level: 'Contractor', unit_price: '2.10' }],
+      ['I-PLAIN', { level: 'Contractor', pct: '-5' }],
+    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url.searchParams.get('status')).toBe('all');
+    expect(calls[0]!.url.searchParams.has('limit')).toBe(false);
+  });
+});

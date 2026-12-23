@@ -59,7 +59,8 @@ export interface ErpConnector {
   health(ctx: ConnCtx): Promise<HealthReport>;
   syncCatalog(ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<CatalogPage>;
   syncCustomers(ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<CustomerPage>;
-  syncPriceRules?(ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<PriceRulePage>;
+  /** All price rules the ERP holds. They replace the ones read before. */
+  syncPriceRules?(ctx: ConnCtx): AsyncIterable<PriceRulePage>;
   syncVendors?(ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<VendorPage>;
   getLiveSnapshot(
     ctx: ConnCtx,

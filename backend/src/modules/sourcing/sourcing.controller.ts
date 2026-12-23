@@ -4,6 +4,7 @@ import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { visiblePage } from '../auth/request-visibility.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { SourcingService } from './sourcing.service.js';
 
@@ -83,7 +84,9 @@ export class SourcingController {
   @Get('vendor-requests')
   async listRequests(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const visible = await visiblePage(tx, session, 'vendor_request', { limit: 100 });
       const items = await tx.vendorRequest.findMany({
+        ...(visible ? { where: { id: { in: visible } } } : {}),
         include: {
           lines: true,
           quotes: { include: { lines: true } },

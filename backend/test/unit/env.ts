@@ -7,7 +7,7 @@ export function testEnv(overrides: Record<string, string | undefined> = {}): Nod
     S3_BUCKET: 'b',
     S3_ACCESS_KEY: 'k',
     S3_SECRET_KEY: 's',
-    TOKEN_ENCRYPTION_KEY: '0123456789abcdef'.repeat(4),
+    TOKEN_ENCRYPTION_KEY: 'fedcba9876543210'.repeat(4),
     SESSION_SECRET: 'unit-test-session-secret-at-least-32-bytes',
     APP_BASE_URL: 'http://localhost:3001',
     WEB_BASE_URL: 'http://localhost:5173',

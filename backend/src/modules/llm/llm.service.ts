@@ -106,7 +106,7 @@ export class LlmService {
     const promptVersion = opts.promptVersion ?? DEFAULT_PROMPT_VERSION;
     const systemPrompt = this.loadPromptTemplate(task, promptVersion);
     const userPrompt = `INPUT_JSON:\n${JSON.stringify(input)}`;
-    const schema = TASK_SCHEMAS[task] as z.ZodType<T, z.ZodTypeDef, unknown>;
+    const schema = TASK_SCHEMAS[task] as z.ZodType<T>;
 
     const parse = (raw: string): { data: T } | { problem: string } => {
       let json: unknown;

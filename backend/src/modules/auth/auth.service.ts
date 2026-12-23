@@ -20,6 +20,15 @@ const MFA_MAX_PER_CHALLENGE = 5;
 const MFA_MAX_PER_USER = 10;
 const MFA_LOCK_SECONDS = 15 * 60;
 
+const PASSWORD_LINK_DAYS = 3;
+
+const deadLink = () =>
+  new AppError(
+    'NOT_FOUND',
+    'This link has expired or was already used. Ask your administrator for a new one.',
+    HttpStatus.GONE,
+  );
+
 function totpFor(email: string, secret: OTPAuth.Secret): OTPAuth.TOTP {
   return new OTPAuth.TOTP({ issuer: 'Counterdesk', label: email, algorithm: 'SHA1', digits: 6, period: 30, secret });
 }
@@ -340,6 +349,55 @@ export class AuthService {
       csrfToken: this.deriveCsrfToken(tokenHash),
       mfaEnabled: false,
     };
+  }
+
+  /** A link for choosing a password, for a new person or a forgotten one. The part after # never reaches a server log. */
+  async issuePasswordLink(tenantId: string, userId: string, createdBy: string): Promise<{ url: string; expiresAt: Date }> {
+    const token = crypto.randomBytes(32).toString('hex');
+    const expiresAt = new Date(Date.now() + PASSWORD_LINK_DAYS * 86_400_000);
+    if (!(await this.platform.issuePasswordLink({ tokenHash: sha256Bytes(token), userId, tenantId, createdBy, expiresAt }))) {
+      throw new AppError('INVALID_TRANSITION', 'This person cannot sign in. Turn their account on first.', HttpStatus.CONFLICT);
+    }
+    return { url: `${getConfig().WEB_BASE_URL.replace(/\/$/, '')}/set-password#${token}`, expiresAt };
+  }
+
+  async checkPasswordLink(token: string): Promise<{ email: string; workspace: string }> {
+    const link = await this.platform.findPasswordLink(sha256Bytes(token));
+    if (!link) throw deadLink();
+    return { email: link.email, workspace: link.tenant_name };
+  }
+
+  async usePasswordLink(token: string, password: string): Promise<{ email: string }> {
+    const { email } = await this.checkPasswordLink(token);
+    const used = await this.platform.usePasswordLink(sha256Bytes(token), await this.hashPassword(password));
+    if (!used) throw deadLink();
+    await this.tenancy.withTenant(used.tenant_id, async (tx) => {
+      await tx.user.updateMany({ where: { id: used.user_id, status: 'invited' }, data: { status: 'active', updated_at: new Date() } });
+      await this.audit.log(tx, {
+        tenantId: used.tenant_id,
+        actorType: 'user',
+        actorId: used.user_id,
+        action: 'auth.password_set',
+        entity: 'user',
+        entityId: used.user_id,
+      });
+    });
+    return { email };
+  }
+
+  /** Asks for the password again before something that cannot be undone. */
+  async confirmPassword(session: AuthenticatedSession, password: string): Promise<void> {
+    const identity = await this.platform.lookupLogin(session.email);
+    const locked = Boolean(identity?.locked_until && identity.locked_until > new Date());
+    const ok =
+      identity?.user_id === session.userId &&
+      !locked &&
+      Boolean(identity.password_hash) &&
+      (await argon2.verify(identity.password_hash!, password).catch(() => false));
+    if (!ok) {
+      if (!locked) await this.platform.recordLoginFailure(session.email);
+      throw new AppError('FORBIDDEN', 'That is not your password', HttpStatus.FORBIDDEN);
+    }
   }
 
   verifyCsrf(session: AuthenticatedSession, headerToken: string | undefined): boolean {

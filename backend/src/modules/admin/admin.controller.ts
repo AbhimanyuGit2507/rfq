@@ -1,13 +1,15 @@
 import crypto from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
-import { Body, Controller, Get, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { z } from 'zod';
+import { reportError } from '../../common/error-tracking.js';
 import { AppError } from '../../common/errors.js';
+import { logJson } from '../../common/logger.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
-import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { AuthService, type AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -15,6 +17,15 @@ import { TenancyService } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { ExportsService } from './exports.service.js';
+
+const DELETION_WAIT_DAYS = 7;
+const DeleteWorkspaceSchema = z.object({ name: z.string().min(1), password: z.string().min(1) });
+
+const ClientErrorSchema = z.object({
+  name: z.string().regex(/^\w{1,80}$/),
+  page: z.string().max(200),
+  stack: z.string().max(8_000),
+});
 
 const ReplaySchema = z.object({
   fromStage: z.enum([
@@ -48,6 +59,7 @@ export class AdminController {
   private readonly queues: Map<string, Queue>;
 
   constructor(
+    private readonly auth: AuthService,
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
     private readonly redis: RedisService,
@@ -274,24 +286,73 @@ export class AdminController {
     });
   }
 
+  /** A page that broke in someone's browser. Says where, never what was on the page. */
+  @Post('client-errors')
+  @HttpCode(204)
+  async clientError(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(ClientErrorSchema)) body: z.infer<typeof ClientErrorSchema>,
+  ): Promise<void> {
+    const err = new Error('Browser error');
+    err.name = body.name;
+    err.stack = body.stack;
+    logJson('warn', 'A page broke in the browser', { tenantId: session.tenantId, page: body.page, name: body.name });
+    void reportError(err, { where: `browser ${body.page}`, tenantId: session.tenantId });
+  }
+
   @Post('exports')
   @RequirePermission('admin:export')
   async createExport(@CurrentSession() session: AuthenticatedSession) {
-    return this.exportsSvc.buildTenantExport(session.tenantId, session.userId);
+    return this.exportsSvc.request(session.tenantId, session.userId);
   }
 
   @Get('exports/:id')
   @RequirePermission('admin:export')
   async getExport(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
-    const exp = await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const found = await tx.exportJob.findUnique({ where: { id } });
-      if (!found) throw new AppError('NOT_FOUND', 'Export not found', HttpStatus.NOT_FOUND);
-      return found;
-    });
-    const downloadUrl = exp.file_key
-      ? await this.storage.getPresignedGetUrl(exp.file_key, 3600)
-      : null;
-    return { ...exp, downloadUrl };
+    return this.exportsSvc.get(session.tenantId, id);
+  }
+
+  /** Starts the waiting time. Until it is over, anyone with this permission can call it off. */
+  @Post('workspace/deletion')
+  @RequirePermission('admin:delete_workspace')
+  async requestDeletion(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(DeleteWorkspaceSchema)) body: z.infer<typeof DeleteWorkspaceSchema>,
+  ) {
+    const workspace = await this.platform.getWorkspace(session.tenantId);
+    if (body.name.trim() !== workspace?.name.trim()) {
+      throw new AppError('VALIDATION_FAILED', 'That is not the name of this workspace', HttpStatus.BAD_REQUEST);
+    }
+    await this.auth.confirmPassword(session, body.password);
+    const deleteAfter = new Date(Date.now() + DELETION_WAIT_DAYS * 86_400_000);
+    if (!(await this.platform.scheduleDeletion(session.tenantId, session.userId, deleteAfter))) {
+      throw new AppError('INVALID_TRANSITION', 'This workspace is already going to be deleted', HttpStatus.CONFLICT);
+    }
+    await this.logDeletion(session, 'workspace.deletion_requested', { deleteAfter });
+    return { deleteAfter };
+  }
+
+  @Delete('workspace/deletion')
+  @RequirePermission('admin:delete_workspace')
+  async cancelDeletion(@CurrentSession() session: AuthenticatedSession) {
+    if (!(await this.platform.cancelDeletion(session.tenantId))) {
+      throw new AppError('INVALID_TRANSITION', 'There is no deletion to cancel', HttpStatus.CONFLICT);
+    }
+    await this.logDeletion(session, 'workspace.deletion_cancelled');
+    return { ok: true };
+  }
+
+  private async logDeletion(session: AuthenticatedSession, action: string, after?: object): Promise<void> {
+    await this.tenancy.withTenant(session.tenantId, (tx) =>
+      this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action,
+        entity: 'tenant',
+        entityId: session.tenantId,
+        after,
+      }),
+    );
   }
 }
-

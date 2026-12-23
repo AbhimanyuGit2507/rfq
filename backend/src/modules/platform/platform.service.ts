@@ -116,10 +116,65 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     `;
   }
 
-  async setPassword(userId: string, passwordHash: string): Promise<void> {
-    await this.prisma.$executeRaw`
-      SELECT platform.set_password(${userId}::uuid, ${passwordHash})
+  /** Replaces any earlier link. False when the person has no usable sign-in in this workspace. */
+  async issuePasswordLink(p: { tokenHash: Buffer; userId: string; tenantId: string; createdBy: string; expiresAt: Date }): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`
+      SELECT platform.issue_password_link(${p.tokenHash}, ${p.userId}::uuid, ${p.tenantId}::uuid, ${p.createdBy}::uuid, ${p.expiresAt}) AS ok
     `;
+    return rows[0]?.ok ?? false;
+  }
+
+  async findPasswordLink(tokenHash: Buffer): Promise<{ email: string; tenant_name: string } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ email: string; tenant_name: string }>>`
+      SELECT email, tenant_name FROM platform.find_password_link(${tokenHash})
+    `;
+    return rows[0] ?? null;
+  }
+
+  /** Uses the link up, saves the password and ends the person's open sessions. */
+  async usePasswordLink(tokenHash: Buffer, passwordHash: string): Promise<{ user_id: string; tenant_id: string } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ user_id: string; tenant_id: string }>>`
+      SELECT user_id, tenant_id FROM platform.use_password_link(${tokenHash}, ${passwordHash})
+    `;
+    return rows[0] ?? null;
+  }
+
+  async getWorkspace(tenantId: string): Promise<{ name: string; delete_after: Date | null } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ name: string; delete_after: Date | null }>>`
+      SELECT name, delete_after FROM platform.tenants WHERE id = ${tenantId}::uuid
+    `;
+    return rows[0] ?? null;
+  }
+
+  async scheduleDeletion(tenantId: string, userId: string, deleteAfter: Date): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`
+      SELECT platform.schedule_tenant_deletion(${tenantId}::uuid, ${userId}::uuid, ${deleteAfter}) AS ok
+    `;
+    return rows[0]?.ok ?? false;
+  }
+
+  async cancelDeletion(tenantId: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`
+      SELECT platform.cancel_tenant_deletion(${tenantId}::uuid) AS ok
+    `;
+    return rows[0]?.ok ?? false;
+  }
+
+  /** Closes workspaces whose waiting time is over and returns those whose data can now be removed. */
+  async advanceDeletions(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`SELECT platform.advance_tenant_deletions() AS id`;
+    return rows.map((r) => r.id);
+  }
+
+  /** Removes every row of a workspace. The database refuses when it is not due. */
+  async removeTenantRows(tenantId: string): Promise<void> {
+    await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT public.delete_tenant_rows(${tenantId}::uuid)`;
+        await tx.$executeRaw`SELECT platform.finish_tenant_deletion(${tenantId}::uuid)`;
+      },
+      { timeout: 30 * 60_000, maxWait: 10_000 },
+    );
   }
 
   async setMfaSecret(userId: string, encryptedSecret: Buffer | null): Promise<void> {

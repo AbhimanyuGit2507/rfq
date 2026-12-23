@@ -6,6 +6,8 @@ import { simpleParser } from 'mailparser';
 import sanitizeHtml from 'sanitize-html';
 import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
+import { BUYER_REPLIED, FollowupsService } from '../followups/followups.service.js';
+import { htmlToText } from './html-text.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { assertUploadKey } from '../storage/tenant-keys.js';
@@ -48,6 +50,7 @@ export class IntakeService {
     private readonly platform: PlatformService,
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
+    private readonly followups: FollowupsService,
     @InjectQueue(QUEUES.INTAKE) private readonly intakeQueue: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) private readonly understandQueue: Queue,
   ) {}
@@ -319,6 +322,15 @@ export class IntakeService {
     return (await tx.quotation.findFirst({ where: { quote_number: mentioned } }))?.id ?? null;
   }
 
+  /** A rep who copies the intake address on their own reply is not the buyer answering. */
+  private async isColleague(tx: TenantTx, sender: string): Promise<boolean> {
+    const same = { equals: sender, mode: 'insensitive' as const };
+    return Boolean(
+      (await tx.user.findFirst({ where: { email: same }, select: { id: true } })) ??
+        (await tx.mailbox.findFirst({ where: { display_address: same }, select: { id: true } })),
+    );
+  }
+
   /** Core MIME ingestion logic executed by the intake.receive BullMQ worker (§11.1, §11.3, §11.4). */
   async processRawMime(params: {
     tenantId: string;
@@ -343,7 +355,7 @@ export class IntakeService {
     }
 
     const rawBuf = await this.storage.getObjectBuffer(params.rawKey);
-    const parsed = await simpleParser(rawBuf);
+    const parsed = await simpleParser(rawBuf, { skipHtmlToText: true });
 
     const extMsgId = parsed.messageId ?? null;
     const inReplyTo = parsed.inReplyTo ?? null;
@@ -356,7 +368,7 @@ export class IntakeService {
     const senderAddress = (fromFirst?.address ?? 'unknown@unknown.invalid').toLowerCase();
     const senderName = fromFirst?.name ?? null;
     const subject = parsed.subject ?? null;
-    const bodyText = parsed.text ?? '';
+    const bodyText = parsed.text?.trim() ? parsed.text : htmlToText(parsed.html || '');
     const receivedAt = parsed.date ?? new Date();
 
     const toAddresses = (Array.isArray(parsed.to) ? parsed.to : parsed.to ? [parsed.to] : [])
@@ -368,7 +380,11 @@ export class IntakeService {
 
     const autoSub = String(parsed.headers.get('auto-submitted') ?? '').toLowerCase();
     const xAuto = String(parsed.headers.get('x-autoreply') ?? '').toLowerCase();
-    const isAutoReply = (autoSub !== '' && autoSub !== 'no') || xAuto === 'yes';
+    const isAutoReply =
+      (autoSub !== '' && autoSub !== 'no') ||
+      xAuto === 'yes' ||
+      parsed.headers.has('x-autorespond') ||
+      /^\s*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office)\b/i.test(subject ?? '');
 
     const msgId = crypto.randomUUID();
     const now = new Date();
@@ -502,6 +518,11 @@ export class IntakeService {
         subject,
         body_text: bodyText,
       });
+
+      // Any answer from the buyer stops the reminders (§19), whatever the message turns out to say.
+      if (relatedQuoteId && !duplicateOfMessageId && !isAutoReply && !(await this.isColleague(tx, senderAddress))) {
+        await this.followups.cancelAllForQuotation(tx, relatedQuoteId, BUYER_REPLIED);
+      }
 
       if (duplicateOfMessageId) {
         await tx.rfq.create({

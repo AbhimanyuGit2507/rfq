@@ -349,8 +349,12 @@ describe('M1–M5 Full End-to-End Pipeline, Quote Editing, PDF, Replay & Export 
       .set('Cookie', cookieA)
       .set('X-CSRF-Token', csrfA)
       .expect(201);
-    expect(exportRes.body.status).toBe('completed');
-    expect(exportRes.body.downloadUrl).toContain('exports/');
+    let exported = exportRes.body;
+    for (let i = 0; i < 60 && exported.status !== 'completed'; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      exported = (await request(server).get(`/v1/exports/${exportRes.body.exportId}`).set('Cookie', cookieA).expect(200)).body;
+    }
+    expect(exported.downloadUrl).toContain('exports/');
 
     // 9. Tenant B isolation check: Tenant B cannot access Tenant A's RFQ or Quote
     const loginB = await request(server)

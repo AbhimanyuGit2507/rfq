@@ -21,7 +21,7 @@ export const LLM_EFFORTS = ['low', 'medium', 'high'] as const;
 export type LlmEffort = (typeof LLM_EFFORTS)[number];
 
 /** Parses "task=value, task=value" and rejects unknown tasks, so a typo cannot be silently ignored. */
-function perTask<V extends string>(value: z.ZodType<V, z.ZodTypeDef, string>) {
+function perTask<V extends string>(value: z.ZodType<V>) {
   return z
     .string()
     .optional()
@@ -80,7 +80,7 @@ const BaseEnvSchema = z.object({
   /** Primary-provider overrides, e.g. "read_scan=model-id,classify=model-id". */
   LLM_TASK_MODELS: perTask(z.string().min(1)),
   /** Reasoning effort per task where the provider supports it, e.g. "rerank=high". */
-  LLM_TASK_EFFORT: perTask(z.enum(LLM_EFFORTS)),
+  LLM_TASK_EFFORT: perTask<LlmEffort>(z.enum(LLM_EFFORTS)),
   EMBEDDING_PROVIDER: z.enum(['mock', 'openai', 'gemini']).default('mock'),
   EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().default(1024),
@@ -99,9 +99,30 @@ const BaseEnvSchema = z.object({
   TWILIO_AUTH_TOKEN: z.string().optional().default(''),
 });
 
+/** Values from .env.example. This repository can be read by others, so none of them is a secret. */
+const DEV_VALUES: Partial<Record<keyof z.infer<typeof BaseEnvSchema>, RegExp>> = {
+  DATABASE_URL: /_dev_password\b/,
+  DATABASE_MIGRATE_URL: /_dev_password\b/,
+  S3_ACCESS_KEY: /^minioadmin$/,
+  S3_SECRET_KEY: /^minioadmin$/,
+  TOKEN_ENCRYPTION_KEY: /^(0123456789abcdef){4}$/i,
+  SESSION_SECRET: /^dev-session-secret/,
+  INTERNAL_API_KEY: /^dev-internal-/,
+  INBOUND_MAIL_WEBHOOK_SECRET: /^dev-inbound-/,
+};
+
 export const EnvSchema = BaseEnvSchema.superRefine((env, ctx) => {
   const fail = (field: string, message: string) =>
     ctx.addIssue({ code: 'custom', path: [field], message });
+
+  if (env.NODE_ENV === 'production') {
+    for (const [field, dev] of Object.entries(DEV_VALUES) as Array<[keyof typeof DEV_VALUES, RegExp]>) {
+      if (dev.test(String(env[field] ?? ''))) fail(field, 'still has the development value from .env.example; set your own');
+    }
+  }
+  if (env.ERROR_TRACKING_DSN && !/^https?:\/\/[^@/]+@[^/]+\/.*\d+$/.test(env.ERROR_TRACKING_DSN)) {
+    fail('ERROR_TRACKING_DSN', 'has to look like https://<key>@<host>/<project number>');
+  }
 
   if (env.LLM_PRIMARY_PROVIDER === 'mock') {
     if (env.NODE_ENV === 'production') {

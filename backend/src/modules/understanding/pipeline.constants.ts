@@ -9,7 +9,8 @@ export const QUEUES = {
   ORDERS: 'orders',
   SOURCING: 'sourcing',
   FOLLOWUPS: 'followups',
-  CATALOG: 'catalog',
+  ERP_SYNC: 'erp-sync',
+  MAINTENANCE: 'maintenance',
   EXPORT: 'export',
 } as const;
 

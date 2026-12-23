@@ -174,6 +174,11 @@ export class UnderstandingService {
       : output.requests.map((req, idx) => ({ idx, req }));
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      // An answer to a quote goes to the rep who sent it.
+      const quote = relatedQuoteId
+        ? await tx.quotation.findUnique({ where: { id: relatedQuoteId }, select: { owner_user_id: true } })
+        : null;
+      const owner = quote?.owner_user_id ?? null;
       for (const { idx, req } of requests) {
         const lowConf = req.confidence < 0.6;
         const intent = lowConf ? 'NEW_RFQ' : req.intent;
@@ -202,6 +207,7 @@ export class UnderstandingService {
               split_index: idx,
               customer_id: params.presetCustomerId ?? null,
               related_quote_id: relatedQuoteId,
+              owner_user_id: owner,
               received_at: msg.received_at,
             },
           });
@@ -427,8 +433,10 @@ export class UnderstandingService {
         const hasPartColumn = colMap.partNumber !== null || colMap.customerPartNumber !== null;
         if (colMap.confidence.description < 0.5 && !hasPartColumn && tbl.rows.length > 0) {
           // Rare fallback: chunked extract_lines in batches of 80 rows (§12.5)
-          for (let offset = 0; offset < tbl.rows.length; offset += 80) {
-            const chunk = tbl.rows.slice(offset, offset + 80);
+          // The first row is included: without recognised columns it may be an item and not a heading.
+          const all = [tbl.headers, ...tbl.rows];
+          for (let offset = 0; offset < all.length; offset += 80) {
+            const chunk = all.slice(offset, offset + 80);
             for (const l of await linesFromText(chunk.map((r) => r.join(' | ')).join('\n'))) {
               addModelLine(l, { attachmentId: doc.attachmentId, sheet: tbl.ref.sheet, page: tbl.ref.page, via: 'table' });
             }
@@ -482,9 +490,8 @@ export class UnderstandingService {
         }
       }
 
-      // 2. Digital PDF text blocks
+      // 2. Digital PDF text. On a page with a table this is only what stands outside the table.
       for (const tb of doc.textBlocks) {
-        if (doc.tables.some((t) => t.ref.page === tb.ref.page)) continue;
         for (const l of await linesFromText(tb.text)) {
           addModelLine(l, { attachmentId: doc.attachmentId, page: tb.ref.page, via: 'free_text' });
         }

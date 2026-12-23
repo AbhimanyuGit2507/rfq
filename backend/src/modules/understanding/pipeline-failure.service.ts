@@ -2,6 +2,7 @@ import { WorkerHost } from '@nestjs/bullmq';
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
 import type { Job } from 'bullmq';
+import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 
@@ -37,6 +38,7 @@ export class PipelineFailureService implements OnApplicationBootstrap {
       instance.worker.on('failed', (job: Job | undefined, error: Error) => {
         // finishedOn is set only once BullMQ will not retry the job again.
         if (!job?.finishedOn) return;
+        void reportError(error, { where: `job ${job.name}`, tenantId: (job.data as PipelineJobData | undefined)?.tenantId });
         this.handleFinalFailure(job, error).catch((err: unknown) =>
           logJson('error', 'Could not record a failed pipeline job', {
             jobId: job.id,
