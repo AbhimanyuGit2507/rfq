@@ -41,6 +41,7 @@ it('never puts a wrong item on a synthetic line, and fills in the clear ones', a
   console.log(JSON.stringify(report, null, 2));
   expect(report.outcomes.wrong_match).toBe(0);
   expect(report.outcomes.lost_line).toBe(0);
+  expect(report.outcomes.extra_line).toBe(0);
   expect(report.matchCoverage).toBeGreaterThanOrEqual(0.9);
   expect(report.suggestionRecall).toBeGreaterThanOrEqual(0.9);
 });

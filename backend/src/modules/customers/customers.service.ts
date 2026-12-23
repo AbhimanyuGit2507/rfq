@@ -31,6 +31,11 @@ export class CustomersService {
         where: { id: params.rfqId },
         include: { message: true },
       });
+      if (rfq?.stage === 'customers.resolve') {
+        // Saved on an earlier attempt that failed before the next job was queued.
+        shouldEnqueue = true;
+        return;
+      }
       if (!rfq || rfq.stage !== 'understand.extract') return;
 
       let customerId: string | null = rfq.customer_id;

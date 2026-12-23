@@ -1,30 +1,37 @@
-FROM node:22-slim AS base
+FROM node:22-slim AS build
 WORKDIR /app
 
-COPY package.json tsconfig.base.json ./
+# npm ci needs the lockfile and the manifest of every workspace it lists.
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/pricing/package.json packages/pricing/
 COPY packages/connectors/package.json packages/connectors/
 COPY packages/vertical-packs/package.json packages/vertical-packs/
+COPY packages/eval/package.json packages/eval/
 COPY backend/package.json backend/
+COPY frontend/package.json frontend/
 COPY prisma ./prisma
-
-RUN npm ci --omit=dev=false
+COPY scripts/copy-prompts.mjs scripts/
+RUN npm ci
 
 COPY packages ./packages
 COPY backend ./backend
-
-RUN npm run db:generate && npm run build
+RUN npm run db:generate \
+ && npm run build -w @cd/contracts -w @cd/pricing -w @cd/vertical-packs -w @cd/connectors -w @cd/backend
 
 FROM node:22-slim
 WORKDIR /app
+# In production the mock model provider is refused at startup.
 ENV NODE_ENV=production
-COPY --from=base /app/node_modules ./node_modules
-COPY --from=base /app/packages ./packages
-COPY --from=base /app/backend/dist ./backend/dist
-COPY --from=base /app/backend/package.json ./backend/package.json
-COPY --from=base /app/prisma ./prisma
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/backend/package.json ./backend/package.json
+COPY --from=build /app/backend/dist ./backend/dist
+# For `npx prisma migrate deploy`, run as a release step.
+COPY --from=build /app/prisma ./prisma
+COPY prisma.config.ts ./
 
+USER node
 EXPOSE 3001
 CMD ["node", "backend/dist/main.js"]
-

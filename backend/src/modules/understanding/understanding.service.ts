@@ -18,8 +18,53 @@ import {
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { mergeAttributes } from './line-attributes.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { SidecarClient } from './sidecar.client.js';
+import { splitText } from './text-chunks.js';
+
+const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
+/** Cleaned body sent to classification. Longer bodies keep their start and end, with the gap marked. */
+const CLASSIFY_BODY_LIMIT = 24_000;
+const PARSED_INTENTS = new Set(['NEW_RFQ', 'QUOTE_REVISION', 'PURCHASE_ORDER']);
+
+function bodyForClassify(body: string): string {
+  if (body.length <= CLASSIFY_BODY_LIMIT) return body;
+  const half = CLASSIFY_BODY_LIMIT / 2;
+  return `${body.slice(0, half)}\n[... ${body.length - 2 * half} characters left out ...]\n${body.slice(-half)}`;
+}
+
+const words = (text: string | null | undefined): string =>
+  (text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** The body repeats an item that is already on the attachment. */
+function sameItem(a: Pick<ExtractedLine, 'qty' | 'rawText' | 'partNumberRaw' | 'descriptionRaw'>, b: typeof a): boolean {
+  if (Number(a.qty ?? NaN) !== Number(b.qty ?? NaN) && (a.qty !== null || b.qty !== null)) return false;
+  if (words(a.rawText) === words(b.rawText)) return true;
+  if (words(a.partNumberRaw) && words(a.partNumberRaw) === words(b.partNumberRaw)) return true;
+  return Boolean(words(a.descriptionRaw)) && words(a.descriptionRaw) === words(b.descriptionRaw);
+}
+
+/** Fills empty header fields from a later source without replacing anything already found. */
+function fillHeader(into: ExtractedHeader, from: ExtractedHeader): ExtractedHeader {
+  return {
+    customerHints: {
+      companyName: into.customerHints.companyName ?? from.customerHints.companyName,
+      accountNumber: into.customerHints.accountNumber ?? from.customerHints.accountNumber,
+    },
+    contact: {
+      name: into.contact.name ?? from.contact.name,
+      email: into.contact.email ?? from.contact.email,
+      phone: into.contact.phone ?? from.contact.phone,
+    },
+    shipTo: { raw: into.shipTo.raw ?? from.shipTo.raw },
+    requestedDate: into.requestedDate ?? from.requestedDate,
+    requestedDateRaw: into.requestedDateRaw ?? from.requestedDateRaw,
+    buyerReference: into.buyerReference ?? from.buyerReference,
+    quoteReference: into.quoteReference ?? from.quoteReference,
+    notes: into.notes ?? from.notes,
+  };
+}
 
 function stripQuotedAndSig(body: string): string {
   const lines = body.split(/\r?\n/);
@@ -76,19 +121,36 @@ export class UnderstandingService {
     requestId: string;
     relatedQuoteId?: string | null;
     presetCustomerId?: string | null;
+    /** Classify again for this one request, reusing its row. */
+    replayRfqId?: string | null;
   }): Promise<string[]> {
-    const msg = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const loaded = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const existing = await tx.rfq.findMany({ where: { message_id: params.messageId } });
-      if (existing.length > 0) return null; // Idempotent guard
-      return tx.message.findUnique({
+      const target = params.replayRfqId ? existing.find((r) => r.id === params.replayRfqId) : undefined;
+      if (params.replayRfqId ? target?.stage !== 'intake.receive' : existing.length > 0) {
+        return { existing, msg: null, target: null };
+      }
+      const msg = await tx.message.findUnique({
         where: { id: params.messageId },
         include: { attachments: true },
       });
+      return { existing, msg, target: target ?? null };
     });
+    const { msg, target } = loaded;
 
-    if (!msg) return [];
+    if (!msg) {
+      // Classified on an earlier attempt that failed before every parse job was queued. Job ids are
+      // fixed per request, so queueing one that is already there changes nothing.
+      for (const rfq of loaded.existing) {
+        if (rfq.stage === 'understand.classify' && rfq.status !== 'closed' && PARSED_INTENTS.has(rfq.intent)) {
+          await this.enqueueParse(params.tenantId, rfq.id, params.requestId);
+        }
+      }
+      return loaded.existing.map((r) => r.id);
+    }
+    const relatedQuoteId = params.relatedQuoteId ?? target?.related_quote_id ?? null;
 
-    const cleanedBody = stripQuotedAndSig(msg.body_text).slice(0, 4000);
+    const cleanedBody = bodyForClassify(stripQuotedAndSig(msg.body_text));
     const { output } = await this.llm.run<ClassifyOutput>(
       'classify',
       {
@@ -99,41 +161,51 @@ export class UnderstandingService {
           filename: a.filename,
           mimeType: a.mime_type,
         })),
-        relatedQuoteId: params.relatedQuoteId ?? null,
+        relatedQuoteId,
       },
       { tenantId: params.tenantId },
     );
 
     const createdRfqIds: string[] = [];
-    const toParse: Array<{ rfqId: string; intent: string }> = [];
+    const toParse: string[] = [];
+    // A replayed request takes its own part of the answer; the others from the same email are untouched.
+    const requests = target
+      ? [{ idx: target.split_index, req: output.requests[target.split_index] ?? output.requests[0]! }]
+      : output.requests.map((req, idx) => ({ idx, req }));
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
-      for (let idx = 0; idx < output.requests.length; idx++) {
-        const req = output.requests[idx]!;
+      for (const { idx, req } of requests) {
         const lowConf = req.confidence < 0.6;
         const intent = lowConf ? 'NEW_RFQ' : req.intent;
         const status = intent === 'NOISE' ? 'closed' : lowConf ? 'needs_attention' : 'received';
-        const rfqId = crypto.randomUUID();
-
-        await tx.rfq.create({
-          data: {
-            id: rfqId,
-            tenant_id: params.tenantId,
-            message_id: msg.id,
-            intent,
-            split_index: idx,
-            status,
-            stage: 'understand.classify',
-            customer_id: params.presetCustomerId ?? null,
-            related_quote_id: params.relatedQuoteId ?? null,
-            header: {
-              summary: req.summary,
-              attachmentIds: req.attachmentIds,
-              needsAttention: lowConf,
-            },
-            received_at: msg.received_at,
+        const rfqId = target?.id ?? crypto.randomUUID();
+        const fields = {
+          intent,
+          status,
+          stage: 'understand.classify',
+          header: {
+            summary: req.summary,
+            attachmentIds: req.attachmentIds,
+            needsAttention: lowConf,
           },
-        });
+        };
+
+        if (target) {
+          await tx.rfq.update({ where: { id: rfqId }, data: fields });
+        } else {
+          await tx.rfq.create({
+            data: {
+              ...fields,
+              id: rfqId,
+              tenant_id: params.tenantId,
+              message_id: msg.id,
+              split_index: idx,
+              customer_id: params.presetCustomerId ?? null,
+              related_quote_id: relatedQuoteId,
+              received_at: msg.received_at,
+            },
+          });
+        }
 
         await tx.stageRun.create({
           data: {
@@ -149,21 +221,37 @@ export class UnderstandingService {
         });
 
         createdRfqIds.push(rfqId);
-        if (intent === 'NEW_RFQ' || intent === 'QUOTE_REVISION' || intent === 'PURCHASE_ORDER') {
-          toParse.push({ rfqId, intent });
-        }
+        if (PARSED_INTENTS.has(intent)) toParse.push(rfqId);
       }
     });
 
-    for (const item of toParse) {
-      await this.understandQueue.add(
-        'understand.parse',
-        { tenantId: params.tenantId, entityId: item.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `parse:${params.tenantId}:${item.rfqId}` },
-      );
-    }
+    for (const rfqId of toParse) await this.enqueueParse(params.tenantId, rfqId, params.requestId);
 
     return createdRfqIds;
+  }
+
+  private async enqueueParse(tenantId: string, rfqId: string, requestId: string): Promise<void> {
+    await this.understandQueue.add(
+      'understand.parse',
+      { tenantId, entityId: rfqId, requestId },
+      { ...DEFAULT_JOB_OPTS, jobId: `parse:${tenantId}:${rfqId}` },
+    );
+  }
+
+  private async enqueueExtract(params: { tenantId: string; rfqId: string; requestId: string }): Promise<void> {
+    await this.understandQueue.add(
+      'understand.extract',
+      { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
+      { ...DEFAULT_JOB_OPTS, jobId: `extract:${params.tenantId}:${params.rfqId}` },
+    );
+  }
+
+  private async enqueueCustomers(params: { tenantId: string; rfqId: string; requestId: string }): Promise<void> {
+    await this.customersQueue.add(
+      'customers.resolve',
+      { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
+      { ...DEFAULT_JOB_OPTS, jobId: `cust:${params.tenantId}:${params.rfqId}` },
+    );
   }
 
   async runParse(params: { tenantId: string; rfqId: string; requestId: string }): Promise<void> {
@@ -173,15 +261,24 @@ export class UnderstandingService {
         include: { message: { include: { attachments: true } } },
       });
       if (!rfq) return null;
-      if (rfq.stage !== 'understand.classify' && rfq.stage !== 'intake.receive') return null; // Already parsed
-      return rfq;
+      if (rfq.stage === 'understand.parse') return 'parsed' as const;
+      if (rfq.stage !== 'understand.classify' && rfq.stage !== 'intake.receive') return null;
+      // Extraction replaces rfq.header, so on a replay the attachment split comes from the stage record.
+      const classified = await tx.stageRun.findFirst({
+        where: { rfq_id: params.rfqId, stage: 'understand.classify', status: 'ok' },
+        orderBy: { started_at: 'desc' },
+      });
+      return { ...rfq, classified: (classified?.output ?? {}) as { attachmentIds?: string[] } };
     });
     if (!data) return;
+    if (data === 'parsed') {
+      // Saved on an earlier attempt that failed before the next job was queued.
+      await this.enqueueExtract(params);
+      return;
+    }
 
-    const headerObj = (data.header ?? {}) as { attachmentIds?: string[] };
-    const filterIds = headerObj.attachmentIds && headerObj.attachmentIds.length > 0
-      ? new Set(headerObj.attachmentIds)
-      : null;
+    const attachmentIds = data.classified.attachmentIds ?? [];
+    const filterIds = attachmentIds.length > 0 ? new Set(attachmentIds) : null;
 
     const attachments = filterIds
       ? data.message.attachments.filter((a) => filterIds.has(a.id))
@@ -247,11 +344,7 @@ export class UnderstandingService {
       });
     });
 
-    await this.understandQueue.add(
-      'understand.extract',
-      { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-      { ...DEFAULT_JOB_OPTS, jobId: `extract:${params.tenantId}:${params.rfqId}` },
-    );
+    await this.enqueueExtract(params);
   }
 
   async runExtract(params: { tenantId: string; rfqId: string; requestId: string }): Promise<void> {
@@ -260,51 +353,84 @@ export class UnderstandingService {
         where: { id: params.rfqId },
         include: { message: true },
       });
+      if (rfq?.stage === 'understand.extract') return 'extracted' as const;
       if (!rfq || rfq.stage !== 'understand.parse') return null;
       const parseRun = await tx.stageRun.findFirst({
         where: { rfq_id: params.rfqId, stage: 'understand.parse', status: 'ok' },
-        orderBy: { attempt: 'desc' },
+        orderBy: { started_at: 'desc' },
       });
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
+      // One email can hold several requests; each then has to be told which part of the body is its own.
+      let request: string | undefined;
+      if ((await tx.rfq.count({ where: { message_id: rfq.message_id } })) > 1) {
+        const classified = await tx.stageRun.findFirst({
+          where: { rfq_id: params.rfqId, stage: 'understand.classify', status: 'ok' },
+          orderBy: { started_at: 'desc' },
+        });
+        request = (classified?.output as { summary?: string } | null)?.summary;
+      }
       return {
         rfq,
+        request,
         parsedDocs: (parseRun?.output ?? []) as unknown as ParsedDocument[],
         packId: settings?.vertical_pack ?? 'fasteners',
       };
     });
     if (!state) return;
+    if (state === 'extracted') {
+      await this.enqueueCustomers(params);
+      return;
+    }
 
     const startedAt = new Date();
     const pack = loadDefaultPack(state.packId);
+    const attributeKeys = pack.spec.attributes.map((a) => a.key);
+    const llmOpts = { tenantId: params.tenantId, rfqId: params.rfqId };
     const extractedLines: ExtractedLine[] = [];
+    const scanHeaders: ExtractedHeader[] = [];
     let lineNoCounter = 1;
+
+    const addModelLine = (l: ExtractLinesOutput['lines'][number], source: ExtractedLine['source']) => {
+      extractedLines.push({
+        lineNo: lineNoCounter++,
+        rawText: l.rawText,
+        qty: l.qty,
+        uomRaw: l.uomRaw,
+        partNumberRaw: l.partNumberRaw,
+        descriptionRaw: l.descriptionRaw,
+        attributes: mergeAttributes(pack.spec, pack.extract(l.rawText), l.attributes),
+        source,
+      });
+    };
+    const linesFromText = async (text: string) => {
+      const found: ExtractLinesOutput['lines'] = [];
+      for (const body of splitText(text)) {
+        const { output } = await this.llm.run<ExtractLinesOutput>(
+          'extract_lines',
+          { body, attributeKeys, ...(state.request ? { request: state.request } : {}) },
+          llmOpts,
+        );
+        found.push(...output.lines);
+      }
+      return found;
+    };
 
     // 1. Extract tables deterministically after map_columns (ADR-009)
     for (const doc of state.parsedDocs) {
       for (const tbl of doc.tables) {
         const { output: colMap } = await this.llm.run<MapColumnsOutput>(
           'map_columns',
-          { headers: tbl.headers, sampleRows: tbl.rows.slice(0, 8) },
-          { tenantId: params.tenantId, rfqId: params.rfqId },
+          { headers: tbl.headers, sampleRows: tbl.rows.slice(0, 8), attributeKeys },
+          llmOpts,
         );
 
-        if (colMap.confidence.description < 0.5 && tbl.rows.length > 0) {
+        const hasPartColumn = colMap.partNumber !== null || colMap.customerPartNumber !== null;
+        if (colMap.confidence.description < 0.5 && !hasPartColumn && tbl.rows.length > 0) {
           // Rare fallback: chunked extract_lines in batches of 80 rows (§12.5)
           for (let offset = 0; offset < tbl.rows.length; offset += 80) {
             const chunk = tbl.rows.slice(offset, offset + 80);
-            const textChunk = chunk.map((r) => r.join(' | ')).join('\n');
-            const { output: ext } = await this.llm.run<ExtractLinesOutput>(
-              'extract_lines',
-              { body: textChunk },
-              { tenantId: params.tenantId, rfqId: params.rfqId },
-            );
-            for (const l of ext.lines) {
-              extractedLines.push({
-                ...l,
-                lineNo: lineNoCounter++,
-                attributes: { ...pack.extract(l.rawText), ...l.attributes },
-                source: { attachmentId: doc.attachmentId, sheet: tbl.ref.sheet, via: 'table' },
-              });
+            for (const l of await linesFromText(chunk.map((r) => r.join(' | ')).join('\n'))) {
+              addModelLine(l, { attachmentId: doc.attachmentId, sheet: tbl.ref.sheet, page: tbl.ref.page, via: 'table' });
             }
           }
           continue;
@@ -313,25 +439,38 @@ export class UnderstandingService {
         for (let rIdx = 0; rIdx < tbl.rows.length; rIdx++) {
           const row = tbl.rows[rIdx]!;
           const rowRef = tbl.rowRefs[rIdx] ?? tbl.ref;
-          const descRaw = colMap.description !== null ? (row[colMap.description] ?? '').trim() : '';
-          const pnRaw = colMap.partNumber !== null ? (row[colMap.partNumber] ?? '').trim() : '';
-          const qtyCell = colMap.qty !== null ? (row[colMap.qty] ?? '').trim() : '';
-          const uomCell = colMap.uom !== null ? (row[colMap.uom] ?? '').trim() : '';
+          const cell = (col: number | null) => (col !== null ? (row[col] ?? '').trim() : '');
+          const descRaw = cell(colMap.description);
+          const pnRaw = cell(colMap.partNumber);
+          const custPnRaw = cell(colMap.customerPartNumber);
+          const qtyCell = cell(colMap.qty);
+          const uomCell = cell(colMap.uom);
 
-          if (!descRaw && !pnRaw && !qtyCell) continue;
+          if (!descRaw && !pnRaw && !custPnRaw && !qtyCell) continue;
+
+          // Size, material and similar columns belong to the item just as the description does.
+          const stated = Object.fromEntries(
+            Object.entries(colMap.attributes)
+              .map(([key, col]) => [key, cell(col)] as const)
+              .filter(([, value]) => value !== ''),
+          );
+          const description = [descRaw, ...Object.values(stated).filter((v) => !descRaw.includes(v))]
+            .filter(Boolean)
+            .join(' ');
 
           const { qty, uomRaw } = parseQtyAndUom(qtyCell, uomCell);
-          const rawText = [qtyCell, uomCell, pnRaw, descRaw].filter(Boolean).join(' ');
-          const attrs = pack.extract(`${pnRaw} ${descRaw}`);
-
           extractedLines.push({
             lineNo: lineNoCounter++,
-            rawText,
+            rawText: [qtyCell, uomCell, pnRaw, custPnRaw, description].filter(Boolean).join(' '),
             qty,
             uomRaw,
-            partNumberRaw: pnRaw || null,
-            descriptionRaw: descRaw || null,
-            attributes: attrs,
+            partNumberRaw: pnRaw || custPnRaw || null,
+            descriptionRaw: description || null,
+            attributes: mergeAttributes(pack.spec, pack.extract(`${pnRaw} ${description}`), {
+              ...stated,
+              customerPartNumber: custPnRaw,
+              unitPrice: cell(colMap.unitPrice),
+            }),
             source: {
               attachmentId: doc.attachmentId,
               sheet: rowRef.sheet,
@@ -346,18 +485,8 @@ export class UnderstandingService {
       // 2. Digital PDF text blocks
       for (const tb of doc.textBlocks) {
         if (doc.tables.some((t) => t.ref.page === tb.ref.page)) continue;
-        const { output: ext } = await this.llm.run<ExtractLinesOutput>(
-          'extract_lines',
-          { body: tb.text.slice(0, 12000) },
-          { tenantId: params.tenantId, rfqId: params.rfqId },
-        );
-        for (const l of ext.lines) {
-          extractedLines.push({
-            ...l,
-            lineNo: lineNoCounter++,
-            attributes: { ...pack.extract(l.rawText), ...l.attributes },
-            source: { attachmentId: doc.attachmentId, page: tb.ref.page, via: 'free_text' },
-          });
+        for (const l of await linesFromText(tb.text)) {
+          addModelLine(l, { attachmentId: doc.attachmentId, page: tb.ref.page, via: 'free_text' });
         }
       }
 
@@ -381,48 +510,43 @@ export class UnderstandingService {
         }
       }
 
-      for (let i = 0; i < doc.scanPages.length; i += 4) {
-        const batch = doc.scanPages.slice(i, i + 4);
+      const readable = doc.scanPages.filter((sp) => sp.imageKey);
+      for (let i = 0; i < readable.length; i += 4) {
+        const batch = readable.slice(i, i + 4);
+        const pages = batch.map((b) => b.page);
         const imagesBase64: string[] = [];
         for (const sp of batch) {
-          if (sp.imageKey) {
-            const buf = await this.storage.getObjectBuffer(sp.imageKey);
-            imagesBase64.push(buf.toString('base64'));
-          }
+          imagesBase64.push((await this.storage.getObjectBuffer(sp.imageKey)).toString('base64'));
         }
         const { output: scanOut } = await this.llm.run<ReadScanOutput>(
           'read_scan',
-          { pages: batch.map((b) => b.page) },
-          { tenantId: params.tenantId, rfqId: params.rfqId, imagesBase64 },
+          { pages, attributeKeys },
+          { ...llmOpts, imagesBase64 },
         );
+        if (scanOut.header) scanHeaders.push(scanOut.header);
         for (const l of scanOut.lines) {
-          const matchedBox = ocrBoxes.find(
-            (b) => b.page === batch[0]?.page && b.text.toLowerCase().includes((l.descriptionRaw ?? l.rawText).slice(0, 12).toLowerCase()),
+          const needle = (l.descriptionRaw ?? l.rawText).slice(0, 12).toLowerCase();
+          const statedPage = pages.length === 1 ? pages[0] : pages.find((p) => p === l.page);
+          const boxes = ocrBoxes.filter(
+            (b) => (statedPage ? b.page === statedPage : pages.includes(b.page)) && b.text.toLowerCase().includes(needle),
           );
-          extractedLines.push({
-            ...l,
-            lineNo: lineNoCounter++,
-            attributes: { ...pack.extract(l.rawText), ...l.attributes },
-            source: {
-              attachmentId: doc.attachmentId,
-              page: batch[0]?.page,
-              ...(matchedBox ? { bbox: matchedBox.bbox } : {}),
-              via: 'scan',
-            },
+          // Without a page from the model, the text itself has to be on exactly one page.
+          const page = statedPage ?? (new Set(boxes.map((b) => b.page)).size === 1 ? boxes[0]!.page : undefined);
+          addModelLine(l, {
+            attachmentId: doc.attachmentId,
+            page,
+            ...(page && boxes[0] ? { bbox: boxes[0].bbox } : {}),
+            via: 'scan',
           });
         }
       }
     }
 
-    // 4. Free-text email body extraction (if body has content beyond attachment cover note, or no attachment lines)
+    // 4. Email body: header details, and any items written there as well as on an attachment
     const cleanedBody = stripQuotedAndSig(state.rfq.message.body_text);
     let extractedHeader: ExtractedHeader = {
       customerHints: { companyName: null, accountNumber: null },
-      contact: {
-        name: state.rfq.message.sender_name,
-        email: state.rfq.message.sender_address,
-        phone: null,
-      },
+      contact: { name: null, email: null, phone: null },
       shipTo: { raw: null },
       requestedDate: null,
       requestedDateRaw: null,
@@ -432,50 +556,24 @@ export class UnderstandingService {
     };
 
     if (cleanedBody.length > 0) {
-      const { output: hdr } = await this.llm.run<ExtractHeaderOutput>(
-        'extract_header',
-        { body: cleanedBody.slice(0, 8000), subject: state.rfq.message.subject },
-        { tenantId: params.tenantId, rfqId: params.rfqId },
-      );
-      extractedHeader = {
-        ...hdr,
-        contact: {
-          name: hdr.contact.name ?? state.rfq.message.sender_name,
-          email: hdr.contact.email ?? state.rfq.message.sender_address,
-          phone: hdr.contact.phone,
-        },
-      };
+      for (const body of splitText(cleanedBody)) {
+        const { output: hdr } = await this.llm.run<ExtractHeaderOutput>(
+          'extract_header',
+          { body, subject: state.rfq.message.subject },
+          llmOpts,
+        );
+        extractedHeader = fillHeader(extractedHeader, hdr);
+      }
 
-      if (extractedLines.length === 0 || /also need|please add|line/i.test(cleanedBody)) {
-        const bodyChunks: string[] = [];
-        for (let c = 0; c < cleanedBody.length; c += 12000) {
-          bodyChunks.push(cleanedBody.slice(c, c + 12000));
-        }
-        for (const chunk of bodyChunks) {
-          const { output: bodyExt } = await this.llm.run<ExtractLinesOutput>(
-            'extract_lines',
-            { body: chunk },
-            { tenantId: params.tenantId, rfqId: params.rfqId },
-          );
-          for (const l of bodyExt.lines) {
-            const exists = extractedLines.some(
-              (el) => el.rawText === l.rawText && el.qty === l.qty,
-            );
-            if (!exists) {
-              extractedLines.push({
-                ...l,
-                lineNo: lineNoCounter++,
-                attributes: { ...pack.extract(l.rawText), ...l.attributes },
-                source: {
-                  attachmentId: '00000000-0000-0000-0000-000000000000',
-                  via: 'free_text',
-                },
-              });
-            }
-          }
-        }
+      const attachmentLines = [...extractedLines];
+      for (const l of await linesFromText(cleanedBody)) {
+        if (attachmentLines.some((al) => sameItem(al, l))) continue;
+        addModelLine(l, { attachmentId: NO_ATTACHMENT, via: 'free_text' });
       }
     }
+    for (const hdr of scanHeaders) extractedHeader = fillHeader(extractedHeader, hdr);
+    extractedHeader.contact.name ??= state.rfq.message.sender_name;
+    extractedHeader.contact.email ??= state.rfq.message.sender_address;
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (const l of extractedLines) {
@@ -518,10 +616,6 @@ export class UnderstandingService {
       });
     });
 
-    await this.customersQueue.add(
-      'customers.resolve',
-      { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-      { ...DEFAULT_JOB_OPTS, jobId: `cust:${params.tenantId}:${params.rfqId}` },
-    );
+    await this.enqueueCustomers(params);
   }
 }

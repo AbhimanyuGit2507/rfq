@@ -15,6 +15,15 @@ import { TenancyService } from '../tenancy/tenancy.service.js';
 const DUMMY_ARGON2_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$6d5xH8p7d9wE2c5tV2j1m4h8r3v9n0p2s4x6c8v1b3n';
 
+/** Wrong codes allowed for one sign-in, and for one user across sign-ins in the lock window. */
+const MFA_MAX_PER_CHALLENGE = 5;
+const MFA_MAX_PER_USER = 10;
+const MFA_LOCK_SECONDS = 15 * 60;
+
+function totpFor(email: string, secret: OTPAuth.Secret): OTPAuth.TOTP {
+  return new OTPAuth.TOTP({ issuer: 'Counterdesk', label: email, algorithm: 'SHA1', digits: 6, period: 30, secret });
+}
+
 export interface AuthenticatedSession {
   userId: string;
   tenantId: string;
@@ -116,26 +125,19 @@ export class AuthService {
     }
     const pending = JSON.parse(raw) as { userId: string; tenantId: string; email: string };
     const identity = await this.platform.lookupLogin(pending.email);
-    if (!identity || !identity.mfa_secret_enc) {
+    if (!identity || identity.disabled || !identity.mfa_secret_enc) {
       throw new AppError('UNAUTHENTICATED', 'Invalid MFA state', HttpStatus.UNAUTHORIZED);
     }
 
-    const cfg = getConfig();
-    const secretBase32 = decryptAesGcm(
-      identity.mfa_secret_enc,
-      cfg.TOKEN_ENCRYPTION_KEY,
-      cfg.TOKEN_ENCRYPTION_KEY_PREVIOUS,
-    );
-    const totp = new OTPAuth.TOTP({
-      issuer: 'Counterdesk',
-      label: pending.email,
-      algorithm: 'SHA1',
-      digits: 6,
-      period: 30,
-      secret: OTPAuth.Secret.fromBase32(secretBase32),
-    });
-
-    if (totp.validate({ token: params.code, window: 1 }) === null) {
+    // Counted before the code is checked, so parallel guesses cannot slip past the limit.
+    const redis = this.redis.getClient();
+    const tries = await redis.incr(`${key}:tries`);
+    if (tries === 1) await redis.expire(`${key}:tries`, 300);
+    if (tries > MFA_MAX_PER_CHALLENGE) {
+      await redis.del(key);
+      throw new AppError('UNAUTHENTICATED', 'Too many wrong codes. Sign in again.', HttpStatus.UNAUTHORIZED);
+    }
+    if (!(await this.checkSecondFactor(identity.user_id, pending.email, identity.mfa_secret_enc, params.code))) {
       throw new AppError('UNAUTHENTICATED', 'Invalid authenticator code', HttpStatus.UNAUTHORIZED);
     }
 
@@ -150,32 +152,63 @@ export class AuthService {
     });
   }
 
+  /**
+   * Checks a code against the user's stored authenticator. Signing in again does not clear the
+   * per-user count, so knowing the password does not buy more guesses; and a code works once.
+   */
+  private async checkSecondFactor(userId: string, email: string, secretEnc: Buffer, code: string): Promise<boolean> {
+    const redis = this.redis.getClient();
+    const failKey = `cd:mfa:fail:${userId}`;
+    const failures = await redis.incr(failKey);
+    if (failures === 1) await redis.expire(failKey, MFA_LOCK_SECONDS);
+    if (failures > MFA_MAX_PER_USER) {
+      throw new AppError('RATE_LIMITED', 'Too many wrong codes. Try again in 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    const cfg = getConfig();
+    const secret = decryptAesGcm(secretEnc, cfg.TOKEN_ENCRYPTION_KEY, cfg.TOKEN_ENCRYPTION_KEY_PREVIOUS);
+    if (totpFor(email, OTPAuth.Secret.fromBase32(secret)).validate({ token: code, window: 1 }) === null) return false;
+    if ((await redis.set(`cd:mfa:used:${userId}:${code}`, '1', 'EX', 120, 'NX')) !== 'OK') return false;
+    await redis.del(failKey);
+    return true;
+  }
+
   async setupMfa(userId: string, email: string): Promise<{ secretBase32: string; otpauthUri: string }> {
     const secret = new OTPAuth.Secret({ size: 20 });
-    const totp = new OTPAuth.TOTP({
-      issuer: 'Counterdesk',
-      label: email,
-      algorithm: 'SHA1',
-      digits: 6,
-      period: 30,
-      secret,
-    });
+    const totp = totpFor(email, secret);
     return {
       secretBase32: secret.base32,
       otpauthUri: totp.toString(),
     };
   }
 
-  async confirmMfa(userId: string, tenantId: string, email: string, secretBase32: string, code: string): Promise<void> {
-    const totp = new OTPAuth.TOTP({
-      issuer: 'Counterdesk',
-      label: email,
-      algorithm: 'SHA1',
-      digits: 6,
-      period: 30,
-      secret: OTPAuth.Secret.fromBase32(secretBase32),
-    });
-    if (totp.validate({ token: code, window: 1 }) === null) {
+  /** Turns on an authenticator, or replaces one when `currentCode` proves the existing one is at hand. */
+  async confirmMfa(params: {
+    userId: string;
+    tenantId: string;
+    email: string;
+    secretBase32: string;
+    code: string;
+    currentCode?: string;
+  }): Promise<void> {
+    const { userId, tenantId, email, secretBase32, code } = params;
+    const identity = await this.platform.lookupLogin(email);
+    if (!identity || identity.user_id !== userId) {
+      throw new AppError('UNAUTHENTICATED', 'Invalid MFA state', HttpStatus.UNAUTHORIZED);
+    }
+    if (identity.mfa_secret_enc) {
+      const proven =
+        params.currentCode !== undefined &&
+        (await this.checkSecondFactor(userId, email, identity.mfa_secret_enc, params.currentCode));
+      if (!proven) {
+        throw new AppError(
+          'FORBIDDEN',
+          'Enter a code from your current authenticator to replace it',
+          HttpStatus.FORBIDDEN,
+        );
+      }
+    }
+    if (totpFor(email, OTPAuth.Secret.fromBase32(secretBase32)).validate({ token: code, window: 1 }) === null) {
       throw new AppError('VALIDATION_FAILED', 'Invalid TOTP verification code', HttpStatus.BAD_REQUEST);
     }
     const cfg = getConfig();
@@ -186,7 +219,7 @@ export class AuthService {
         tenantId,
         actorType: 'user',
         actorId: userId,
-        action: 'auth.mfa_enabled',
+        action: identity.mfa_secret_enc ? 'auth.mfa_replaced' : 'auth.mfa_enabled',
         entity: 'user',
         entityId: userId,
       });

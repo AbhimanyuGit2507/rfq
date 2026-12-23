@@ -160,11 +160,13 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     `;
   }
 
+  /** Sessions of a suspended or closing tenant are treated as absent, so access ends at once. */
   async findSession(tokenHash: Buffer): Promise<PlatformSessionRecord | null> {
     const rows = await this.prisma.$queryRaw<PlatformSessionRecord[]>`
-      SELECT user_id, tenant_id, expires_at, last_seen_at, revoked_at
-      FROM platform.sessions
-      WHERE token_hash = ${tokenHash}
+      SELECT s.user_id, s.tenant_id, s.expires_at, s.last_seen_at, s.revoked_at
+      FROM platform.sessions s
+      JOIN platform.tenants t ON t.id = s.tenant_id AND t.status NOT IN ('suspended', 'deleting')
+      WHERE s.token_hash = ${tokenHash}
     `;
     return rows[0] ?? null;
   }

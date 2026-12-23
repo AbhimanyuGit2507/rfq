@@ -1,19 +1,18 @@
-import { LlmProviderAdapter, ProviderInvokeResult } from '../llm.types.js';
+import { LlmProviderAdapter, ProviderInvokeParams, ProviderInvokeResult } from '../llm.types.js';
+
+/** Greetings, addresses and references that carry digits but ask for nothing. */
+const NOT_AN_ITEM = /^(hi|hello|thanks|regards|please (quote|ship)|(ship|deliver|bill) to\b|(po|rfq|ref)\b)/i;
 
 /**
  * Deterministic offline provider for CI, integration tests, and key-free local development.
  * Uses rule-based parsing over the prompt JSON payload so pipeline stages execute end-to-end.
+ * It only reports what the input text states: it cannot see images, and it never supplies an item,
+ * quantity, price or lead time that is not written there. Configuration refuses it in production.
  */
 export class MockLlmProvider implements LlmProviderAdapter {
   readonly name = 'mock';
 
-  async invoke(params: {
-    model: string;
-    systemPrompt: string;
-    userPrompt: string;
-    imagesBase64?: string[];
-    timeoutMs: number;
-  }): Promise<ProviderInvokeResult> {
+  async invoke(params: ProviderInvokeParams): Promise<ProviderInvokeResult> {
     const sys = params.systemPrompt;
     let payload: Record<string, unknown> = {};
     const jsonMatch = params.userPrompt.match(/INPUT_JSON:\n([\s\S]+)$/);
@@ -55,13 +54,18 @@ export class MockLlmProvider implements LlmProviderAdapter {
         return idx >= 0 ? idx : null;
       };
       const qtyIdx = findIdx(/qty|quantity|ord/);
-      const descIdx = findIdx(/desc|item|product|name/);
+      const descIdx = findIdx(/desc|item(?!\s*#)|product|name/);
+      const custPnIdx = findIdx(/(cust|your|buyer).*(part|p\/n|pn|item)/);
+      const pnIdx = headers.findIndex((h, i) => i !== custPnIdx && /part|p\/n|sku|mpn|pn/.test(h.toLowerCase()));
+      const priceIdx = findIdx(/unit\s*(price|cost)|price\s*(each|ea|\/)|^price$/);
+      const uomIdx = headers.findIndex((h, i) => i !== priceIdx && /uom|unit|u\/m/.test(h.toLowerCase()));
       out = {
         qty: qtyIdx,
-        uom: findIdx(/uom|unit/),
-        partNumber: findIdx(/part|p\/n|sku|mpn|pn/),
+        uom: uomIdx >= 0 ? uomIdx : null,
+        partNumber: pnIdx >= 0 ? pnIdx : null,
         description: descIdx,
-        customerPartNumber: findIdx(/cust.*part|buyer.*p\/n/),
+        customerPartNumber: custPnIdx,
+        unitPrice: priceIdx,
         manufacturer: findIdx(/mfr|mfg|brand|manufacturer/),
         lineNumber: findIdx(/^line|^#$|^item\s*#/),
         notes: findIdx(/note|comment|remark/),
@@ -76,37 +80,20 @@ export class MockLlmProvider implements LlmProviderAdapter {
       const rawLines = body
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .filter((l) => l.length > 3 && /\d/.test(l) && !/^(hi|hello|thanks|regards|please quote)/i.test(l));
+        .filter((l) => l.length > 3 && /\d/.test(l) && !NOT_AN_ITEM.test(l));
       const lines = rawLines.map((raw, i) => {
         const m = raw.match(/^(?:[-*•]|\d+[.)])?\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]{1,6})?\s+(.+)$/);
         return {
           lineNo: i + 1,
           rawText: raw,
-          qty: m?.[1] ?? '1',
+          qty: m?.[1] ?? null,
           uomRaw: m?.[2] ?? null,
           partNumberRaw: null,
           descriptionRaw: (m?.[3] ?? raw).trim(),
           attributes: {},
         };
       });
-      out = sys.includes('TASK:read_scan')
-        ? {
-            lines:
-              lines.length > 0
-                ? lines
-                : [
-                    {
-                      lineNo: 1,
-                      rawText: '24 ea 1/2-13 x 2 304 SS hex bolt',
-                      qty: '24',
-                      uomRaw: 'ea',
-                      partNumberRaw: null,
-                      descriptionRaw: '1/2-13 x 2 304 SS hex bolt',
-                      attributes: {},
-                    },
-                  ],
-          }
-        : { lines };
+      out = { lines };
     } else if (sys.includes('TASK:extract_header')) {
       const body = String(payload.body ?? '');
       const refMatch = body.match(/(?:RFQ|PO|Ref(?:erence)?)\s*#?\s*[:-]?\s*([A-Z0-9-]{3,20})/i);
@@ -151,17 +138,31 @@ export class MockLlmProvider implements LlmProviderAdapter {
       const reqLines = Array.isArray(payload.requestLines)
         ? (payload.requestLines as Array<{ lineRef: string; description: string; uom: string }>)
         : [];
-      const priceMatch = body.match(/\$(\d+(?:\.\d+)?)/);
-      const leadMatch = body.match(/(\d+)\s*days?/i);
+      // One requested line: its price is the only price in the reply. Several: a price belongs to
+      // the line whose description is written next to it, otherwise it is left out.
+      const replyRows = body.split(/\r?\n/);
+      const statedFor = (rl: { lineRef: string; description: string }): string | null => {
+        if (reqLines.length === 1) return body;
+        const desc = rl.description.toLowerCase();
+        return replyRows.find((r) => /\$\d/.test(r) && r.toLowerCase().includes(desc)) ?? null;
+      };
       out = {
-        lines: reqLines.map((rl) => ({
-          lineRef: rl.lineRef,
-          description: rl.description,
-          unitPrice: priceMatch?.[1] ?? '15.00',
-          uom: rl.uom || 'EA',
-          leadTimeDays: leadMatch ? Number(leadMatch[1]) : 7,
-          moq: null,
-        })),
+        lines: reqLines.flatMap((rl) => {
+          const said = statedFor(rl);
+          const price = said?.match(/\$(\d+(?:\.\d+)?)/)?.[1];
+          if (!said || !price) return [];
+          const lead = said.match(/(\d+)\s*days?/i);
+          return [
+            {
+              lineRef: rl.lineRef,
+              description: rl.description,
+              unitPrice: price,
+              uom: rl.uom || 'EA',
+              leadTimeDays: lead ? Number(lead[1]) : null,
+              moq: null,
+            },
+          ];
+        }),
         validUntil: null,
         freightAmount: null,
       };
@@ -189,9 +190,9 @@ export class MockLlmProvider implements LlmProviderAdapter {
 
     return {
       rawText: JSON.stringify(out),
-      inputTokens: 120,
-      outputTokens: 80,
-      costUsd: '0.000100',
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: '0.000000',
     };
   }
 }

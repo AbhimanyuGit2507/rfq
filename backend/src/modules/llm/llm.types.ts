@@ -1,18 +1,9 @@
 import { z } from 'zod';
 import { DecimalStringSchema, ExtractedHeaderSchema, RfqIntentSchema } from '@cd/contracts';
+import { LLM_TASK_NAMES, type LlmEffort, type LlmTaskName } from '../../common/config.js';
 
-export type TaskName =
-  | 'classify'
-  | 'map_columns'
-  | 'extract_lines'
-  | 'extract_header'
-  | 'read_scan'
-  | 'enrich_item'
-  | 'rerank'
-  | 'draft_clarification'
-  | 'draft_followup_opener'
-  | 'parse_vendor_reply'
-  | 'copilot';
+export const TASK_NAMES = LLM_TASK_NAMES;
+export type TaskName = LlmTaskName;
 
 export const ClassifyOutputSchema = z.object({
   requests: z
@@ -38,6 +29,8 @@ export const MapColumnsOutputSchema = z.object({
   manufacturer: z.number().int().nullable(),
   lineNumber: z.number().int().nullable(),
   notes: z.number().int().nullable(),
+  /** Price column of a purchase order or a target-price column of an RFQ. */
+  unitPrice: z.number().int().nullable().default(null),
   attributes: z.record(z.string(), z.number().int()).default({}),
   confidence: z.object({
     qty: z.number().min(0).max(1),
@@ -48,6 +41,8 @@ export type MapColumnsOutput = z.infer<typeof MapColumnsOutputSchema>;
 
 export const LlmExtractedLineSchema = z.object({
   lineNo: z.number().int(),
+  /** Scans only: the page number, as given in the input, that the line was read from. */
+  page: z.number().int().nullable().optional(),
   rawText: z.string(),
   qty: DecimalStringSchema.nullable(),
   uomRaw: z.string().nullable(),
@@ -157,17 +152,35 @@ export interface ProviderInvokeResult {
   rawText: string;
   inputTokens: number;
   outputTokens: number;
-  costUsd: string;
+  /** null when the model is not in the price table; never a guess. */
+  costUsd: string | null;
+}
+
+export interface ProviderInvokeParams {
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+  imagesBase64?: string[];
+  timeoutMs: number;
+  /** Strict JSON Schema of the answer. */
+  schemaName: string;
+  schema: Record<string, unknown>;
+  effort: LlmEffort;
+  maxOutputTokens: number;
 }
 
 export interface LlmProviderAdapter {
   readonly name: string;
-  invoke(params: {
-    model: string;
-    systemPrompt: string;
-    userPrompt: string;
-    imagesBase64?: string[];
-    timeoutMs: number;
-  }): Promise<ProviderInvokeResult>;
+  invoke(params: ProviderInvokeParams): Promise<ProviderInvokeResult>;
 }
 
+/** The provider answered, but the answer must not be parsed (refused, cut off, empty). */
+export class LlmResponseError extends Error {
+  constructor(
+    message: string,
+    readonly usage: { inputTokens: number; outputTokens: number; costUsd: string | null },
+  ) {
+    super(message);
+    this.name = 'LlmResponseError';
+  }
+}

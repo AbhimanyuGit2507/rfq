@@ -20,6 +20,9 @@ export class StorageService {
       endpoint: cfg.S3_ENDPOINT,
       region: cfg.S3_REGION,
       forcePathStyle: true, // compatible with MinIO & R2/S3
+      // The SDK default signs the CRC32 of an empty body into presigned PUT URLs,
+      // so storage rejects every real upload made with one.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
       credentials: {
         accessKeyId: cfg.S3_ACCESS_KEY,
         secretAccessKey: cfg.S3_SECRET_KEY,

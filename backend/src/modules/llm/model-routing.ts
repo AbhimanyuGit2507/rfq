@@ -1,0 +1,46 @@
+import type { AppConfig, LlmEffort } from '../../common/config.js';
+import type { TaskName } from './llm.types.js';
+
+/** Short, high-volume tasks with a small answer; everything else needs the stronger model. */
+const LIGHT_TASKS: ReadonlySet<TaskName> = new Set(['classify', 'map_columns', 'draft_followup_opener']);
+
+export function modelFor(kind: string, task: TaskName, configured: string): string {
+  if (configured) return configured;
+  switch (kind) {
+    case 'anthropic':
+      return LIGHT_TASKS.has(task) ? 'claude-haiku-5-5' : 'claude-sonnet-5-6';
+    case 'openai':
+      return 'gpt-4o-mini';
+    case 'mock':
+      return 'mock';
+    default:
+      throw new Error(`No default model for provider ${kind}`);
+  }
+}
+
+export function effortFor(task: TaskName, cfg: AppConfig): LlmEffort {
+  return cfg.LLM_TASK_EFFORT[task] ?? (LIGHT_TASKS.has(task) ? 'low' : 'medium');
+}
+
+interface Rate {
+  /** USD per million tokens. */
+  input: number;
+  output: number;
+  /** Higher rates that apply to the whole request above this prompt size. */
+  long?: { over: number; input: number; output: number };
+}
+
+/** List prices, checked December 2026. Models not listed are logged with no cost rather than a guess. */
+const RATES: Record<string, Rate> = {
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, long: { over: 100_000, input: 0.5, output: 2.5 } },
+  'claude-sonnet-5-6': { input: 2, output: 10 },
+  'claude-opus-5-6': { input: 4, output: 20 },
+  'gpt-4o-mini': { input: 0.15, output: 0.6 },
+};
+
+export function costUsd(model: string, inputTokens: number, outputTokens: number): string | null {
+  const rate = RATES[model];
+  if (!rate) return null;
+  const { input, output } = rate.long && inputTokens > rate.long.over ? rate.long : rate;
+  return ((inputTokens * input + outputTokens * output) / 1_000_000).toFixed(6);
+}

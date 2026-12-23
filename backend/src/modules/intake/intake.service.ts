@@ -8,7 +8,8 @@ import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { StorageService } from '../storage/storage.service.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { assertUploadKey } from '../storage/tenant-keys.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 
 export function cleanEmailBodyForFingerprint(body: string): string {
@@ -38,6 +39,8 @@ export function sanitiseEmailHtml(html: string): string {
     disallowedTagsMode: 'discard',
   });
 }
+
+const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 
 @Injectable()
 export class IntakeService {
@@ -99,7 +102,7 @@ export class IntakeService {
 
     const uploads = await Promise.all(
       params.files.map(async (f) => {
-        if (f.sizeBytes > 40 * 1024 * 1024) {
+        if (f.sizeBytes > MAX_ATTACHMENT_BYTES) {
           throw new AppError('VALIDATION_FAILED', `File ${f.filename} exceeds 40 MB limit`, HttpStatus.BAD_REQUEST);
         }
         const attachmentId = crypto.randomUUID();
@@ -125,15 +128,43 @@ export class IntakeService {
     files: Array<{ attachmentId: string; filename: string; mimeType: string; sizeBytes: number; storageKey: string }>;
     requestId: string;
   }): Promise<{ messageId: string; rfqIds: string[] }> {
-    // Ensure an 'upload' mailbox exists for tenant
+    for (const f of params.files) assertUploadKey(params.tenantId, f.attachmentId, f.storageKey);
+
+    // The browser asks again after an error. The upload is then already saved, and what may be
+    // missing is only its place in the queue.
+    const uploadRef = `upload:${params.uploadId}`;
+    const saved = await this.tenancy.withTenant(params.tenantId, (tx) =>
+      tx.message.findFirst({
+        where: { channel: 'UPLOAD', external_message_id: uploadRef },
+        include: { rfqs: { select: { id: true } } },
+      }),
+    );
+    if (saved) {
+      if (saved.rfqs.length === 0) {
+        await this.enqueueClassify({
+          tenantId: params.tenantId,
+          messageId: saved.id,
+          requestId: params.requestId,
+          presetCustomerId: params.customerId ?? null,
+        });
+      }
+      return { messageId: saved.id, rfqIds: saved.rfqs.map((r) => r.id) };
+    }
+
     const msgId = crypto.randomUUID();
     const rawKey = `raw/${params.tenantId}/upload/${msgId}.json`;
     await this.storage.putObject(rawKey, JSON.stringify({ uploadId: params.uploadId }), 'application/json');
 
     const fileHashes: string[] = [];
+    const fileSizes: number[] = [];
     for (const f of params.files) {
       const buf = await this.storage.getObjectBuffer(f.storageKey);
+      // The size declared when the upload began is not binding on what was sent.
+      if (buf.length > MAX_ATTACHMENT_BYTES) {
+        throw new AppError('VALIDATION_FAILED', `File ${f.filename} exceeds 40 MB limit`, HttpStatus.BAD_REQUEST);
+      }
       fileHashes.push(sha256Hex(buf));
+      fileSizes.push(buf.length);
     }
     const contentFp = sha256Hex(
       `${params.tenantId}|${params.userEmail.toLowerCase()}|${cleanEmailBodyForFingerprint(params.bodyText ?? '')}|${[...fileHashes].sort().join(',')}`,
@@ -162,7 +193,7 @@ export class IntakeService {
           tenant_id: params.tenantId,
           mailbox_id: mailboxId,
           channel: 'UPLOAD',
-          external_message_id: `upload:${params.uploadId}`,
+          external_message_id: uploadRef,
           sender_address: params.userEmail,
           sender_name: params.userName,
           subject: params.subject ?? (params.files[0]?.filename ? `Upload: ${params.files[0].filename}` : 'Manual Upload'),
@@ -181,7 +212,7 @@ export class IntakeService {
             message_id: msgId,
             filename: f.filename,
             mime_type: f.mimeType,
-            size_bytes: BigInt(f.sizeBytes),
+            size_bytes: BigInt(fileSizes[i]!),
             storage_key: f.storageKey,
             sha256: fileHashes[i]!,
           },
@@ -217,21 +248,75 @@ export class IntakeService {
           },
         });
       });
+      await this.resumeOriginal(params.tenantId, duplicateOfMessageId, params.requestId);
       return { messageId: msgId, rfqIds: [rfqId] };
     }
 
+    await this.enqueueClassify({
+      tenantId: params.tenantId,
+      messageId: msgId,
+      requestId: params.requestId,
+      presetCustomerId: params.customerId ?? null,
+    });
+
+    return { messageId: msgId, rfqIds: [] };
+  }
+
+  /** The job id is fixed per message, so asking twice queues one job. */
+  private async enqueueClassify(params: {
+    tenantId: string;
+    messageId: string;
+    requestId: string;
+    relatedQuoteId?: string | null;
+    presetCustomerId?: string | null;
+  }): Promise<void> {
     await this.understandQueue.add(
       'understand.classify',
       {
         tenantId: params.tenantId,
-        entityId: msgId,
+        entityId: params.messageId,
         requestId: params.requestId,
-        presetCustomerId: params.customerId ?? null,
+        relatedQuoteId: params.relatedQuoteId ?? null,
+        presetCustomerId: params.presetCustomerId ?? null,
       },
-      { ...DEFAULT_JOB_OPTS, jobId: `classify:${params.tenantId}:${msgId}` },
+      { ...DEFAULT_JOB_OPTS, jobId: `classify:${params.tenantId}:${params.messageId}` },
     );
+  }
 
-    return { messageId: msgId, rfqIds: [] };
+  /**
+   * A message is only a duplicate of one that was, or will be, worked on. If the original never
+   * produced a request, its job was lost after it was saved, so it is queued now.
+   */
+  private async resumeOriginal(tenantId: string, messageId: string, requestId: string): Promise<void> {
+    const original = await this.tenancy.withTenant(tenantId, async (tx) => {
+      const message = await tx.message.findUnique({ where: { id: messageId }, include: { rfqs: { select: { id: true } } } });
+      if (!message || message.rfqs.length > 0) return null;
+      return { relatedQuoteId: await this.findRelatedQuote(tx, message) };
+    });
+    if (original) await this.enqueueClassify({ tenantId, messageId, requestId, ...original });
+  }
+
+  /** Links a message to an earlier quote by its thread, or by a quote number it mentions (§11.4). */
+  private async findRelatedQuote(
+    tx: TenantTx,
+    message: { in_reply_to: string | null; references_ids: string[]; subject: string | null; body_text: string },
+  ): Promise<string | null> {
+    const refIds = [message.in_reply_to, ...message.references_ids].filter((r): r is string => Boolean(r));
+    if (refIds.length > 0) {
+      const prevMsg = await tx.message.findFirst({
+        where: { external_message_id: { in: refIds } },
+        include: { rfqs: { select: { related_quote_id: true, id: true } } },
+      });
+      const prevRfq = prevMsg?.rfqs[0];
+      if (prevRfq) {
+        const linkedQuote = await tx.quotation.findFirst({ where: { rfq_id: prevRfq.id } });
+        const quoteId = linkedQuote?.id ?? prevRfq.related_quote_id;
+        if (quoteId) return quoteId;
+      }
+    }
+    const mentioned = `${message.subject ?? ''} ${message.body_text}`.match(/\b(Q-\d{4}-\d{6})\b/)?.[1];
+    if (!mentioned) return null;
+    return (await tx.quotation.findFirst({ where: { quote_number: mentioned } }))?.id ?? null;
   }
 
   /** Core MIME ingestion logic executed by the intake.receive BullMQ worker (§11.1, §11.3, §11.4). */
@@ -242,6 +327,21 @@ export class IntakeService {
     rawKey: string;
     requestId: string;
   }): Promise<{ messageId: string; duplicate: boolean; autoReply: boolean }> {
+    // A retry of this job after the message was saved: only the hand-over to the next stage is left.
+    const saved = await this.tenancy.withTenant(params.tenantId, (tx) =>
+      tx.message.findFirst({ where: { raw_key: params.rawKey }, include: { rfqs: true } }),
+    );
+    if (saved) {
+      await this.resumeOriginal(params.tenantId, saved.id, params.requestId);
+      const original = saved.rfqs.find((r) => r.failure_code === 'duplicate')?.duplicate_of_id;
+      if (original) await this.resumeOriginal(params.tenantId, original, params.requestId);
+      return {
+        messageId: saved.id,
+        duplicate: Boolean(original),
+        autoReply: saved.rfqs.some((r) => r.failure_code === 'auto_reply'),
+      };
+    }
+
     const rawBuf = await this.storage.getObjectBuffer(params.rawKey);
     const parsed = await simpleParser(rawBuf);
 
@@ -396,26 +496,12 @@ export class IntakeService {
         }
       }
 
-      // Thread linking (§11.4)
-      const refIds = [inReplyTo, ...references].filter((r): r is string => Boolean(r));
-      if (refIds.length > 0) {
-        const prevMsg = await tx.message.findFirst({
-          where: { external_message_id: { in: refIds } },
-          include: { rfqs: { select: { related_quote_id: true, id: true } } },
-        });
-        const prevRfqId = prevMsg?.rfqs[0]?.id;
-        if (prevRfqId) {
-          const linkedQuote = await tx.quotation.findFirst({ where: { rfq_id: prevRfqId } });
-          relatedQuoteId = linkedQuote?.id ?? prevMsg?.rfqs[0]?.related_quote_id ?? null;
-        }
-      }
-      if (!relatedQuoteId) {
-        const qMatch = `${subject ?? ''} ${bodyText}`.match(/\b(Q-\d{4}-\d{6})\b/);
-        if (qMatch?.[1]) {
-          const q = await tx.quotation.findFirst({ where: { quote_number: qMatch[1] } });
-          relatedQuoteId = q?.id ?? null;
-        }
-      }
+      relatedQuoteId = await this.findRelatedQuote(tx, {
+        in_reply_to: inReplyTo,
+        references_ids: references,
+        subject,
+        body_text: bodyText,
+      });
 
       if (duplicateOfMessageId) {
         await tx.rfq.create({
@@ -446,17 +532,10 @@ export class IntakeService {
       }
     });
 
-    if (!duplicateOfMessageId && !isAutoReply) {
-      await this.understandQueue.add(
-        'understand.classify',
-        {
-          tenantId: params.tenantId,
-          entityId: msgId,
-          requestId: params.requestId,
-          relatedQuoteId,
-        },
-        { ...DEFAULT_JOB_OPTS, jobId: `classify:${params.tenantId}:${msgId}` },
-      );
+    if (duplicateOfMessageId) {
+      await this.resumeOriginal(params.tenantId, duplicateOfMessageId, params.requestId);
+    } else if (!isAutoReply) {
+      await this.enqueueClassify({ tenantId: params.tenantId, messageId: msgId, requestId: params.requestId, relatedQuoteId });
     }
 
     return { messageId: msgId, duplicate: Boolean(duplicateOfMessageId), autoReply: isAutoReply };

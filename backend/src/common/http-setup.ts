@@ -1,0 +1,78 @@
+import crypto from 'node:crypto';
+import { HttpException } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import cookieParser from 'cookie-parser';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import express from 'express';
+import helmet from 'helmet';
+import type { AppConfig } from './config.js';
+
+/** Options for creating the app. Body parsing is set up in configureHttp, per route. */
+export const HTTP_APP_OPTIONS = { bufferLogs: true, rawBody: true, bodyParser: false } as const;
+
+const DEFAULT_BODY_LIMIT = '100kb';
+/** A 40 MB attachment is base64 inside the message, and the message is base64 inside the JSON. */
+const INBOUND_MAIL_BODY_LIMIT = '75mb';
+const CATALOG_IMPORT_BODY_LIMIT = '25mb';
+
+type RawRequest = Request & { rawBody?: Buffer; requestId?: string };
+
+const keepRawBody = (req: unknown, _res: unknown, buf: Buffer) => {
+  if (buf.length > 0) (req as RawRequest).rawBody = buf;
+};
+
+/** Turns body-parser errors (413, 415, bad JSON) into the API's normal error responses. */
+function withHttpErrors(parser: RequestHandler): RequestHandler {
+  return (req, res, next) =>
+    parser(req, res, (err?: unknown) => {
+      const status = (err as { status?: number } | undefined)?.status;
+      if (err && status && status < 500) {
+        next(new HttpException(status === 413 ? 'Request body is too large' : 'Request body could not be read', status));
+      } else {
+        next(err as Error | undefined);
+      }
+    });
+}
+
+function jsonBody(limit: string): RequestHandler {
+  return withHttpErrors(express.json({ limit, verify: keepRawBody }) as unknown as RequestHandler);
+}
+
+/** Reads a large body only for a caller that at least presents the credential the route checks. */
+function largeJsonBody(limit: string, hasCredential: (req: Request) => boolean): RequestHandler {
+  const parser = jsonBody(limit);
+  return (req, res, next) => (req.method === 'POST' && hasCredential(req) ? parser(req, res, next) : next());
+}
+
+export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 'CORS_ORIGINS'>): void {
+  app.use((req: RawRequest, res: Response, next: NextFunction) => {
+    const rid = (req.headers['x-request-id'] as string | undefined) ?? crypto.randomUUID();
+    req.requestId = rid;
+    res.setHeader('X-Request-Id', rid);
+    next();
+  });
+  app.use(helmet());
+  app.use(cookieParser());
+  app.enableCors({
+    origin: cfg.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean),
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key', 'X-Request-Id'],
+  });
+
+  app.use(
+    '/v1/webhooks/inbound-mail',
+    largeJsonBody(INBOUND_MAIL_BODY_LIMIT, (req) => Boolean(req.headers['x-webhook-signature'])),
+  );
+  app.use(
+    '/v1/catalog/imports',
+    largeJsonBody(CATALOG_IMPORT_BODY_LIMIT, (req) => Boolean((req.cookies as Record<string, string>)?.cd_session)),
+  );
+  // A body read above is marked as read, so these leave it alone.
+  app.use(jsonBody(DEFAULT_BODY_LIMIT));
+  app.use(
+    withHttpErrors(
+      express.urlencoded({ extended: true, limit: DEFAULT_BODY_LIMIT, verify: keepRawBody }) as unknown as RequestHandler,
+    ),
+  );
+}
+

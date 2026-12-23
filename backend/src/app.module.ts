@@ -1,8 +1,9 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, DiscoveryModule } from '@nestjs/core';
 import { BullModule } from '@nestjs/bullmq';
 import { getConfig } from './common/config.js';
 import { GlobalExceptionFilter } from './common/errors.js';
+import { redisConnectionFromUrl } from './common/redis-connection.js';
 import { AdminController } from './modules/admin/admin.controller.js';
 import { ExportsService } from './modules/admin/exports.service.js';
 import { PartnersController } from './modules/admin/partners.controller.js';
@@ -59,6 +60,7 @@ import { SourcingService } from './modules/sourcing/sourcing.service.js';
 import { StorageService } from './modules/storage/storage.service.js';
 import { TenancyService } from './modules/tenancy/tenancy.service.js';
 import { QUEUES } from './modules/understanding/pipeline.constants.js';
+import { PipelineFailureService } from './modules/understanding/pipeline-failure.service.js';
 import { SidecarClient } from './modules/understanding/sidecar.client.js';
 import { UnderstandingProcessor } from './modules/understanding/understanding.processor.js';
 import { UnderstandingService } from './modules/understanding/understanding.service.js';
@@ -76,22 +78,15 @@ const workerProviders =
         NotifyProcessor,
         OrdersProcessor,
         FollowupsProcessor,
+        PipelineFailureService,
       ];
 
 @Module({
   imports: [
+    DiscoveryModule,
     BullModule.forRootAsync({
       useFactory: () => {
-        const cfg = getConfig();
-        const url = new URL(cfg.REDIS_URL);
-        return {
-          connection: {
-            host: url.hostname,
-            port: Number(url.port || 6379),
-            ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
-            maxRetriesPerRequest: null,
-          },
-        };
+        return { connection: redisConnectionFromUrl(getConfig().REDIS_URL) };
       },
     }),
     BullModule.registerQueue(

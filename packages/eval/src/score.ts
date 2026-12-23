@@ -30,7 +30,9 @@ export type Outcome =
   /** Left for the rep although the line was clear. Costs time, not trust. */
   | 'missed_match'
   /** The line never became a quote line. */
-  | 'lost_line';
+  | 'lost_line'
+  /** A quote line the buyer never asked for, such as an address read as an item. */
+  | 'extra_line';
 
 export interface EvalReport {
   lines: number;
@@ -54,7 +56,7 @@ export function scoreLine(expected: ExpectedLine, actual: ActualLine | undefined
 }
 
 export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[] }>): EvalReport {
-  const outcomes: Record<Outcome, number> = { right_match: 0, right_abstain: 0, wrong_match: 0, missed_match: 0, lost_line: 0 };
+  const outcomes: Record<Outcome, number> = { right_match: 0, right_abstain: 0, wrong_match: 0, missed_match: 0, lost_line: 0, extra_line: 0 };
   const failures: EvalReport['failures'] = [];
   let lines = 0;
   let answerable = 0;
@@ -76,6 +78,10 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
         else failures.push({ ...failure, outcome: 'not_suggested' });
       }
     });
+    for (const extra of actual.slice(c.lines.length)) {
+      outcomes.extra_line++;
+      failures.push({ caseId: c.id, outcome: 'extra_line', text: '(not asked for)', expect: 'no line', got: extra.chosenSku, reason: extra.reason });
+    }
   }
 
   return {

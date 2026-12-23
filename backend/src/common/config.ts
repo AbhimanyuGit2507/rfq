@@ -2,7 +2,48 @@ import { z } from 'zod';
 
 const Hex64 = z.string().regex(/^[0-9a-fA-F]{64}$/, 'Must be exactly 64 hex chars (32 bytes)');
 
-export const EnvSchema = z.object({
+export const LLM_TASK_NAMES = [
+  'classify',
+  'map_columns',
+  'extract_lines',
+  'extract_header',
+  'read_scan',
+  'enrich_item',
+  'rerank',
+  'draft_clarification',
+  'draft_followup_opener',
+  'parse_vendor_reply',
+  'copilot',
+] as const;
+export type LlmTaskName = (typeof LLM_TASK_NAMES)[number];
+
+export const LLM_EFFORTS = ['low', 'medium', 'high'] as const;
+export type LlmEffort = (typeof LLM_EFFORTS)[number];
+
+/** Parses "task=value, task=value" and rejects unknown tasks, so a typo cannot be silently ignored. */
+function perTask<V extends string>(value: z.ZodType<V, z.ZodTypeDef, string>) {
+  return z
+    .string()
+    .optional()
+    .default('')
+    .transform((raw, ctx) => {
+      const out: Partial<Record<LlmTaskName, V>> = {};
+      for (const entry of raw.split(',').map((e) => e.trim()).filter(Boolean)) {
+        const eq = entry.indexOf('=');
+        const task = z.enum(LLM_TASK_NAMES).safeParse(entry.slice(0, Math.max(eq, 0)).trim());
+        const parsed = value.safeParse(entry.slice(eq + 1).trim());
+        if (eq < 1 || !task.success || !parsed.success) {
+          ctx.addIssue({ code: 'custom', message: `Expected "task=value" with a known task and value, got "${entry}"` });
+          return z.NEVER;
+        }
+        out[task.data] = parsed.data;
+      }
+      return out;
+    });
+}
+
+const BaseEnvSchema = z.object({
+  NODE_ENV: z.string().optional().default('development'),
   MODE: z.enum(['all', 'api', 'worker']).default('all'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   DATABASE_URL: z.string().min(1),
@@ -27,10 +68,19 @@ export const EnvSchema = z.object({
   INBOUND_MAIL_WEBHOOK_SECRET: z.string().min(8),
   LLM_PRIMARY_PROVIDER: z.enum(['mock', 'openai', 'anthropic', 'gemini']).default('mock'),
   LLM_PRIMARY_API_KEY: z.string().optional().default(''),
-  LLM_PRIMARY_MODEL: z.string().default('gpt-4o-mini'),
-  LLM_FALLBACK_PROVIDER: z.enum(['mock', 'openai', 'anthropic', 'gemini']).default('mock'),
+  /** Empty = the provider's per-task defaults (modules/llm/model-routing.ts). */
+  LLM_PRIMARY_MODEL: z.string().optional().default(''),
+  /** Optional second real provider. */
+  LLM_FALLBACK_PROVIDER: z.preprocess(
+    (v) => (v === '' ? undefined : v),
+    z.enum(['none', 'mock', 'openai', 'anthropic', 'gemini']).default('none'),
+  ),
   LLM_FALLBACK_API_KEY: z.string().optional().default(''),
-  LLM_FALLBACK_MODEL: z.string().default('claude-3-5-haiku-latest'),
+  LLM_FALLBACK_MODEL: z.string().optional().default(''),
+  /** Primary-provider overrides, e.g. "read_scan=model-id,classify=model-id". */
+  LLM_TASK_MODELS: perTask(z.string().min(1)),
+  /** Reasoning effort per task where the provider supports it, e.g. "rerank=high". */
+  LLM_TASK_EFFORT: perTask(z.enum(LLM_EFFORTS)),
   EMBEDDING_PROVIDER: z.enum(['mock', 'openai', 'gemini']).default('mock'),
   EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().default(1024),
@@ -43,6 +93,35 @@ export const EnvSchema = z.object({
   META_APP_SECRET: z.string().optional().default(''),
   GRAPH_WEBHOOK_CLIENT_STATE: z.string().optional().default(''),
   SSO_CALLBACK_SECRET: z.string().optional().default(''),
+  /** Shared secret for the Gmail push route (sent as ?token=), whose payload is not signed. */
+  GMAIL_WEBHOOK_TOKEN: z.string().optional().default(''),
+  /** Verifies X-Twilio-Signature on the SMS route. */
+  TWILIO_AUTH_TOKEN: z.string().optional().default(''),
+});
+
+export const EnvSchema = BaseEnvSchema.superRefine((env, ctx) => {
+  const fail = (field: string, message: string) =>
+    ctx.addIssue({ code: 'custom', path: [field], message });
+
+  if (env.LLM_PRIMARY_PROVIDER === 'mock') {
+    if (env.NODE_ENV === 'production') {
+      fail('LLM_PRIMARY_PROVIDER', 'the mock provider is for tests and local development; set a real provider in production');
+    }
+  } else {
+    if (!env.LLM_PRIMARY_API_KEY) fail('LLM_PRIMARY_API_KEY', `required when the provider is ${env.LLM_PRIMARY_PROVIDER}`);
+    if (env.LLM_FALLBACK_PROVIDER === 'mock') {
+      fail('LLM_FALLBACK_PROVIDER', 'a real provider must not fall back to mock; use another real provider or none');
+    }
+  }
+  if (env.LLM_FALLBACK_PROVIDER !== 'none' && env.LLM_FALLBACK_PROVIDER !== 'mock' && !env.LLM_FALLBACK_API_KEY) {
+    fail('LLM_FALLBACK_API_KEY', `required when the fallback provider is ${env.LLM_FALLBACK_PROVIDER}`);
+  }
+  if (env.LLM_PRIMARY_PROVIDER === 'gemini' && !env.LLM_PRIMARY_MODEL) {
+    fail('LLM_PRIMARY_MODEL', 'required for gemini (no built-in default)');
+  }
+  if (env.LLM_FALLBACK_PROVIDER === 'gemini' && !env.LLM_FALLBACK_MODEL) {
+    fail('LLM_FALLBACK_MODEL', 'required for gemini (no built-in default)');
+  }
 });
 
 export type AppConfig = z.infer<typeof EnvSchema>;

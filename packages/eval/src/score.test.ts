@@ -33,4 +33,18 @@ describe('scoring', () => {
     expect(r).toMatchObject({ matchPrecision: 0.5, matchCoverage: 0.5, suggestionRecall: 0 });
     expect(r.failures.map((f) => f.outcome)).toEqual(['wrong_match', 'not_suggested']);
   });
+
+  it('counts a line the buyer never asked for', () => {
+    const r = scoreCases([
+      {
+        case: { id: 'x', via: 'body', content: '', lines: [{ text: 'a', expect: 'none' }] },
+        actual: [
+          { chosenSku: null, suggestedSkus: [], reason: null },
+          { chosenSku: null, suggestedSkus: [], reason: 'Ship to' },
+        ],
+      },
+    ]);
+    expect(r.outcomes.extra_line).toBe(1);
+    expect(r.failures[0]!.outcome).toBe('extra_line');
+  });
 });

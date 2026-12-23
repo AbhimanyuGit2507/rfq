@@ -13,6 +13,8 @@ import { setSessionCookie } from './session-cookie.js';
 const MfaConfirmSchema = z.object({
   secretBase32: z.string().min(16),
   code: z.string().length(6),
+  /** Code from the authenticator already in use; required when there is one. */
+  currentCode: z.string().length(6).optional(),
 });
 
 @Controller('v1/auth')
@@ -136,13 +138,12 @@ export class AuthController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(MfaConfirmSchema)) body: z.infer<typeof MfaConfirmSchema>,
   ) {
-    await this.auth.confirmMfa(
-      session.userId,
-      session.tenantId,
-      session.email,
-      body.secretBase32,
-      body.code,
-    );
+    await this.auth.confirmMfa({
+      userId: session.userId,
+      tenantId: session.tenantId,
+      email: session.email,
+      ...body,
+    });
     return { ok: true };
   }
 }
