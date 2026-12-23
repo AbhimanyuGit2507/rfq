@@ -381,6 +381,7 @@ export class CatalogService {
     const runTierQuery = async (
       categorical: Record<string, unknown>,
       numericRanges: Array<{ key: string; min: number; max: number }>,
+      oneOf: Array<{ key: string; values: string[] }>,
     ): Promise<CatalogSearchRow[]> => {
       const sqlParams: unknown[] = [
         params.tenantId,
@@ -396,6 +397,11 @@ export class CatalogService {
         const pMin = sqlParams.push(nr.min);
         const pMax = sqlParams.push(nr.max);
         rangeSql += ` AND (specs->>'${nr.key}') ~ '^\\d+(\\.\\d+)?$' AND (specs->>'${nr.key}')::numeric BETWEEN $${pMin} AND $${pMax}`;
+      }
+
+      for (const f of oneOf) {
+        if (!/^[a-z0-9_]+$/.test(f.key)) continue;
+        rangeSql += ` AND specs->>'${f.key}' = ANY($${sqlParams.push(f.values)}::text[])`;
       }
 
       const sql = `
@@ -441,7 +447,8 @@ export class CatalogService {
     const buildFilters = (minRel: 'low' | 'medium' | 'high' | 'none') => {
       const categorical: Record<string, unknown> = {};
       const numericRanges: Array<{ key: string; min: number; max: number }> = [];
-      if (minRel === 'none') return { categorical, numericRanges };
+      const oneOf: Array<{ key: string; values: string[] }> = [];
+      if (minRel === 'none') return { categorical, numericRanges, oneOf };
 
       for (const attr of pack.spec.attributes) {
         const val = params.extractedAttrs[attr.key];
@@ -453,32 +460,37 @@ export class CatalogService {
           const tol = Number(attr.tolerance) || 0.001;
           numericRanges.push({ key: attr.key, min: val - tol, max: val + tol });
         } else {
-          categorical[attr.key] = val;
+          // "washers" and "stainless" cover several exact values.
+          const narrower = attr.type === 'enum' ? attr.broader?.[String(val)] : undefined;
+          if (narrower) oneOf.push({ key: attr.key, values: [String(val), ...narrower] });
+          else categorical[attr.key] = val;
         }
       }
-      return { categorical, numericRanges };
+      return { categorical, numericRanges, oneOf };
     };
 
     const f1 = buildFilters('low');
-    const hasFilters = Object.keys(f1.categorical).length > 0 || f1.numericRanges.length > 0;
+    const hasFilters = Object.keys(f1.categorical).length > 0 || f1.numericRanges.length > 0 || f1.oneOf.length > 0;
     let tierUsed = 3;
     let rows: CatalogSearchRow[] = [];
 
     if (hasFilters) {
-      rows = await runTierQuery(f1.categorical, f1.numericRanges);
+      rows = await runTierQuery(f1.categorical, f1.numericRanges, f1.oneOf);
       tierUsed = 1;
-      if (rows.length < 5) {
-        const f2 = buildFilters('high');
-        rows = await runTierQuery(f2.categorical, f2.numericRanges);
-        tierUsed = 2;
-      }
     }
-    if (rows.length < 5) {
-      rows = await runTierQuery({}, []);
-      tierUsed = 3;
+    // A wider tier adds to the tighter one. Replacing it could push the only right item past the limit.
+    const widen = async (tier: number, load: () => Promise<CatalogSearchRow[]>) => {
+      const seen = new Set(rows.map((r) => r.id));
+      const more = (await load()).filter((r) => !seen.has(r.id)).map((r) => ({ ...r, tier }));
+      rows = [...rows, ...more];
+      if (more.length > 0) tierUsed = tier;
+    };
+    rows = rows.map((r) => ({ ...r, tier: 1 }));
+    if (hasFilters && rows.length < 5) {
+      const f2 = buildFilters('high');
+      await widen(2, () => runTierQuery(f2.categorical, f2.numericRanges, f2.oneOf));
     }
-
-    rows = rows.map((r) => ({ ...r, tier: tierUsed }));
+    if (rows.length < 5) await widen(3, () => runTierQuery({}, [], []));
 
     // Always union top-10 unfiltered lexical results (tier=0, §14.2)
     const lexUnfiltered = await tx.$queryRawUnsafe<CatalogSearchRow[]>(

@@ -1,0 +1,113 @@
+import type { Evidence, MatchCandidate, MatchDecision } from '@cd/contracts';
+
+/** Two agreeing high-reliability facts (e.g. product and diameter) are the least that can identify an item. */
+const MIN_HIGH_MATCHES = 2;
+
+export interface DecisionCandidate extends MatchCandidate {
+  evidence: Evidence[];
+}
+
+export interface Decision {
+  decision: MatchDecision;
+  chosen: DecisionCandidate | null;
+  alternatives: DecisionCandidate[];
+  confidence: number;
+  reason: string;
+}
+
+const label = (key: string) => key.replaceAll('_', ' ');
+const show = (v: string | null) => (v ?? '').replaceAll('_', ' ');
+const list = (parts: string[]) =>
+  parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+
+export function hasConflict(evidence: readonly Evidence[] | null | undefined): boolean {
+  return Boolean(evidence?.some((e) => e.state === 'conflict'));
+}
+
+export function describeEvidence(e: Evidence): string {
+  const a = label(e.attribute);
+  switch (e.state) {
+    case 'match':
+      return `${a} ${show(e.item)} agrees`;
+    case 'conflict':
+      return `buyer asked for ${a} ${show(e.requested)}, item is ${show(e.item)}`;
+    case 'missing_on_item':
+      return `buyer asked for ${a} ${show(e.requested)}, the catalog does not say`;
+    case 'item_less_specific':
+      return `buyer asked for ${a} ${show(e.requested)}, the catalog only says ${show(e.item)}`;
+    case 'buyer_less_specific':
+      return `buyer only said ${show(e.requested)}, item is ${show(e.item)}`;
+    case 'buyer_ambiguous':
+      return `buyer gave more than one ${a}`;
+    case 'not_stated':
+      return `buyer did not give the ${a}, item is ${show(e.item)}`;
+  }
+}
+
+/** Open questions about a candidate. A finish the buyer did not mention is shown but does not hold up a match. */
+function openQuestions(evidence: readonly Evidence[]): Evidence[] {
+  return evidence.filter(
+    (e) => e.state !== 'match' && e.state !== 'conflict' && !(e.state === 'not_stated' && e.reliability === 'low'),
+  );
+}
+
+/** The buyer named an item, or this customer's wording was confirmed before. Any contradiction still goes to a person. */
+export function decideKnown(candidate: DecisionCandidate, confidence: number, how: string): Decision {
+  const conflicts = candidate.evidence.filter((e) => e.state === 'conflict');
+  if (conflicts.length === 0) {
+    return { decision: 'matched', chosen: candidate, alternatives: [], confidence, reason: how };
+  }
+  return {
+    decision: 'needs_choice',
+    chosen: null,
+    alternatives: [candidate],
+    confidence: 0.3,
+    reason: `${how}, but ${list(conflicts.map(describeEvidence))}`,
+  };
+}
+
+/** Items found by search. `ordered` is best first; order only affects what is offered, never what is chosen. */
+export function decideFromSearch(ordered: DecisionCandidate[], rejectedByReview: ReadonlySet<string> = new Set()): Decision {
+  const viable = ordered.filter((c) => !hasConflict(c.evidence));
+
+  if (viable.length === 0) {
+    const closest = [...ordered]
+      .sort((a, b) => a.conflicts.length - b.conflicts.length)
+      .slice(0, 3);
+    return {
+      decision: 'no_match',
+      chosen: null,
+      alternatives: closest,
+      confidence: 0,
+      reason: closest[0]
+        ? `Nothing in the catalog fits. Closest: ${list(closest[0].evidence.filter((e) => e.state === 'conflict').map(describeEvidence))}`
+        : 'Nothing in the catalog resembles this line',
+    };
+  }
+
+  const proven = viable.filter(
+    (c) =>
+      openQuestions(c.evidence).length === 0 &&
+      c.evidence.filter((e) => e.state === 'match' && e.reliability === 'high').length >= MIN_HIGH_MATCHES,
+  );
+  const only = proven.length === 1 ? proven[0]! : null;
+  if (only && !rejectedByReview.has(only.catalogItemId)) {
+    return {
+      decision: 'matched',
+      chosen: only,
+      alternatives: viable.filter((c) => c !== only).slice(0, 3),
+      confidence: 0.95,
+      reason: `Only item that fits: ${list(only.evidence.filter((e) => e.state === 'match').map((e) => label(e.attribute)))} all agree`,
+    };
+  }
+
+  const offered = [...proven, ...viable.filter((c) => !proven.includes(c))].slice(0, 5);
+  let reason: string;
+  if (only) reason = 'The review step raised a doubt about the best fit';
+  else if (proven.length > 1) reason = `${proven.length} items fit everything the buyer wrote`;
+  else {
+    const open = openQuestions(offered[0]!.evidence);
+    reason = open.length > 0 ? list(open.slice(0, 2).map(describeEvidence)) : 'The line does not say enough to identify one item';
+  }
+  return { decision: 'needs_choice', chosen: null, alternatives: offered, confidence: 0.5, reason: reason[0]!.toUpperCase() + reason.slice(1) };
+}

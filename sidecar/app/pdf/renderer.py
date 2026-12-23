@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import hashlib
-import io
+import re
 from typing import Any
 
 from jinja2 import Environment, select_autoescape
 import fitz
-from weasyprint import HTML
+from weasyprint import HTML, default_url_fetcher
 
-TEMPLATE_VERSION = "v1"
+TEMPLATE_VERSION = "v2"
+
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?")
 
 QUOTE_HTML_TEMPLATE = """<!doctype html>
 <html lang="en">
@@ -44,6 +46,18 @@ QUOTE_HTML_TEMPLATE = """<!doctype html>
     border-bottom: 2px solid {{ accent_color }};
     padding-bottom: 12px;
     margin-bottom: 16px;
+  }
+  .draft {
+    position: fixed;
+    top: 3.6in;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 96pt;
+    font-weight: 700;
+    color: #e2e8f0;
+    transform: rotate(-24deg);
+    z-index: -1;
   }
   .company-name { font-size: 16pt; font-weight: 700; color: {{ primary_color }}; }
   .quote-title { text-align: right; }
@@ -115,6 +129,7 @@ QUOTE_HTML_TEMPLATE = """<!doctype html>
 </style>
 </head>
 <body>
+  {% if draft %}<div class="draft">DRAFT</div>{% endif %}
   <div class="header">
     <div>
       {% if logo_url %}
@@ -199,14 +214,27 @@ QUOTE_HTML_TEMPLATE = """<!doctype html>
 _env = Environment(autoescape=select_autoescape(["html", "xml"], default_for_string=True, default=True))
 
 
+def _color(value: Any, default: str) -> str:
+    # Goes into CSS, where anything but a plain colour could load a URL.
+    return value if isinstance(value, str) and _HEX_COLOR.fullmatch(value) else default
+
+
+def _inline_only(url: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    # A quote needs no network. Logos are embedded as data: URLs.
+    if not url.startswith("data:"):
+        raise ValueError("External resources are not allowed in quote PDFs")
+    return default_url_fetcher(url, *args, **kwargs)
+
+
 def render_quote_pdf_bytes(model: dict[str, Any]) -> tuple[bytes, str, int, str]:
     template = _env.from_string(QUOTE_HTML_TEMPLATE)
     html_str = template.render(
         company_name=model.get("companyName", "Distributor"),
         company_address=model.get("companyAddress", ""),
         logo_url=model.get("logoUrl", ""),
-        primary_color=model.get("primaryColor", "#0f172a"),
-        accent_color=model.get("accentColor", "#2563eb"),
+        draft=bool(model.get("draft", False)),
+        primary_color=_color(model.get("primaryColor"), "#0f172a"),
+        accent_color=_color(model.get("accentColor"), "#2563eb"),
         footer_note=model.get("footerNote", "Thank you for your business."),
         quote_number=model["quoteNumber"],
         version=model.get("version", 1),
@@ -227,7 +255,7 @@ def render_quote_pdf_bytes(model: dict[str, Any]) -> tuple[bytes, str, int, str]
         notes=model.get("notes", ""),
         terms_text=model.get("termsText", ""),
     )
-    pdf_bytes = HTML(string=html_str).write_pdf()
+    pdf_bytes = HTML(string=html_str, url_fetcher=_inline_only).write_pdf()
     sha256 = hashlib.sha256(pdf_bytes).hexdigest()
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     try:

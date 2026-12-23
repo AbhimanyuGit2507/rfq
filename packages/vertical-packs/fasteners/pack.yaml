@@ -1,6 +1,86 @@
 id: fasteners
-version: 1
+version: 2
+size_parser: fastener
 attributes:
+  - key: product
+    type: enum
+    collect: true
+    values: [bolt, machine_screw, wood_screw, lag_screw, set_screw, tapping_screw, shoulder_screw, stud, threaded_rod, nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, washer, flat_washer, lock_washer, fender_washer, wedge_anchor, rivet, cotter_pin]
+    broader:
+      nut: [lock_nut, flange_nut, heavy_hex_nut, wing_nut]
+      washer: [flat_washer, lock_washer, fender_washer]
+    synonyms:
+      bolts: bolt
+      hhcs: bolt
+      hcs: bolt
+      shcs: bolt
+      bhcs: bolt
+      bhscs: bolt
+      fhcs: bolt
+      fhscs: bolt
+      cap screw: bolt
+      screw hex cap: bolt
+      screw hex hd cap: bolt
+      screw hex head cap: bolt
+      screw soc hd cap: bolt
+      screw socket hd cap: bolt
+      screw socket head cap: bolt
+      cap screws: bolt
+      capscrew: bolt
+      capscrews: bolt
+      machine screws: machine_screw
+      mach screw: machine_screw
+      wood screws: wood_screw
+      lag bolt: lag_screw
+      lag bolts: lag_screw
+      lag screws: lag_screw
+      lag: lag_screw
+      lags: lag_screw
+      set screws: set_screw
+      setscrew: set_screw
+      grub screw: set_screw
+      sheet metal screw: tapping_screw
+      sheet metal screws: tapping_screw
+      self tapping screw: tapping_screw
+      self tapping screws: tapping_screw
+      self drilling screw: tapping_screw
+      tek screw: tapping_screw
+      tek screws: tapping_screw
+      shoulder bolt: shoulder_screw
+      studs: stud
+      all thread: threaded_rod
+      allthread: threaded_rod
+      all-thread: threaded_rod
+      threaded rods: threaded_rod
+      nuts: nut
+      hex nuts: nut
+      nylock: lock_nut
+      nylock nut: lock_nut
+      nylock nuts: lock_nut
+      nyloc: lock_nut
+      nyloc nut: lock_nut
+      nyloc nuts: lock_nut
+      nylon insert lock nut: lock_nut
+      nylon insert nut: lock_nut
+      locknut: lock_nut
+      locknuts: lock_nut
+      lock nuts: lock_nut
+      flange nuts: flange_nut
+      heavy hex nuts: heavy_hex_nut
+      heavy nut: heavy_hex_nut
+      wing nuts: wing_nut
+      washers: washer
+      flat washers: flat_washer
+      lock washers: lock_washer
+      lockwasher: lock_washer
+      split washer: lock_washer
+      split lock washer: lock_washer
+      split lock washers: lock_washer
+      fender washers: fender_washer
+      wedge anchors: wedge_anchor
+      rivets: rivet
+      cotter pins: cotter_pin
+    reliability: high
   - key: diameter
     type: length
     base_unit: in
@@ -15,53 +95,164 @@ attributes:
     base_unit: in
     tolerance: "0.001"
     reliability: high
+  - key: grade
+    type: enum
+    collect: true
+    values: [grade_2, grade_5, grade_8, grade_2h, b7, b8, b8m, a307, a325, a490, class_4_8, class_5_8, class_8_8, class_10_9, class_12_9, a2_70, a4_70, a4_80]
+    synonyms:
+      gr 2: grade_2
+      gr2: grade_2
+      gr.2: grade_2
+      gr 5: grade_5
+      gr5: grade_5
+      gr.5: grade_5
+      g5: grade_5
+      gr 8: grade_8
+      gr8: grade_8
+      gr.8: grade_8
+      g8: grade_8
+      grade 2h: grade_2h
+      gr 2h: grade_2h
+      2h: grade_2h
+      gr b7: b7
+      grade b7: b7
+      gr b8: b8
+      grade b8: b8
+      gr b8m: b8m
+      "4.8": class_4_8
+      "5.8": class_5_8
+      "8.8": class_8_8
+      "10.9": class_10_9
+      "12.9": class_12_9
+      class 4.8: class_4_8
+      class 5.8: class_5_8
+      class 8.8: class_8_8
+      class 10.9: class_10_9
+      class 12.9: class_12_9
+      a2-70: a2_70
+      a4-70: a4_70
+      a4-80: a4_80
+    reliability: high
   - key: material
     type: enum
-    values: [steel, stainless_304, stainless_316, brass, aluminum, nylon]
+    collect: true
+    values: [steel, stainless, stainless_304, stainless_316, stainless_410, brass, silicon_bronze, aluminum, nylon]
+    broader:
+      stainless: [stainless_304, stainless_316, stainless_410]
     synonyms:
       "18-8": stainless_304
       "304ss": stainless_304
       "304": stainless_304
       "ss304": stainless_304
+      304 ss: stainless_304
+      304 stainless: stainless_304
+      304 stainless steel: stainless_304
+      18-8 stainless: stainless_304
+      18-8 stainless steel: stainless_304
+      a2: stainless_304
       "316": stainless_316
+      "316l": stainless_316
       "ss316": stainless_316
       "316ss": stainless_316
-      "ss": stainless_304
+      316 ss: stainless_316
+      316 stainless: stainless_316
+      316 stainless steel: stainless_316
+      a4: stainless_316
+      "410": stainless_410
+      410 ss: stainless_410
+      410 stainless: stainless_410
+      410 stainless steel: stainless_410
+      ss: stainless
+      s.s: stainless
+      stainless steel: stainless
+      sil bronze: silicon_bronze
+      alum: aluminum
+    reliability: medium
+  - key: head
+    type: enum
+    values: [hex, socket, flat, button, pan, round, truss, carriage, hex_washer]
+    synonyms:
+      hx: hex
+      hhcs: hex
+      hcs: hex
+      shcs: socket
+      bhcs: button
+      bhscs: button
+      fhcs: flat
+      fhscs: flat
+      flat head: flat
+      countersunk: flat
+      csk: flat
+      button head: button
+      socket head: socket
+      socket hd: socket
+      soc hd: socket
+      socket button head: button
+      socket flat head: flat
+      hex socket: socket
+      hex washer head: hex_washer
+    reliability: medium
+  - key: drive
+    type: enum
+    values: [phillips, slotted, torx, square]
+    synonyms:
+      phil: phillips
+      star: torx
+      robertson: square
+    reliability: medium
+  - key: thread_hand
+    type: enum
+    values: [left_hand]
+    synonyms:
+      lh: left_hand
+      left-hand: left_hand
+      lht: left_hand
     reliability: medium
   - key: finish
     type: enum
-    values: [plain, zinc, hot_dip_galvanized, black_oxide]
+    collect: true
+    values: [plain, zinc, zinc_yellow, hot_dip_galvanized, black_oxide]
     synonyms:
-      "galv": hot_dip_galvanized
-      "hdg": hot_dip_galvanized
-      "zn": zinc
+      zinc plated: zinc
+      zinc-plated: zinc
+      zp: zinc
+      zn: zinc
+      zinc yellow: zinc_yellow
+      yellow zinc: zinc_yellow
+      zinc yellow plated: zinc_yellow
+      galv: hot_dip_galvanized
+      galvanized: hot_dip_galvanized
+      hdg: hot_dip_galvanized
+      hot dip: hot_dip_galvanized
+      hot-dip galvanized: hot_dip_galvanized
+      hot dip galv: hot_dip_galvanized
+      hot dipped galvanized: hot_dip_galvanized
+      blk ox: black_oxide
+      black ox: black_oxide
     reliability: low
-  - key: head
-    type: enum
-    values: [hex, socket, flat, button, pan, carriage]
-    synonyms:
-      "hx": hex
-      "shcs": socket
-    reliability: medium
-extractors:
-  - name: inch_thread
-    regex: '(?<dia>\d+/\d+|\d+(?:\.\d+)?)"?\s*-\s*(?<tpi>\d+)\s*[xX]\s*(?<len>\d+(?:\s+\d+/\d+|/\d+|\.\d+)?)"?'
-    emits:
-      diameter: "{dia} in"
-      thread_pitch: "{tpi} tpi"
-      length: "{len} in"
-  - name: metric_thread
-    regex: '\bM(?<dia>\d+(?:\.\d+)?)\s*[xX]\s*(?<pitch>\d+(?:\.\d+)?)\s*[xX]\s*(?<len>\d+(?:\.\d+)?)\b'
-    emits:
-      diameter: "{dia} mm"
-      thread_pitch: "{pitch} mm"
-      length: "{len} mm"
+extractors: []
+implications:
+  - attribute: grade
+    in: [grade_2, grade_5, grade_8, grade_2h, b7, a307, a325, a490, class_4_8, class_5_8, class_8_8, class_10_9, class_12_9]
+    set: { material: steel }
+  - attribute: grade
+    in: [b8, a2_70]
+    set: { material: stainless_304 }
+  - attribute: grade
+    in: [b8m, a4_70, a4_80]
+    set: { material: stainless_316 }
+  - attribute: product
+    in: [nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, washer, flat_washer, lock_washer, fender_washer]
+    drop: [length, head, drive]
 noise_words: [please, need, asap, urgent, usual, qty, pcs, the, of, for]
 abbreviations:
   ss: stainless
   galv: galvanized
   hx: hex
   shcs: socket head cap screw
+  bhcs: button head cap screw
+  fhcs: flat head cap screw
+  hhcs: hex cap screw
 equivalences: []
 uom_synonyms:
   ea: EA
@@ -72,4 +263,3 @@ uom_synonyms:
   box: BX
   cs: CS
   case: CS
-

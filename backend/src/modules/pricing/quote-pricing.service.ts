@@ -4,9 +4,11 @@ import {
   DEFAULT_COST_STALE_DAYS,
   DEFAULT_MARGIN_FLOOR,
   DEFAULT_QTY_ANOMALY_MULTIPLIER,
+  Evidence,
   FreightConfig,
   ItemPricingData,
   LiveCommercialSnapshot,
+  MatchDecision,
   PricedLine,
   PricedQuote,
   RuleException,
@@ -35,11 +37,16 @@ export interface RecomputeLineInput {
   catalogItemId: string | null;
   requestedQty: string | null;
   requestedUom: string | null;
-  manualUnitPrice?: string | null;
-  priceSourceOverride?: 'MANUAL' | null;
+  /** A price a rep typed or a vendor quoted. It is kept as is; everything else is resolved from its source. */
+  fixedPrice?:
+    | { source: 'MANUAL'; unitPrice: string }
+    | { source: 'VENDOR_QUOTE'; unitPrice: string; unitCost: string | null; costSource: string | null; ref: string | null }
+    | null;
   matchStage: string | null;
   matchConfidence: number | null;
-  hasAttributeConflict: boolean;
+  matchDecision: MatchDecision | null;
+  matchReason: string | null;
+  matchEvidence: Evidence[] | null;
   sourceVia: 'table' | 'free_text' | 'scan' | null;
   alternatives?: unknown;
   isFreight?: boolean;
@@ -87,6 +94,8 @@ export class QuotePricingService {
   ): Promise<{
     pricedQuote: PricedQuote;
     exceptions: RuleException[];
+    /** Every catalog line was priced from the ERP, not from the local copy. */
+    allPricesLive: boolean;
     pricedLineDetails: Array<{
       input: RecomputeLineInput;
       priced: PricedLine;
@@ -98,7 +107,8 @@ export class QuotePricingService {
   }> {
     const todayIso = new Date().toISOString().slice(0, 10);
     const thresholds = await this.loadThresholds(tx);
-    const pack = loadDefaultPack('fasteners');
+    const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
+    const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
 
     const itemIds = params.lines
       .map((l) => l.catalogItemId)
@@ -155,12 +165,20 @@ export class QuotePricingService {
     const lineContexts: LineRuleContext[] = [];
 
     for (const l of params.lines) {
+      const vendor = l.fixedPrice?.source === 'VENDOR_QUOTE' ? l.fixedPrice : null;
+      const match = {
+        matchConfidence: l.matchConfidence,
+        conflicts: (l.matchEvidence ?? []).filter((e) => e.state === 'conflict'),
+        suggestionCount: Array.isArray(l.alternatives) && l.matchDecision === 'needs_choice' ? l.alternatives.length : 0,
+        matchReason: l.matchReason,
+        sourceVia: l.sourceVia,
+      };
       const cat = l.catalogItemId ? itemById.get(l.catalogItemId) : undefined;
       if (!cat) {
         const qtyStr = l.requestedQty ?? '0';
         const uomStr = l.requestedUom ?? 'EA';
-        const unitPriceStr = l.manualUnitPrice ?? '0.000000';
-        const calc = computeLine(qtyStr, unitPriceStr, null);
+        const unitPriceStr = l.fixedPrice?.unitPrice ?? '0.000000';
+        const calc = computeLine(qtyStr, unitPriceStr, vendor?.unitCost ?? null);
         const priced: PricedLine = {
           lineId: l.lineId,
           lineNo: l.lineNo,
@@ -172,13 +190,13 @@ export class QuotePricingService {
           conversionFactor: '1.000000',
           baseQty: `${qtyStr}`,
           unitPrice: unitPriceStr,
-          priceSource: 'MANUAL',
-          priceSourceRef: null,
-          priceExplanation: 'Unmatched line',
-          unitCost: null,
-          costSource: null,
+          priceSource: vendor ? 'VENDOR_QUOTE' : 'MANUAL',
+          priceSourceRef: vendor?.ref ?? null,
+          priceExplanation: vendor ? 'Vendor quote' : l.fixedPrice ? 'Price entered by rep' : 'No item chosen yet',
+          unitCost: vendor?.unitCost ?? null,
+          costSource: vendor?.costSource ?? null,
           extendedPrice: calc.extendedPrice,
-          margin: null,
+          margin: calc.margin,
           isFreight: Boolean(l.isFreight),
         };
         pricedLineDetails.push({
@@ -192,9 +210,7 @@ export class QuotePricingService {
         lineContexts.push({
           line: priced,
           item: null,
-          matchConfidence: l.matchConfidence,
-          hasAttributeConflict: l.hasAttributeConflict,
-          sourceVia: l.sourceVia,
+          ...match,
           customerAvgQty: null,
           customerOrderCount: 0,
           unitExceptions: [],
@@ -234,18 +250,15 @@ export class QuotePricingService {
         { lineId: l.lineId, lineNo: l.lineNo },
       );
 
-      const unitPrice =
-        l.priceSourceOverride === 'MANUAL' && l.manualUnitPrice
-          ? l.manualUnitPrice
-          : resolved.unitPrice;
-      const priceSource =
-        l.priceSourceOverride === 'MANUAL' && l.manualUnitPrice ? 'MANUAL' : resolved.priceSource;
-      const priceExceptions =
-        l.priceSourceOverride === 'MANUAL' && l.manualUnitPrice
-          ? resolved.exceptions.filter((e) => e.code !== 'NO_PRICE')
-          : resolved.exceptions;
+      const fixed = l.fixedPrice ?? null;
+      const unitPrice = fixed?.unitPrice ?? resolved.unitPrice;
+      const priceSource = fixed?.source ?? resolved.priceSource;
+      const unitCost = vendor ? vendor.unitCost : resolved.unitCost;
+      const priceExceptions = fixed
+        ? resolved.exceptions.filter((e) => e.code !== 'NO_PRICE' && !(vendor?.unitCost && e.code === 'NO_COST'))
+        : resolved.exceptions;
 
-      const calc = computeLine(conv.sellQty, unitPrice, resolved.unitCost);
+      const calc = computeLine(conv.sellQty, unitPrice, unitCost);
       const priced: PricedLine = {
         lineId: l.lineId,
         lineNo: l.lineNo,
@@ -258,11 +271,10 @@ export class QuotePricingService {
         baseQty: conv.baseQty,
         unitPrice,
         priceSource,
-        priceSourceRef: priceSource === 'MANUAL' ? 'manual' : resolved.priceSourceRef,
-        priceExplanation:
-          priceSource === 'MANUAL' ? 'Manual override by rep' : resolved.explanation,
-        unitCost: resolved.unitCost,
-        costSource: resolved.costSource,
+        priceSourceRef: vendor ? vendor.ref : fixed ? 'manual' : resolved.priceSourceRef,
+        priceExplanation: vendor ? 'Vendor quote' : fixed ? 'Price entered by rep' : resolved.explanation,
+        unitCost,
+        costSource: vendor ? vendor.costSource : resolved.costSource,
         extendedPrice: calc.extendedPrice,
         margin: calc.margin,
         isFreight: Boolean(l.isFreight),
@@ -284,9 +296,7 @@ export class QuotePricingService {
       lineContexts.push({
         line: priced,
         item: itemPricing,
-        matchConfidence: l.matchConfidence,
-        hasAttributeConflict: l.hasAttributeConflict,
-        sourceVia: l.sourceVia,
+          ...match,
         customerAvgQty: hist ? hist.avg_qty.toString() : null,
         customerOrderCount: hist ? hist.order_count : 0,
         unitExceptions: conv.exceptions,
@@ -316,7 +326,10 @@ export class QuotePricingService {
       todayIso,
     });
 
-    return { pricedQuote, exceptions, pricedLineDetails };
+    const allPricesLive =
+      Boolean(params.live?.live) &&
+      lineContexts.every((c) => !c.item || Boolean(c.item.erpItemId && params.live?.items[c.item.erpItemId]));
+    return { pricedQuote, exceptions, allPricesLive, pricedLineDetails };
   }
 }
 

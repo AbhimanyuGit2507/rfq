@@ -1,0 +1,71 @@
+import { compareAttributes, loadDefaultPack } from '@cd/vertical-packs';
+import { describe, expect, it } from 'vitest';
+import { decideFromSearch, decideKnown, DecisionCandidate } from './decision.js';
+
+const pack = loadDefaultPack('fasteners');
+const cand = (buyer: string, item: string): DecisionCandidate => {
+  const evidence = compareAttributes(pack.spec, pack.extract(buyer), pack.extract(item));
+  return {
+    catalogItemId: item,
+    score: 1,
+    stage: 'RETRIEVAL',
+    conflicts: evidence.filter((e) => e.state === 'conflict').map((e) => ({ attribute: e.attribute, requested: e.requested!, item: e.item! })),
+    evidence,
+  };
+};
+const run = (buyer: string, items: string[]) => decideFromSearch(items.map((i) => cand(buyer, i)));
+
+describe('decideFromSearch', () => {
+  it('matches when exactly one item agrees on everything the buyer wrote', () => {
+    const d = run('1/2-13 x 2 304 hex bolt', ['Hex Bolt 1/2-13 x 2 316 SS', 'Hex Bolt 1/2-13 x 2 304 SS', 'Hex Bolt 1/2-13 x 2-1/2 304 SS']);
+    expect(d).toMatchObject({ decision: 'matched', chosen: { catalogItemId: 'Hex Bolt 1/2-13 x 2 304 SS' } });
+  });
+
+  it('asks when the buyer only said stainless', () => {
+    const d = run('1/2-13 x 2 SS hex bolt', ['Hex Bolt 1/2-13 x 2 304 SS']);
+    expect(d).toMatchObject({ decision: 'needs_choice', chosen: null });
+    expect(d.reason).toBe('Buyer only said stainless, item is stainless 304');
+  });
+
+  it('asks when the grade was not given', () => {
+    const d = run('1/2-13 x 2 hex bolt', ['Hex Bolt 1/2-13 x 2 Grade 5 Zinc', 'Hex Bolt 1/2-13 x 2 Grade 8 Zinc']);
+    expect(d.decision).toBe('needs_choice');
+    expect(d.alternatives).toHaveLength(2);
+    expect(d.reason).toMatch(/did not give the grade/);
+  });
+
+  it('asks when two items fit equally', () => {
+    const d = run('1/2-13 x 2 304 hex bolt', ['Acme Hex Bolt 1/2-13 x 2 304', 'Zenith Hex Bolt 1/2-13 x 2 304']);
+    expect(d).toMatchObject({ decision: 'needs_choice', reason: '2 items fit everything the buyer wrote' });
+  });
+
+  it('asks when the catalog does not state what the buyer asked for', () => {
+    expect(run('1/2-13 x 2 gr 8 hex bolt', ['Hex Bolt 1/2-13 x 2 steel']).decision).toBe('needs_choice');
+  });
+
+  it('never offers a wrong size as a match', () => {
+    const d = run('1/2-13 x 1-1/2 304 hex bolt', ['Hex Bolt 1/2-13 x 1 304 SS']);
+    expect(d).toMatchObject({ decision: 'no_match', chosen: null });
+    expect(d.reason).toContain('buyer asked for length 1.5, item is 1');
+  });
+
+  it('does not match on too little information, or on nothing', () => {
+    expect(run('hex bolt', ['Hex Bolt']).decision).toBe('needs_choice');
+    expect(run('widget', []).decision).toBe('no_match');
+  });
+
+  it('lets the review step veto, never promote', () => {
+    const c = cand('1/2-13 x 2 304 hex bolt', 'Hex Bolt 1/2-13 x 2 304');
+    expect(decideFromSearch([c], new Set([c.catalogItemId])).decision).toBe('needs_choice');
+  });
+});
+
+describe('decideKnown', () => {
+  it('goes to a person when the part number and the description disagree', () => {
+    expect(decideKnown(cand('1/2-13 x 2 316 hex bolt', 'Hex Bolt 1/2-13 x 2 304'), 0.99, 'Part number matches')).toMatchObject({
+      decision: 'needs_choice',
+      chosen: null,
+      reason: 'Part number matches, but buyer asked for material stainless 316, item is stainless 304',
+    });
+  });
+});

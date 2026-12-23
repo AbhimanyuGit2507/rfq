@@ -1,10 +1,13 @@
 export * from './regions.js';
+export * from './compare.js';
+export { parseFastenerSize } from './fastener-size.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Decimal from 'decimal.js';
 import yaml from 'yaml';
 import { z } from 'zod';
+import { foldSizeText, parseFastenerSize } from './fastener-size.js';
 
 const AttributeSchema = z.discriminatedUnion('type', [
   z.object({
@@ -25,6 +28,10 @@ const AttributeSchema = z.discriminatedUnion('type', [
     type: z.literal('enum'),
     values: z.array(z.string()),
     synonyms: z.record(z.string(), z.string()).optional(),
+    /** General value -> the specific values it covers, e.g. stainless -> 304, 316. */
+    broader: z.record(z.string(), z.array(z.string())).optional(),
+    /** Collect every stated value; two that disagree are reported as ambiguous. */
+    collect: z.boolean().optional(),
     reliability: z.enum(['high', 'medium', 'low']),
   }),
 ]);
@@ -40,6 +47,18 @@ export const VerticalPackSchema = z.object({
       emits: z.record(z.string(), z.string()),
     }),
   ),
+  size_parser: z.enum(['fastener']).optional(),
+  /** When `if.attribute` is one of `if.in`, set or drop attributes that follow from it. */
+  implications: z
+    .array(
+      z.object({
+        attribute: z.string(),
+        in: z.array(z.string()),
+        set: z.record(z.string(), z.string()).default({}),
+        drop: z.array(z.string()).default([]),
+      }),
+    )
+    .default([]),
   noise_words: z.array(z.string()).default([]),
   abbreviations: z.record(z.string(), z.string()).default({}),
   equivalences: z.array(z.tuple([z.string(), z.string()])).default([]),
@@ -104,11 +123,26 @@ export function loadVerticalPackFromFile(filePath: string): LoadedVerticalPack {
   }));
   const noiseSet = new Set(parsed.noise_words.map((w) => w.toLowerCase()));
 
+  const enumTables = parsed.attributes.flatMap((a) => {
+    if (a.type !== 'enum') return [];
+    const phrases = new Map<string, string>();
+    for (const v of a.values) phrases.set(v, v).set(v.replaceAll('_', ' '), v);
+    for (const [k, v] of Object.entries(a.synonyms ?? {})) phrases.set(k.toLowerCase(), v);
+    // ERP item lists put the noun first: "WASHER FLAT", "NUT HEX". Never with a digit in the phrase:
+    // reversing "gr 2" would read the length and grade in "X 2 GR 5" as grade 2.
+    for (const [k, v] of [...phrases]) {
+      const reversed = k.split(' ').reverse().join(' ');
+      if (/^[a-z]+ [a-z]+$/.test(k) && !phrases.has(reversed)) phrases.set(reversed, v);
+    }
+    const maxWords = Math.max(...[...phrases.keys()].map((k) => k.split(' ').length));
+    return [{ key: a.key, phrases, maxWords, broader: a.broader ?? {}, collect: a.collect ?? false }];
+  });
+
   return {
     spec: parsed,
     extract(text: string): Record<string, unknown> {
       const attrs: Record<string, unknown> = {};
-      const lower = text.toLowerCase();
+      const lower = foldSizeText(text).toLowerCase();
 
       for (const ex of compiledExtractors) {
         const m = ex.re.exec(text);
@@ -129,20 +163,42 @@ export function loadVerticalPackFromFile(filePath: string): LoadedVerticalPack {
         }
       }
 
-      const tokens = lower.split(/[^a-z0-9_-]+/).filter(Boolean);
-      for (const attr of parsed.attributes) {
-        if (attr.type !== 'enum' || attrs[attr.key] !== undefined) continue;
-        for (const tok of tokens) {
-          if (attr.values.includes(tok)) {
-            attrs[attr.key] = tok;
-            break;
-          }
-          if (attr.synonyms && attr.synonyms[tok]) {
-            attrs[attr.key] = attr.synonyms[tok];
-            break;
-          }
-        }
+      if (parsed.size_parser === 'fastener') {
+        for (const [k, v] of Object.entries(parseFastenerSize(text))) attrs[k] ??= v;
       }
+
+      const tokens = lower.split(/[^a-z0-9_.-]+/).map((t) => t.replace(/^[.-]+|[.-]+$/g, '')).filter(Boolean);
+      const ambiguous: string[] = [];
+      for (const table of enumTables) {
+        if (attrs[table.key] !== undefined) continue;
+        const found = new Set<string>();
+        for (let i = 0; i < tokens.length; ) {
+          let hit: string | undefined;
+          let width = Math.min(table.maxWords, tokens.length - i);
+          for (; width > 0; width--) {
+            hit = table.phrases.get(tokens.slice(i, i + width).join(' '));
+            if (hit) break;
+          }
+          if (hit) found.add(hit);
+          if (hit && !table.collect) break;
+          i += Math.max(1, hit ? width : 1);
+        }
+        const specific = [...found].filter((v) => !table.broader[v]?.some((n) => found.has(n)));
+        if (specific.length === 1) attrs[table.key] = specific[0];
+        else if (specific.length > 1) ambiguous.push(table.key);
+      }
+
+      for (const rule of parsed.implications) {
+        if (!rule.in.includes(String(attrs[rule.attribute]))) continue;
+        for (const [k, v] of Object.entries(rule.set)) {
+          // "A4 stainless": the grade says which stainless, so it sharpens the general word.
+          const broader = parsed.attributes.find((a) => a.key === k);
+          const general = broader?.type === 'enum' && broader.broader?.[String(attrs[k])]?.includes(v);
+          if ((attrs[k] === undefined || general) && !ambiguous.includes(k)) attrs[k] = v;
+        }
+        for (const k of rule.drop) delete attrs[k];
+      }
+      if (ambiguous.length > 0) attrs._ambiguous = ambiguous;
 
       return attrs;
     },

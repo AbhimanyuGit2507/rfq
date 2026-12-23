@@ -102,7 +102,7 @@ def test_quote_pdf_render():
     )
     assert pages == 1
     assert len(sha) == 64
-    assert ver == "v1"
+    assert ver == "v2"
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     txt = doc[0].get_text()
     assert "Q-2026-000001" in txt
@@ -128,3 +128,32 @@ def test_ocr_layout_boxes_pdf_and_image():
     img_boxes = extract_ocr_layout_boxes(img_buf.getvalue(), [1])
     assert len(img_boxes) == 1
     assert img_boxes[0]["bbox"] == [0.05, 0.05, 0.95, 0.95]
+
+
+def _quote_model(**extra):
+    line = dict(line_no=1, sku="S", description="d", qty="1", uom="EA", unit_price="0.0375", extended_price="0.04", note=None)
+    return dict(quoteNumber="Q-1", quoteDate="2026-01-01", validUntil="", customerName="c", lines=[line],
+                subtotal="1.00", freightAmount="0.00", total="1.00", **extra)
+
+
+def _pdf_text(model):
+    import pymupdf
+
+    from app.pdf.renderer import render_quote_pdf_bytes
+
+    with pymupdf.open(stream=render_quote_pdf_bytes(model)[0], filetype="pdf") as doc:
+        return "".join(p.get_text() for p in doc)
+
+
+def test_draft_pdf_is_marked_and_final_is_not():
+    assert "DRAFT" in _pdf_text(_quote_model(draft=True))
+    assert "DRAFT" not in _pdf_text(_quote_model(draft=False))
+
+
+def test_branding_colour_cannot_load_a_url(monkeypatch):
+    from app.pdf import renderer
+
+    asked = []
+    monkeypatch.setattr(renderer, "_inline_only", lambda url, *a, **k: asked.append(url) or {"string": b""})
+    assert "Q-1" in _pdf_text(_quote_model(primaryColor="red; background: url(http://127.0.0.1/x)"))
+    assert asked == []
