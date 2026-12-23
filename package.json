@@ -8,7 +8,7 @@
     "frontend"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build -w @cd/contracts -w @cd/pricing -w @cd/vertical-packs -w @cd/connectors -w @cd/eval -w @cd/backend -w @cd/frontend",
     "lint": "eslint packages backend/src frontend/src && npx depcruise backend/src packages --config .dependency-cruiser.cjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
