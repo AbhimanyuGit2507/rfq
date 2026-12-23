@@ -78,7 +78,7 @@ export function compareOrder(params: {
     diffs.push({
       kind: 'QUOTE_EXPIRED',
       severity: 'warning',
-      message: `Purchase order received after quote validity date (${params.quoteValidUntil})`,
+      message: `The quote was only valid until ${params.quoteValidUntil}`,
       data: { validUntil: params.quoteValidUntil, orderDate: params.orderDateIso },
     });
   }
@@ -91,7 +91,7 @@ export function compareOrder(params: {
     diffs.push({
       kind: 'SHIP_TO_CHANGED',
       severity: 'warning',
-      message: `Ship-to differs from quote ("${params.orderShipTo}" vs "${params.quoteShipTo}")`,
+      message: `Ship to ${params.orderShipTo}. The quote said ${params.quoteShipTo}`,
       data: { quoteShipTo: params.quoteShipTo, orderShipTo: params.orderShipTo },
     });
   }
@@ -119,7 +119,7 @@ export function compareOrder(params: {
         kind: 'NEW_LINE',
         severity: 'critical',
         orderLineId: ol.orderLineId,
-        message: `PO line #${ol.lineNo} needs a person to choose the item${ol.matchReason ? `: ${ol.matchReason}` : ''}`,
+        message: `Line ${ol.lineNo}: choose the item${ol.matchReason ? `. ${ol.matchReason}` : ''}`,
         data: { needsChoice: true, alternatives: ol.alternatives ?? [] },
       });
       continue;
@@ -142,7 +142,7 @@ export function compareOrder(params: {
         kind: 'NEW_LINE',
         severity: 'warning',
         orderLineId: firstOrd.orderLineId,
-        message: `PO line #${firstOrd.lineNo} item was not in the quoted version`,
+        message: `Line ${firstOrd.lineNo} was not on the quote`,
         data: { catalogItemId: itemId },
       });
       continue;
@@ -155,7 +155,7 @@ export function compareOrder(params: {
         severity: 'critical',
         orderLineId: unread.orderLineId,
         quoteLineId: qEntry.firstLineId,
-        message: `SKU ${qEntry.sku ?? itemId}: the quantity or unit${unread.uom ? ` "${unread.uom}"` : ''} on PO line #${unread.lineNo} could not be converted; quoted ${qEntry.totalBaseQty.toFixed()} base units`,
+        message: `${qEntry.sku ?? itemId}: the quantity or unit${unread.uom ? ` "${unread.uom}"` : ''} on line ${unread.lineNo} could not be read. The quote had ${qEntry.totalBaseQty.toFixed()}`,
         data: { quotedQty: qEntry.totalBaseQty.toFixed(), orderQty: null },
       });
     } else if (!ord.totalBaseQty.eq(qEntry.totalBaseQty)) {
@@ -164,7 +164,7 @@ export function compareOrder(params: {
         severity: 'warning',
         orderLineId: firstOrd.orderLineId,
         quoteLineId: qEntry.firstLineId,
-        message: `SKU ${qEntry.sku ?? itemId}: PO base qty ${ord.totalBaseQty.toFixed()} differs from quoted ${qEntry.totalBaseQty.toFixed()}`,
+        message: `${qEntry.sku ?? itemId}: they ordered ${ord.totalBaseQty.toFixed()}, the quote had ${qEntry.totalBaseQty.toFixed()}`,
         data: { quotedQty: qEntry.totalBaseQty.toFixed(), orderQty: ord.totalBaseQty.toFixed() },
       });
     }
@@ -180,7 +180,7 @@ export function compareOrder(params: {
           kind: 'PRICE_BELOW_QUOTE',
           severity: 'critical',
           ...refs,
-          message: `PO price $${money(poPrice)}/${ol.uom ?? '?'} cannot be compared with the quoted price per ${quotedUom}; check it by hand`,
+          message: `${qEntry.sku ?? itemId}: their price is $${money(poPrice)} per ${ol.uom ?? 'unknown unit'}, ours is per ${quotedUom}. Check it by hand`,
           data: { notComparable: true, orderPrice: money(poPrice), uom: ol.uom, quotedUom },
         });
         continue;
@@ -194,7 +194,7 @@ export function compareOrder(params: {
           kind: 'PRICE_BELOW_QUOTE',
           severity: 'critical',
           ...refs,
-          message: `PO price $${money(poPrice)}/${uom} is below quoted $${money(low)}/${uom}`,
+          message: `${qEntry.sku ?? itemId}: their price is $${money(poPrice)}/${uom}, the quote had $${money(low)}/${uom}`,
           data: { quotedPrice: money(low), orderPrice: money(poPrice), uom },
         });
       } else if (poPrice.gt(high)) {
@@ -202,7 +202,7 @@ export function compareOrder(params: {
           kind: 'PRICE_ABOVE_QUOTE',
           severity: 'info',
           ...refs,
-          message: `PO price $${money(poPrice)}/${uom} is above quoted $${money(high)}/${uom}`,
+          message: `${qEntry.sku ?? itemId}: their price is $${money(poPrice)}/${uom}, above the quoted $${money(high)}/${uom}`,
           data: { quotedPrice: money(high), orderPrice: money(poPrice), uom },
         });
       }
@@ -215,7 +215,7 @@ export function compareOrder(params: {
         kind: 'MISSING_LINE',
         severity: 'warning',
         quoteLineId: qEntry.firstLineId,
-        message: `Quoted SKU ${qEntry.sku ?? itemId} is missing from PO`,
+        message: `${qEntry.sku ?? itemId} was quoted but not ordered`,
         data: { catalogItemId: itemId },
       });
     }

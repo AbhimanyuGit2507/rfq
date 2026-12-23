@@ -80,7 +80,7 @@ describe('packages/pricing — compareOrder', () => {
       quoteLines: [{ ...box, baseQty: '100000', unitPrice: '0.0125', uom: 'EA', unitFactor: '1' }],
       orderLines: [{ orderLineId: 'ol-1', lineNo: 1, catalogItemId: 'item-a', baseQty: '100000', unitPrice: '0.0121', uom: 'EA', unitFactor: '1' }],
     });
-    expect(d!.message).toBe('PO price $0.0121/EA is below quoted $0.0125/EA');
+    expect(d!.message).toEqual(expect.stringContaining('their price is $0.0121/EA, the quote had $0.0125/EA'));
   });
 
   it('asks for a check when units cannot be converted instead of comparing unlike prices', () => {
@@ -113,7 +113,7 @@ describe('packages/pricing — compareOrder', () => {
         kind: 'NEW_LINE',
         severity: 'critical',
         orderLineId: 'ol-1',
-        message: 'PO line #3 needs a person to choose the item: Two bolts fit: grade 5 and grade 8',
+        message: 'Line 3: choose the item. Two bolts fit: grade 5 and grade 8',
         data: { needsChoice: true, alternatives },
       },
     ]);

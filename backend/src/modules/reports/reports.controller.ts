@@ -47,7 +47,7 @@ export class ReportsController {
 
       const decided = quotations.filter((q) => q.outcome !== null);
       const wonCount = decided.filter((q) => q.outcome === 'won').length;
-      const winRate = decided.length > 0 ? Number((wonCount / decided.length).toFixed(4)) : 0;
+      const winRate = decided.length > 0 ? Number((wonCount / decided.length).toFixed(4)) : null;
 
       const totalSentValue = versions.reduce((acc, v) => acc + Number(v.total ?? 0), 0);
       const avgMargin =

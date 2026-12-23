@@ -119,9 +119,9 @@ export function WorkbenchPage() {
       body: JSON.stringify({ rowVersion: version!.row_version, ...body }),
     });
 
-  const patchLine = (line: QuoteLine, patch: UndoStep['patch'], back: UndoStep['patch']) => {
-    setUndo((s) => [...s.slice(-19), { lineId: line.id, patch: back }]);
-    return change(() => send(`/lines/${line.id}`, 'PATCH', patch));
+  const patchLine = async (line: QuoteLine, patch: UndoStep['patch'], back: UndoStep['patch']) => {
+    const ok = await change(() => send(`/lines/${line.id}`, 'PATCH', patch));
+    if (ok) setUndo((s) => [...s.slice(-19), { lineId: line.id, patch: back }]);
   };
 
   const actions: LineActions = {

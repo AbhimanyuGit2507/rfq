@@ -96,6 +96,21 @@ describe('a choice that differs from what the buyer asked for', () => {
   });
 });
 
+describe('a price far below cost', () => {
+  it('goes to a manager instead of failing, and can be undone', async () => {
+    const { quote, version } = await ask('RFQ 4', 'Please quote\n14 ea 1/2-13 x 2 304 hex bolt\n');
+    const line = version.lines[0];
+    const path = `/v1/quotes/${quote.id}/lines/${line.id}`;
+    const low = await stack.api('patch', path, { rowVersion: version.row_version, unitPrice: '0.0001' }).expect(200);
+    expect(low.body.version.lines[0].unit_price).toMatch(/^0\.0001/);
+    expect(codes(low.body.version)).toContain('MARGIN_FLOOR_BREACH');
+
+    const undone = await stack.api('patch', path, { rowVersion: low.body.version.row_version, unitPrice: null }).expect(200);
+    expect(undone.body.version.lines[0]).toMatchObject({ unit_price: line.unit_price, price_source: line.price_source });
+    expect(codes(undone.body.version)).not.toContain('MARGIN_FLOOR_BREACH');
+  });
+});
+
 describe('the PDF', () => {
   it('is a separate marked draft until approval, and never shows old numbers', async () => {
     const { quote, version } = await ask('RFQ 4', 'Please quote\n100 ea 1/2-13 hex nut grade 8\n');

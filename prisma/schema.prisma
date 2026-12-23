@@ -515,7 +515,7 @@ model QuoteVersion {
   subtotal         Decimal?  @db.Decimal(18, 6)
   freight_amount   Decimal?  @db.Decimal(18, 6)
   total            Decimal?  @db.Decimal(18, 6)
-  blended_margin   Decimal?  @db.Decimal(9, 6)
+  blended_margin   Decimal?  @db.Decimal(20, 6)
   prices_live      Boolean   @default(false)
   live_snapshot_at DateTime? @db.Timestamptz
   live_snapshot    Json?
@@ -565,7 +565,7 @@ model QuoteLine {
   unit_cost            Decimal? @db.Decimal(18, 6)
   cost_source          String?
   extended_price       Decimal  @db.Decimal(18, 6)
-  margin               Decimal? @db.Decimal(9, 6)
+  margin               Decimal? @db.Decimal(20, 6)
   lead_time_days       Int?
   stock_available      Decimal? @db.Decimal(18, 4)
   match_stage          String?

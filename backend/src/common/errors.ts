@@ -79,7 +79,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       error: {
         code: 'INTERNAL',
-        message: 'Internal server error',
+        message: 'Something went wrong on our side and the change was not saved. Try again.',
         requestId,
       },
     });

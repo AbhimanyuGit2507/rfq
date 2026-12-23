@@ -185,11 +185,16 @@ export function OrderReviewPage() {
             <h2 id="diff-heading" className="mb-2 text-lg font-semibold">
               {open.length === 1 ? 'One difference from the quote' : `${open.length} differences from the quote`}
             </h2>
+            {data.status === 'pending_review' && mustSettle === 0 && (
+              <p className="mb-2 text-sm text-slate-600">
+                None of these stop you. Approving uses the quantities they ordered at the prices you quoted.
+              </p>
+            )}
             <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
               {open.map((d) => (
-                <li key={d.id} className="flex items-start gap-3 px-4 py-3">
-                  <HexMark state={d.severity === 'critical' ? 'open' : 'settled'} className="mt-0.5 h-5 w-5" />
-                  <div className="min-w-0 flex-1">
+                <li key={d.id} className="flex items-start gap-3 px-4 py-2.5 text-sm">
+                  {d.severity === 'critical' && <HexMark state="open" className="mt-0.5 h-5 w-5" />}
+                  <div className={`min-w-0 flex-1 ${d.data?.needsChoice ? '' : 'flex flex-wrap items-center justify-between gap-x-4'}`}>
                     <p>{d.message}</p>
                     {d.data?.needsChoice && (
                       <ul className="mt-2 divide-y divide-slate-200 border-y border-slate-200">
@@ -212,7 +217,7 @@ export function OrderReviewPage() {
                       </ul>
                     )}
                     {data.status === 'pending_review' && (
-                      <div className="-ml-3 mt-1 flex flex-wrap">
+                      <div className={d.data?.needsChoice ? '-ml-3 mt-1 flex flex-wrap' : 'flex flex-wrap'}>
                         {d.data?.needsChoice && (
                           <button type="button" className="btn btn-quiet" onClick={() => setSearching(d.id)}>
                             Search the catalog

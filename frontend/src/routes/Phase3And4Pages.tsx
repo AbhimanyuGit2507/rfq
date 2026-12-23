@@ -217,7 +217,7 @@ export function SourcingPage() {
                   <button
                     type="button"
                     onClick={() => void parseReply(vr.id)}
-                    className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800"
+                    className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700"
                   >
                     Parse Reply
                   </button>
@@ -484,7 +484,7 @@ export function CopilotPage() {
                         <button
                           type="button"
                           onClick={() => void confirmAction(m.id)}
-                          className="flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
+                          className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 font-semibold text-white hover:bg-blue-700"
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" /> Confirm &amp; Execute
                         </button>
@@ -515,7 +515,7 @@ export function CopilotPage() {
             <button
               type="submit"
               disabled={sending}
-              className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" /> {sending ? 'Thinking...' : 'Send'}
             </button>

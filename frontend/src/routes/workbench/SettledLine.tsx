@@ -5,7 +5,7 @@ import { EditableCell } from './EditableCell';
 import type { LineActions } from './OpenLine';
 import { EVIDENCE_WORD, lineState, priceSource, type QuoteIssue, type QuoteLine, words } from './types';
 
-export const SETTLED_COLUMNS = 'grid-cols-[1.25rem_minmax(0,1fr)_auto] sm:grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_6rem_6rem_4rem]';
+export const SETTLED_COLUMNS = 'grid-cols-[1.25rem_minmax(0,1fr)_auto] sm:grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_6rem_6rem_4.5rem]';
 
 /** A line with its item and price. Opening it shows why that item was chosen. */
 export function SettledLine({
@@ -72,7 +72,7 @@ export function SettledLine({
           />
         </div>
         <div className="text-right font-semibold tabular-nums">{formatMoney(line.extended_price)}</div>
-        <div className="hidden text-right text-slate-600 tabular-nums sm:block">{formatPct(line.margin)}</div>
+        <div className="hidden text-right text-slate-600 tabular-nums sm:block">{Number(line.margin) < 0 ? 'Below cost' : formatPct(line.margin)}</div>
       </div>
 
       {notes.length > 0 && (

@@ -158,7 +158,9 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
         severity: 'critical',
         lineId: line.lineId,
         lineNo: line.lineNo,
-        message: `Line margin ${dec(line.margin).mul(100).toFixed(1)}% is below floor ${dec(floorStr).mul(100).toFixed(1)}%`,
+        message: dec(line.margin).lt(0)
+          ? 'The price is below cost'
+          : `Margin is ${dec(line.margin).mul(100).toFixed(1)}%, under your lowest of ${dec(floorStr).mul(100).toFixed(1)}%`,
         data: { margin: line.margin, floor: floorStr },
       });
     };

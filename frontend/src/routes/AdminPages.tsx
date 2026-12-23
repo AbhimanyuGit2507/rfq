@@ -176,16 +176,16 @@ export function SettingsPage() {
           <SectionCard title="What you sell">
             <form onSubmit={saveSettings} className="space-y-3">
               <div>
-                <label className="block font-medium text-slate-700">Vertical Pack</label>
+                <label className="block font-medium text-slate-700">Products</label>
                 <select value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
-                  <option value="fasteners">Fasteners (Inch &amp; Metric Threads)</option>
-                  <option value="pvf">Pipe, Valves &amp; Fittings (PVF)</option>
-                  <option value="electrical">Electrical &amp; Wire</option>
+                  <option value="fasteners">Fasteners, inch and metric</option>
+                  <option value="pvf">Pipe, valves and fittings</option>
+                  <option value="electrical">Electrical and wire</option>
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-medium text-slate-700">Region Pack</label>
+                  <label className="block font-medium text-slate-700">Country</label>
                   <select value={regionPack} onChange={(e) => setRegionPack(e.target.value as 'us' | 'ca' | 'uk')} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
                     <option value="us">United States (USD)</option>
                     <option value="ca">Canada (CAD)</option>
@@ -193,12 +193,12 @@ export function SettingsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700">Quote Validity (days)</label>
+                  <label className="block font-medium text-slate-700">Quotes are valid for (days)</label>
                   <input value={validityDays} onChange={(e) => setValidityDays(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
                 </div>
               </div>
               <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">
-                Save Pack Settings
+                Save
               </button>
             </form>
           </SectionCard>
@@ -206,11 +206,11 @@ export function SettingsPage() {
           <SectionCard title="Lowest margin" subtitle="A quote below this goes to a manager.">
             <form onSubmit={saveThreshold} className="mb-3 flex items-end gap-2">
               <div className="flex-1">
-                <label className="block font-medium text-slate-700">Tenant Margin Floor (decimal, e.g. 0.15 = 15%)</label>
+                <label className="block font-medium text-slate-700">As a decimal: 0.15 means 15%</label>
                 <input value={marginFloorDraft} onChange={(e) => setMarginFloorDraft(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
               </div>
-              <button type="submit" className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800">
-                Update Floor
+              <button type="submit" className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">
+                Save margin
               </button>
             </form>
             <div className="divide-y divide-slate-100">
@@ -263,7 +263,7 @@ export function SettingsPage() {
               <option value="readonly">Read-only</option>
             </select>
             <input type="password" placeholder="Optional password (10+ chars)" value={newUserPassword} onChange={(e) => setNewUserPassword(e.target.value)} className="w-48 rounded-lg border border-slate-300 px-2.5 py-1.5" />
-            <button type="submit" className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white hover:bg-slate-800">Add User</button>
+            <button type="submit" className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">Add person</button>
           </form>
           <div className="divide-y divide-slate-100">
             {users?.items.map((u) => (
@@ -324,7 +324,7 @@ export function AdminPage() {
           <button
             type="button"
             onClick={() => void runExport()}
-            className="flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
           >
             <Download className="h-3.5 w-3.5" /> Download all data
           </button>

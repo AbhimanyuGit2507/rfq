@@ -165,7 +165,7 @@ export function FollowupsPage() {
               type="button"
               onClick={() => setFilter(id ?? '')}
               className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                filter === id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-200/60'
+                filter === id ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-200/60'
               }`}
             >
               {label}
@@ -188,7 +188,7 @@ export function FollowupsPage() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <span className="rounded-md bg-slate-900 px-2 py-0.5 font-mono text-xs font-semibold text-white">
+                    <span className="rounded-md bg-blue-600 px-2 py-0.5 font-mono text-xs font-semibold text-white">
                       Day {f.step}
                     </span>
                     <span className="text-slate-500 tabular-nums">
@@ -263,7 +263,7 @@ export function ReportsPage() {
         quoteCount: number;
         approvedOrSentCount: number;
         medianTimeToDraftMins: number;
-        winRate: number;
+        winRate: number | null;
         untouchedLineShare: number | null;
         totalSentValue: string;
         avgBlendedMargin: number;
@@ -312,7 +312,7 @@ export function ReportsPage() {
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard label="Requests and quotes" value={`${data.rfqCount} in, ${data.quoteCount} quoted`} hint={`${data.approvedOrSentCount} approved or sent`} tone="accent" />
             <StatCard label="Usual time to a draft" value={`${data.medianTimeToDraftMins} min`} hint="From email to drafted quote" />
-            <StatCard label="Lines nobody had to change" value={data.untouchedLineShare === null ? 'No lines yet' : `${Math.round(data.untouchedLineShare * 100)}%`} hint={`${Math.round(data.winRate * 100)}% of decided quotes won`} />
+            <StatCard label="Lines nobody had to change" value={data.untouchedLineShare === null ? 'No lines yet' : `${Math.round(data.untouchedLineShare * 100)}%`} hint={data.winRate === null ? 'No quotes won or lost yet' : `${Math.round(data.winRate * 100)}% of decided quotes won`} />
             <StatCard label="Approved and sent" value={formatMoney(data.totalSentValue)} hint={`Avg margin ${(data.avgBlendedMargin * 100).toFixed(1)}%`} />
           </div>
         )}
@@ -322,7 +322,7 @@ export function ReportsPage() {
             <div className="space-y-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-slate-600">
-                  Current Plan: <strong className="uppercase text-slate-900">{billing?.plan ?? 'pilot'}</strong>
+                  <strong className="capitalize text-slate-900">{billing?.plan ?? 'pilot'}</strong>
                 </span>
                 <StatusBadge value={billing?.status ?? 'active'} />
               </div>
@@ -340,8 +340,8 @@ export function ReportsPage() {
               </div>
               {data && (
                 <div className="border-t border-slate-100 pt-2 text-xs text-slate-500 tabular-nums">
-                  AI Pipeline Spend: <strong className="font-mono text-slate-700">${data.llmCostUsd}</strong> across{' '}
-                  <strong className="font-mono text-slate-700">{data.llmCalls}</strong> LLM calls
+                  AI cost: <strong className="font-mono text-slate-700">${Number(data.llmCostUsd).toFixed(2)}</strong> for{' '}
+                  <strong className="font-mono text-slate-700">{data.llmCalls}</strong> calls
                 </div>
               )}
             </div>
@@ -357,12 +357,12 @@ export function ReportsPage() {
           >
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-slate-600">Active Provider</span>
-                <span className="font-mono font-semibold text-slate-900">{erpHealth?.provider ?? 'CSV Standalone'}</span>
+                <span className="text-slate-600">Connected to</span>
+                <span className="font-mono font-semibold text-slate-900">{erpHealth?.provider && erpHealth.provider !== 'CSV' ? erpHealth.provider : 'Nothing yet'}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-600">Status</span>
-                <StatusBadge value={erpHealth?.ok ? 'SUCCESS' : 'FAILED'} />
+                <span>{erpHealth?.ok ? 'Working' : 'Not reachable'}</span>
               </div>
               <div className="rounded-lg bg-slate-50 p-2.5 text-slate-600">{erpHealth?.message ?? 'Connected'}</div>
             </div>
