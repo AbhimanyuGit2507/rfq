@@ -15,6 +15,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The model that puts suggested items in order: ettin-reranker-17m-v1, Apache 2.0, one fixed version, each file
+# checked against its fingerprint. It is part of the image, so nothing is fetched while the service runs.
+ARG LIKENESS_MODEL=https://huggingface.co/cross-encoder/ettin-reranker-17m-v1/resolve/9e4aa35321a6dd1a43ca313f500c4b4f7cfb5cc6
+ADD --checksum=sha256:2a375ccea150a4df925a47884b510eeb4bd6227ca6fffdbbc62ca2284bfe6211 --chmod=644 ${LIKENESS_MODEL}/onnx/model.onnx ./models/likeness/model.onnx
+ADD --checksum=sha256:28c5e078e4c52aa37cf0e6de1a212878f3dbd58dd1c70466298efe0b6b86db35 --chmod=644 ${LIKENESS_MODEL}/tokenizer.json ./models/likeness/tokenizer.json
+ADD --checksum=sha256:85e9596d9250a871deb159fb5db6979e910b4cf181d05c806733c49bc43d47c8 --chmod=644 ${LIKENESS_MODEL}/2_Dense/model.safetensors ./models/likeness/dense.safetensors
+ADD --checksum=sha256:de99fa351fb4badb74b56e85fa70b5bbd3fcf4d0e74de79eb749dba1e9e28b4a --chmod=644 ${LIKENESS_MODEL}/3_LayerNorm/model.safetensors ./models/likeness/norm.safetensors
+ADD --checksum=sha256:654827171b89c76d19d663162243f38d63d1ba812ac1ec9c1b36512f1a8e9ce8 --chmod=644 ${LIKENESS_MODEL}/4_Dense/model.safetensors ./models/likeness/out.safetensors
+
 COPY app ./app
 
 EXPOSE 8001

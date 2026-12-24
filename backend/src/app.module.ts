@@ -44,8 +44,9 @@ import { IntakeController } from './modules/intake/intake.controller.js';
 import { IntakeProcessor } from './modules/intake/intake.processor.js';
 import { IntakeService } from './modules/intake/intake.service.js';
 import { LlmService } from './modules/llm/llm.service.js';
-import { AliasesController } from './modules/matching/matching.controller.js';
+import { AliasesController, CustomerMemoryController } from './modules/matching/matching.controller.js';
 import { MatchingProcessor } from './modules/matching/matching.processor.js';
+import { CustomerMemoryService } from './modules/matching/customer-memory.service.js';
 import { MatchingService } from './modules/matching/matching.service.js';
 import { OrdersController } from './modules/orders/orders.controller.js';
 import { OrdersProcessor } from './modules/orders/orders.processor.js';
@@ -135,6 +136,7 @@ const workerProviders =
     CustomersController,
     ListsController,
     AliasesController,
+    CustomerMemoryController,
     PriceRulesController,
     QuotationsController,
     BuyerLinksController,
@@ -170,6 +172,7 @@ const workerProviders =
     EmbeddingService,
     CatalogService,
     MatchingService,
+    CustomerMemoryService,
     ErpService,
     QuotePricingService,
     EventsGateway,

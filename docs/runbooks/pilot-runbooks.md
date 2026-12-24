@@ -37,6 +37,8 @@
 - A deletion that fails is logged as `Maintenance failed: workspace deletion` and tried again every hour. Files go first, then rows.
 - Backups keep the data until they expire. After restoring one, compare it with `platform.tenants.deleted_at` from before
   the restore and delete those workspaces again. Tell customers the backup period when they ask for deletion.
+- The same goes for what was learned from one customer: before the restore, list the `customer.memory_wiped`,
+  `customer.memory_removed` and `customer.memory_off` rows of `audit_events`, and do them again on the customer page after it.
 - Object storage: versions are removed too. Object lock, if switched on, prevents deletion.
 
 ## 9. Error Tracking

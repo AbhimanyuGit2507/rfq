@@ -54,7 +54,8 @@ export class MockLlmProvider implements LlmProviderAdapter {
         return idx >= 0 ? idx : null;
       };
       const qtyIdx = findIdx(/qty|quantity|ord/);
-      const descIdx = findIdx(/desc|item(?!\s*#)|product|name/);
+      // "Item" beside "Description" holds a line number.
+      const descIdx = findIdx(/desc/) ?? findIdx(/item(?!\s*#)|product|name/);
       const custPnIdx = findIdx(/(cust|your|buyer).*(part|p\/n|pn|item)/);
       const pnIdx = headers.findIndex((h, i) => i !== custPnIdx && /part|p\/n|sku|mpn|pn/.test(h.toLowerCase()));
       const priceIdx = findIdx(/unit\s*(price|cost)|price\s*(each|ea|\/)|^price$/);

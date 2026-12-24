@@ -12,9 +12,12 @@ import { LlmService } from '../llm/llm.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { AtMost } from '../../common/turns.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
-import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, openQuestions } from './decision.js';
-import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, withMaker } from './match-inputs.js';
+import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, offerRemembered, openQuestions } from './decision.js';
+import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
+import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, withMaker, withoutQuantity } from './match-inputs.js';
+import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
   id: string;
@@ -59,6 +62,17 @@ const REVIEW_LINES = 4;
 const REVIEWS_AT_ONCE = 16;
 const REVIEW_CANDIDATES = 10;
 
+/** Lines whose suggestions are put in order in one call, and how many such calls one worker has out. */
+const ORDER_LINES = 10;
+const ORDERS_AT_ONCE = 2;
+/** The model reads about a hundred words. What tells items apart stands at the front. */
+const ITEM_TEXT = 400;
+/** The most wordings of one customer that are looked through, the latest first. */
+const WORDINGS_KEPT = 5_000;
+
+const itemText = (i: { name: string; description: string | null }) =>
+  (!i.description ? i.name : i.description.includes(i.name) ? i.description : `${i.name} ${i.description}`).slice(0, ITEM_TEXT);
+
 /** An item's facts without the note of where each came from. */
 function withoutSource(specs: unknown): Record<string, unknown> {
   const { _src, ...facts } = (specs ?? {}) as Record<string, unknown>;
@@ -76,11 +90,13 @@ export interface RequestToMatch {
 export class MatchingService {
   private readonly searches = new AtMost(SEARCHES_AT_ONCE);
   private readonly reviews = new AtMost(REVIEWS_AT_ONCE);
+  private readonly orders = new AtMost(ORDERS_AT_ONCE);
 
   constructor(
     private readonly tenancy: TenancyService,
     private readonly catalog: CatalogService,
     private readonly llm: LlmService,
+    private readonly sidecar: SidecarClient,
     @InjectQueue(QUEUES.PRICE) private readonly priceQueue: Queue,
     @InjectQueue(QUEUES.ORDERS) private readonly ordersQueue: Queue,
   ) {}
@@ -166,9 +182,16 @@ export class MatchingService {
     type Pending = {
       lineNo: number;
       rawText: string;
+      /** What the buyer asked for, without how many. */
+      asked: string;
       attrs: Record<string, unknown>;
       decided: Decision | null;
       candidates: DecisionCandidate[];
+      /** The same candidates, best suggestion first. */
+      ordered: DecisionCandidate[] | null;
+      reviewed: DecisionCandidate[] | null;
+      doubted: ReadonlySet<string>;
+      remembered: { candidate: DecisionCandidate; wording: string } | null;
       rows: CatalogSearchRow[];
       tierUsed: number | null;
       sameWording: string | null;
@@ -177,14 +200,21 @@ export class MatchingService {
     const pending: Pending[] = rfq.lines.map((line) => ({
       lineNo: line.line_no,
       rawText: line.raw_text,
+      asked: line.description_raw || withoutQuantity(line, pack),
       attrs: (line.attributes ?? {}) as Record<string, unknown>,
       decided: null,
       candidates: [],
+      ordered: null,
+      reviewed: null,
+      doubted: new Set(),
+      remembered: null,
       rows: [],
       tierUsed: null,
       sameWording: null,
       unknownPartNumber: null,
     }));
+
+    const memory = await this.memoryOf(params.tenantId, rfq.customer_id);
 
     const findItems = async (tx: TenantTx, from: number) => {
       for (const [k, line] of rfq.lines.slice(from, from + SEARCH_LINES).entries()) {
@@ -199,7 +229,7 @@ export class MatchingService {
           const pnNorm = normId(pnRaw);
           const cpn = rfq.customer_id
             ? await tx.customerPartNumber.findFirst({
-                where: { customer_id: rfq.customer_id, part_number_norm: pnNorm },
+                where: { customer_id: rfq.customer_id, part_number_norm: pnNorm, ...(memory.on ? {} : { source: 'LIST' }) },
                 include: { catalog_item: true },
               })
             : null;
@@ -249,7 +279,7 @@ export class MatchingService {
         // Stage 2: wording a rep confirmed before, for this customer first, then for everyone
         const key = aliasKey(line, pack);
         const include = { catalog_item: true } as const;
-        const own = rfq.customer_id
+        const own = rfq.customer_id && memory.on
           ? await tx.skuAlias.findFirst({
               where: { customer_id: rfq.customer_id, raw_text_norm: key, status: 'active' },
               include,
@@ -312,6 +342,14 @@ export class MatchingService {
         entry.candidates = candidates
           .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
+
+        // Nearly the wording this customer confirmed before. Two items for it settle nothing.
+        const alike = params.useWording ? memory.wordedLike(key) : [];
+        if (new Set(alike.map((a) => a.catalog_item_id)).size === 1) {
+          const { catalog_item_id: id, raw_text_norm: wording } = alike[0]!;
+          const item = await tx.catalogItem.findFirst({ where: { id, is_active: true } });
+          if (item) entry.remembered = { candidate: toCandidate(item, attrs, pack, 'ALIAS_CUSTOMER', 1, undefined, unread), wording };
+        }
       }
     };
     // A long list on a large catalog takes a while, so no one database transaction covers all of it.
@@ -354,7 +392,8 @@ export class MatchingService {
             r.conflicts.map((c) => byShort.get(c.idShort)?.catalogItemId).filter((id): id is string => Boolean(id)),
           );
           const rest = p.candidates.filter((c) => !ranked.includes(c));
-          p.decided = decideFromSearch([...new Set(ranked), ...rest], doubted, p.sameWording);
+          p.reviewed = [...new Set(ranked), ...rest];
+          p.doubted = doubted;
         }
       } catch (err) {
         // The decision below needs no model. The order of suggestions and any doubt the model had are lost.
@@ -362,10 +401,11 @@ export class MatchingService {
       }
     };
     const batches = Array.from({ length: Math.ceil(toReview.length / REVIEW_LINES) }, (_, i) => toReview.slice(i * REVIEW_LINES, (i + 1) * REVIEW_LINES));
-    await Promise.all(batches.map((batch) => this.reviews.run(() => review(batch))));
+    await Promise.all([this.putInOrder(toReview, rfq.id), ...batches.map((batch) => this.reviews.run(() => review(batch)))]);
 
     const finalResults: MatchResult[] = pending.map((p) => {
-      const d = p.decided ?? decideFromSearch(p.candidates, undefined, p.sameWording);
+      const found = p.decided ?? decideFromSearch(p.ordered ?? p.reviewed ?? p.candidates, p.doubted, p.sameWording);
+      const d = p.remembered ? offerRemembered(found, p.remembered) : found;
       return {
         lineNo: p.lineNo,
         chosen: d.chosen,
@@ -378,6 +418,59 @@ export class MatchingService {
     });
 
     return finalResults;
+  }
+
+  /** What a customer's confirmed quotes taught us, unless that is switched off for them. */
+  private async memoryOf(tenantId: string, customerId: string | null) {
+    const nothing = { on: true, wordedLike: () => [] };
+    if (!customerId) return nothing;
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { memory_on: true } });
+      if (customer?.memory_on === false) return { ...nothing, on: false };
+      const confirmed = await tx.skuAlias.findMany({
+        where: { customer_id: customerId, status: 'active', confirmations: { gt: 0 } },
+        select: { raw_text_norm: true, catalog_item_id: true },
+        orderBy: { updated_at: 'desc' },
+        take: WORDINGS_KEPT,
+      });
+      return { on: true, wordedLike: indexWordings(confirmed) };
+    });
+  }
+
+  /**
+   * Puts the suggestions of each line in order with the small model beside the document reader (ADR-034). It
+   * only orders: what is chosen does not depend on the order. Without it the order stays as it was.
+   */
+  private async putInOrder(
+    lines: Array<{ asked: string; candidates: DecisionCandidate[]; ordered: DecisionCandidate[] | null; rows: CatalogSearchRow[]; sameWording: string | null }>,
+    rfqId: string | undefined,
+  ): Promise<void> {
+    // Nobody has to pick on a line that is settled, so its suggestions can stay as they are.
+    const open = lines.filter((l) => l.candidates.length > 1 && decideFromSearch(l.candidates, undefined, l.sameWording).decision !== 'matched');
+    const parts = Array.from({ length: Math.ceil(open.length / ORDER_LINES) }, (_, i) => open.slice(i * ORDER_LINES, (i + 1) * ORDER_LINES));
+    let away = false;
+    await Promise.all(
+      parts.map((part) =>
+        this.orders.run(async () => {
+          if (away) return;
+          try {
+            const scores = await this.sidecar.likeness(
+              part.map((l) => {
+                const textOf = new Map(l.rows.map((r) => [r.id, itemText(r)]));
+                return { text: l.asked.slice(0, ITEM_TEXT), items: l.candidates.map((c) => textOf.get(c.catalogItemId) ?? c.name ?? '') };
+              }),
+            );
+            part.forEach((l, i) => {
+              const of = new Map(l.candidates.map((c, k) => [c, scores[i]![k]!]));
+              l.ordered = [...l.candidates].sort((a, b) => of.get(b)! - of.get(a)!);
+            });
+          } catch (err) {
+            away = true;
+            logJson('warn', 'Suggestions were not put in order', { rfqId, err: (err as Error).message });
+          }
+        }),
+      ),
+    );
   }
 
   /**
@@ -399,6 +492,8 @@ export class MatchingService {
     },
   ): Promise<void> {
     if (!params.customerId || !params.rfqId) return;
+    const customer = await tx.customer.findUnique({ where: { id: params.customerId }, select: { memory_on: true } });
+    if (!customer?.memory_on) return;
     const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
     const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
     const rfqLines = new Map(
@@ -430,11 +525,14 @@ export class MatchingService {
     for (const { itemId, pnNorm, partNumber } of inOrder('pnNorm')) {
       await tx.$executeRaw`
         INSERT INTO public.customer_part_numbers
-          (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id)
+          (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id, source)
         VALUES
-          (${params.tenantId}::uuid, ${params.customerId}::uuid, ${pnNorm}, ${partNumber}, ${itemId}::uuid)
+          (${params.tenantId}::uuid, ${params.customerId}::uuid, ${pnNorm}, ${partNumber}, ${itemId}::uuid, 'LEARNED')
         ON CONFLICT (tenant_id, customer_id, part_number_norm)
-        DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id
+        DO UPDATE SET
+          source = CASE WHEN public.customer_part_numbers.catalog_item_id = EXCLUDED.catalog_item_id
+                        THEN public.customer_part_numbers.source ELSE 'LEARNED' END,
+          catalog_item_id = EXCLUDED.catalog_item_id
       `;
     }
 
@@ -461,22 +559,13 @@ export class MatchingService {
       `;
 
       // Tenant-wide promotion check (§14.6): if >= 2 distinct customers map same rawNorm -> same item
-      const distinctCusts = await tx.skuAlias.findMany({
-        where: {
-          raw_text_norm: rawNorm,
-          catalog_item_id: itemId,
-          customer_id: { not: null },
-          status: 'active',
-        },
-        select: { customer_id: true },
-        distinct: ['customer_id'],
-      });
-      if (distinctCusts.length >= 2) {
+      const customers = await customersWhoMean(tx, rawNorm, itemId);
+      if (customers >= CUSTOMERS_FOR_SHARED) {
         await tx.$executeRaw`
           INSERT INTO public.sku_aliases
             (tenant_id, customer_id, raw_text_norm, catalog_item_id, source, confidence, confirmations, verified_by, status, last_used_at)
           VALUES
-            (${params.tenantId}::uuid, NULL, ${rawNorm}, ${itemId}::uuid, 'REP_ACCEPT', 0.930, ${distinctCusts.length}, ${params.userId}::uuid, 'active', now())
+            (${params.tenantId}::uuid, NULL, ${rawNorm}, ${itemId}::uuid, 'REP_ACCEPT', 0.930, ${customers}, ${params.userId}::uuid, 'active', now())
           ON CONFLICT (tenant_id, customer_id, raw_text_norm)
           DO UPDATE SET
             confirmations = GREATEST(public.sku_aliases.confirmations, EXCLUDED.confirmations),
@@ -496,7 +585,9 @@ export class MatchingService {
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
       const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+      const off = new Set((await tx.customer.findMany({ where: { memory_on: false }, select: { id: true } })).map((c) => c.id));
       for (const e of params.entries) {
+        if (e.customerId && off.has(e.customerId)) continue;
         const item = await tx.catalogItem.findFirst({
           where: { sku_norm: normId(e.sku), is_active: true },
         });

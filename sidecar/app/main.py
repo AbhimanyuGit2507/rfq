@@ -8,8 +8,9 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from . import likeness
 from .auth import verify_internal_key
 from .parsers.pdf_parser import (
     extract_ocr_layout_boxes,
@@ -49,6 +50,15 @@ class OcrRequest(BaseModel):
 class RenderQuotePdfRequest(BaseModel):
     model: dict[str, Any]
     uploadUrl: str | None = None
+
+
+class LikenessLine(BaseModel):
+    text: str = Field(max_length=2000)
+    items: list[str] = Field(max_length=50)
+
+
+class LikenessRequest(BaseModel):
+    lines: list[LikenessLine] = Field(max_length=50)
 
 
 @app.get("/healthz")
@@ -154,3 +164,9 @@ async def render_quote_pdf(req: RenderQuotePdfRequest) -> dict[str, Any]:
         "pdfBase64": base64.b64encode(pdf_bytes).decode("ascii"),
     }
 
+
+@app.post("/v1/likeness", dependencies=[Depends(verify_internal_key)])
+def score_likeness(req: LikenessRequest) -> dict[str, list[list[float]]]:
+    if not likeness.available():
+        raise HTTPException(status_code=503, detail="The model is not installed")
+    return {"scores": likeness.likeness([(line.text, line.items) for line in req.lines])}

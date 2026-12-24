@@ -1,6 +1,6 @@
 import { compareAttributes, loadDefaultPack } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
-import { decideFromSearch, decideKnown, DecisionCandidate } from './decision.js';
+import { decideFromSearch, decideKnown, DecisionCandidate, offerRemembered } from './decision.js';
 
 const pack = loadDefaultPack('fasteners');
 const cand = (buyer: string, item: string): DecisionCandidate => {
@@ -96,5 +96,36 @@ describe('wording that is the item\'s own', () => {
 
   it('offers it first when it asks', () => {
     expect(decideFromSearch([c('b', [adds]), c('a')], new Set(), 'a').alternatives[0]!.catalogItemId).toBe('a');
+  });
+});
+
+describe('wording much like what this customer confirmed before', () => {
+  const asked = '1/2-13 x 2 hex bolt';
+  const items = ['Hex Bolt 1/2-13 x 2 Grade 5 Zinc', 'Hex Bolt 1/2-13 x 2 Grade 8 Zinc'];
+  const before = { candidate: cand(asked, items[1]!), wording: 'hex bolts 1/2-13 x 2' };
+
+  it('puts the item they got first and says why, and still asks', () => {
+    const d = offerRemembered(run(asked, items), before);
+    expect(d).toMatchObject({ decision: 'needs_choice', chosen: null });
+    expect(d.alternatives.map((a) => a.catalogItemId)).toEqual([items[1], items[0]]);
+    expect(d.reason).toContain('“hex bolts 1/2-13 x 2”');
+  });
+
+  it('never fills a line, even when the item agrees with everything', () => {
+    const full = '1/2-13 x 2 304 hex bolt';
+    const item = 'Hex Bolt 1/2-13 x 2 304 SS';
+    const d = offerRemembered(run(full, []), { candidate: cand(full, item), wording: 'hex bolts 1/2-13 x 2 304' });
+    expect(d).toMatchObject({ decision: 'needs_choice', chosen: null });
+    expect(d.alternatives[0]!.catalogItemId).toBe(item);
+  });
+
+  it('leaves a line alone that is already matched', () => {
+    const matched = run('1/2-13 x 2 304 hex bolt', ['Hex Bolt 1/2-13 x 2 304 SS']);
+    expect(offerRemembered(matched, before)).toBe(matched);
+  });
+
+  it('does not offer an item that contradicts the line', () => {
+    const d = run('3/8-16 x 2 hex bolt', items);
+    expect(offerRemembered(d, { candidate: cand('3/8-16 x 2 hex bolt', items[1]!), wording: 'x' })).toBe(d);
   });
 });

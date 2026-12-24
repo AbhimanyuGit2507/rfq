@@ -149,3 +149,19 @@ export function decideFromSearch(
   }
   return { decision: 'needs_choice', chosen: null, alternatives: offered, confidence: 0.5, reason: reason[0]!.toUpperCase() + reason.slice(1) };
 }
+
+/**
+ * This customer confirmed the item for nearly the same words before. It is offered first, and never chosen:
+ * the words are not the same, so a person has to say that they mean the same.
+ */
+export function offerRemembered(decision: Decision, remembered: { candidate: DecisionCandidate; wording: string }): Decision {
+  const { candidate, wording } = remembered;
+  if (decision.decision === 'matched' || hasConflict(candidate.evidence)) return decision;
+  return {
+    decision: 'needs_choice',
+    chosen: null,
+    alternatives: [candidate, ...decision.alternatives.filter((a) => a.catalogItemId !== candidate.catalogItemId)].slice(0, 5),
+    confidence: 0.5,
+    reason: `This customer got ${candidate.sku ?? 'this item'} for nearly the same words before: “${wording}”`,
+  };
+}

@@ -290,11 +290,11 @@ export class ListsService {
     const total = { added: 0, updated: 0 };
     for (const part of chunks(records)) {
       const rows = await tx.$queryRaw<Array<{ added: boolean }>>`
-        INSERT INTO public.customer_part_numbers (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id)
-        SELECT ${tenantId}::uuid, r."customerId", r.norm, r.raw, r."itemId"
+        INSERT INTO public.customer_part_numbers (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id, source)
+        SELECT ${tenantId}::uuid, r."customerId", r.norm, r.raw, r."itemId", 'LIST'
         FROM jsonb_to_recordset(${JSON.stringify(part)}::jsonb) AS r("customerId" uuid, "itemId" uuid, norm text, raw text)
         ON CONFLICT (tenant_id, customer_id, part_number_norm)
-          DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id, part_number_raw = EXCLUDED.part_number_raw, updated_at = now()
+          DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id, part_number_raw = EXCLUDED.part_number_raw, source = 'LIST', updated_at = now()
         RETURNING (xmax = 0) AS added
       `;
       total.added += rows.filter((r) => r.added).length;

@@ -68,4 +68,11 @@ export class SidecarClient {
     if (!res.ok) throw new Error(`Sidecar /v1/render/quote-pdf failed: HTTP ${res.status}`);
     return (await res.json()) as { sha256: string; bytes: number; pages: number; templateVersion: string; pdfBase64?: string };
   }
+
+  /** How well each item fits its line, for putting suggestions in order and nothing else. */
+  async likeness(lines: Array<{ text: string; items: string[] }>): Promise<number[][]> {
+    const res = await this.call('/v1/likeness', { lines }, 15_000);
+    if (!res.ok) throw new Error(`Sidecar /v1/likeness failed: HTTP ${res.status}`);
+    return ((await res.json()) as { scores: number[][] }).scores;
+  }
 }
