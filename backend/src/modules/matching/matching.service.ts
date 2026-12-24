@@ -170,24 +170,26 @@ export class MatchingService {
     }
   }
 
-  /** The one part number among these that the catalog or the customer's own list has. */
-  private async typedPartNumber(tx: TenantTx, typed: string[], customerId: string | null, memoryOn: boolean): Promise<string | null> {
-    const norms = typed.map(normId);
-    if (norms.length === 0) return null;
-    const items = await tx.catalogItem.findMany({
-      where: { is_active: true, OR: [{ sku_norm: { in: norms } }, { mpn_norm: { in: norms } }, { upc: { in: typed } }] },
-      select: { sku_norm: true, mpn_norm: true, upc: true },
-      take: 50,
-    });
+  /** For each line the one part number in it that the catalog or the customer's own list has. Asked for all lines at once. */
+  private async typedPartNumbers(tx: TenantTx, lines: string[][], customerId: string | null, memoryOn: boolean): Promise<Array<string | null>> {
+    const typed = [...new Set(lines.flat())];
+    if (typed.length === 0) return lines.map(() => null);
+    const norms = [...new Set(typed.map(normId))];
     const own = customerId
       ? await tx.customerPartNumber.findMany({
           where: { customer_id: customerId, part_number_norm: { in: norms }, ...(memoryOn ? {} : { source: 'LIST' }) },
           select: { part_number_norm: true },
         })
       : [];
+    const items = await tx.catalogItem.findMany({
+      where: { is_active: true, OR: [{ sku_norm: { in: norms } }, { mpn_norm: { in: norms } }, { upc: { in: typed } }] },
+      select: { sku_norm: true, mpn_norm: true, upc: true },
+    });
     const known = new Set([...items.flatMap((i) => [i.sku_norm, i.mpn_norm, i.upc]), ...own.map((o) => o.part_number_norm)]);
-    const found = typed.filter((t) => known.has(normId(t)) || known.has(t));
-    return new Set(found.map(normId)).size === 1 ? found[0]! : null;
+    return lines.map((numbers) => {
+      const found = numbers.filter((t) => known.has(normId(t)) || known.has(t));
+      return new Set(found.map(normId)).size === 1 ? found[0]! : null;
+    });
   }
 
   /** What each line of a request would match, without saving anything. */
@@ -238,11 +240,11 @@ export class MatchingService {
     const memory = await this.memoryOf(params.tenantId, rfq.customer_id);
 
     const findItems = async (tx: TenantTx, from: number) => {
-      for (const [k, asRead] of rfq.lines.slice(from, from + SEARCH_LINES).entries()) {
-        const marked = asRead.part_number_raw?.trim();
-        const line = marked && !isOfAnother(marked, asRead.raw_text)
-          ? asRead
-          : { ...asRead, part_number_raw: await this.typedPartNumber(tx, typedNumbers(asRead, pack), rfq.customer_id, memory.on) };
+      const asRead = rfq.lines.slice(from, from + SEARCH_LINES);
+      const isMarked = asRead.map((l) => !!l.part_number_raw?.trim() && !isOfAnother(l.part_number_raw.trim(), l.raw_text));
+      const typed = await this.typedPartNumbers(tx, asRead.map((l, k) => (isMarked[k] ? [] : typedNumbers(l, pack))), rfq.customer_id, memory.on);
+      for (const [k, read] of asRead.entries()) {
+        const line = isMarked[k] ? read : { ...read, part_number_raw: typed[k]! };
         const entry = pending[from + k]!;
         const attrs = entry.attrs;
         const unread = unreadWords(line, pack);
