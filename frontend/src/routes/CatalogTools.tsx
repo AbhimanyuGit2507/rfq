@@ -69,7 +69,7 @@ export function CatalogImport({ onDone }: { onDone: () => void }) {
       setFound(null);
       notify(
         res.rejectedRows ? 'info' : 'success',
-        `${res.validRows.toLocaleString()} items saved${res.rejectedRows ? `, ${res.rejectedRows.toLocaleString()} rows left out because the SKU, the name or a price could not be read` : ''}`,
+        `${res.validRows.toLocaleString()} ${res.validRows === 1 ? 'item' : 'items'} saved${res.rejectedRows ? `, ${res.rejectedRows.toLocaleString()} rows left out because the SKU, the name or a price could not be read` : ''}`,
       );
       onDone();
     }, 'The items were not added. Try again.');

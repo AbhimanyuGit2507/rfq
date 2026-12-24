@@ -1,5 +1,6 @@
 import pg from 'pg';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WeeklyService } from '../src/modules/reports/weekly.service.js';
 import { SystemMailService } from '../src/modules/mail/system-mail.service.js';
 import { TenancyService, type TenantTx } from '../src/modules/tenancy/tenancy.service.js';
@@ -118,4 +119,77 @@ it('emails managers once each Monday morning, unless the workspace turned it off
   await s.api('patch', '/v1/settings', { weeklyEmail: false }).expect(200);
   await weekly.runFor(TENANT, new Date('2027-01-11T13:05:00Z'));
   expect(sent).toHaveLength(1);
+});
+
+describe('the link a buyer accepts a quote from', () => {
+  const buyer = () => request(s.app.getHttpServer());
+  const approved = async (n: number) => {
+    const { quote, version } = await quoteFor(n);
+    await post(`/v1/quotes/${quote.id}/submit`, { rowVersion: version.row_version });
+    return quote.id as string;
+  };
+
+  it('can be withdrawn, and a new one still works', async () => {
+    const id = await approved(20);
+    expect(await get(`/v1/quotes/${id}/buyer-link`)).toEqual({ openUntil: null });
+    const { token } = await post(`/v1/quotes/${id}/buyer-link`);
+    expect((await get(`/v1/quotes/${id}/buyer-link`)).openUntil).toMatch(/^20/);
+    await s.api('delete', `/v1/quotes/${id}/buyer-link`).expect(200);
+    expect(await get(`/v1/quotes/${id}/buyer-link`)).toEqual({ openUntil: null });
+
+    const seen = await buyer().get(`/v1/buyer-links/${token}`).expect(404);
+    expect(JSON.stringify(seen.body)).toContain('no longer open');
+    await buyer().post(`/v1/buyer-links/${token}/respond`).send({ action: 'accept', buyerName: 'Pat' }).expect(404);
+    const next = await post(`/v1/quotes/${id}/buyer-link`);
+    await buyer().get(`/v1/buyer-links/${next.token}`).expect(200);
+  });
+
+  it('makes one order when accept is pressed twice at the same moment', async () => {
+    const id = await approved(21);
+    const { token } = await post(`/v1/quotes/${id}/buyer-link`);
+    const answers = await Promise.all([1, 2, 3].map(() => buyer().post(`/v1/buyer-links/${token}/respond`).send({ action: 'accept', buyerName: 'Pat' })));
+    expect(answers.map((a) => a.status).sort()).toEqual([201, 409, 409]);
+    expect((await get('/v1/orders')).items.filter((o: any) => o.quote_id === id)).toHaveLength(1);
+    expect((await get(`/v1/quotes/${id}/buyer-responses`)).items).toHaveLength(1);
+  });
+});
+
+it('shows an emailed answer on the quote it is about, and the quote on the answer', async () => {
+  const { quote, version } = await quoteFor(30);
+  await post(`/v1/quotes/${quote.id}/submit`, { rowVersion: version.row_version });
+  const known = new Set((await get('/v1/rfqs')).items.map((r: any) => r.id));
+  await s.sendMail({ from: 'Pat <pat@buyerco.test>', subject: `Re: ${quote.quote_number}`, body: 'Can you do 300 instead of 200?' });
+  let answer: any;
+  for (let i = 0; i < 100 && !answer; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    answer = (await get('/v1/rfqs')).items.find((r: any) => !known.has(r.id));
+  }
+  expect((await get(`/v1/rfqs/${answer.id}`)).about).toEqual({ quotationId: quote.id, quoteNumber: quote.quote_number });
+  const { items } = await get(`/v1/quotes/${quote.id}/buyer-responses`);
+  expect(items).toEqual([expect.objectContaining({ action: 'email', buyerName: 'Pat', note: 'Can you do 300 instead of 200?', rfqId: answer.id })]);
+});
+
+it('names items that usually go with the ones on the quote', async () => {
+  const [hb, nut, washer] = await inTenant((tx) => Promise.all(['HB-316', 'NC-1', 'ODD-1'].map((sku) => tx.catalogItem.findFirstOrThrow({ where: { sku } }))));
+  const { quote } = await quoteFor(40);
+  const together = async () => (await get(`/v1/quotes/${quote.id}/goes-with`)).items;
+  /** A quote that went out some time ago. */
+  const sent = (n: number, items: any[], daysAgo = 20) =>
+    inTenant(async (tx) => {
+      const q = await tx.quotation.create({ data: { tenant_id: TENANT, quote_number: `Q-2020-${String(n).padStart(6, '0')}`, status: 'sent' } });
+      const v = await tx.quoteVersion.create({ data: { tenant_id: TENANT, quotation_id: q.id, version: 1, status: 'draft', header: {} } });
+      for (const [i, item] of items.entries()) {
+        await tx.quoteLine.create({ data: { tenant_id: TENANT, version_id: v.id, line_no: i + 1, catalog_item_id: item.id, qty: '10', uom: 'EA', base_qty: '10', unit_price: '1', extended_price: '10', price_source: 'MANUAL' } });
+      }
+      await tx.quoteVersion.update({ where: { id: v.id }, data: { status: 'sent', sent_at: new Date(Date.now() - daysAgo * 86_400_000) } });
+    });
+  await sent(1, [hb, nut]);
+  await sent(2, [hb, nut]);
+  expect(await together()).toEqual([]);
+  await sent(3, [hb, nut]);
+  await sent(4, [hb, washer]);
+  await sent(5, [nut]);
+  await sent(6, [hb, washer], 900);
+  await sent(7, [hb, washer], 900);
+  expect(await together()).toEqual([expect.objectContaining({ id: nut!.id, sku: 'NC-1', withSku: 'HB-316', times: 3, of: 4 })]);
 });

@@ -10,12 +10,12 @@ import { docName, type ErpWriteResult, finishErpWrite } from '../lib/erp';
 import { formatMoney, formatQty, formatRelativeAge, formatUnitPrice } from '../lib/format';
 import { useAuth } from '../lib/auth';
 
-/** Every question and acceptance that came through the buyer's link. */
+/** Every question, acceptance and email about this quote. */
 function BuyerReplies({ quotationId }: { quotationId: string }) {
   const { data } = useQuery({
     queryKey: ['quote', quotationId, 'replies'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; action: string; version: number; buyerName: string | null; note: string | null; createdAt: string }> }>(
+      apiFetch<{ items: Array<{ id: string; rfqId: string | null; action: string; version: number | null; buyerName: string | null; note: string | null; createdAt: string }> }>(
         `/v1/quotes/${quotationId}/buyer-responses`,
       ),
   });
@@ -27,11 +27,16 @@ function BuyerReplies({ quotationId }: { quotationId: string }) {
         {data.items.map((r) => (
           <li key={r.id}>
             <span className="font-semibold">
-              {r.buyerName || 'The buyer'} {r.action === 'accept' ? 'accepted the quote' : 'asked'}
+              {r.buyerName || 'The buyer'} {r.action === 'accept' ? 'accepted the quote' : r.action === 'email' ? 'wrote' : 'asked'}
             </span>{' '}
             <span className="text-slate-600">
-              {formatRelativeAge(r.createdAt)} ago, version {r.version}
-            </span>
+              {formatRelativeAge(r.createdAt)} ago{r.version ? `, version ${r.version}` : ''}
+            </span>{' '}
+            {r.rfqId && (
+              <Link to={`/rfq/${r.rfqId}`} className="text-blue-700 underline">
+                Open the email
+              </Link>
+            )}
             {r.note && <p className="whitespace-pre-line">{r.note}</p>}
           </li>
         ))}
@@ -89,6 +94,11 @@ export function QuotePreviewPage() {
       apiFetch<{ items: Array<{ id: string; target_doc_type: string; status: string; erp_reference: string | null }> }>(
         `/v1/quotes/${id}/writes`,
       ),
+  });
+
+  const { data: link } = useQuery({
+    queryKey: ['quote', id, 'buyer-link'],
+    queryFn: () => apiFetch<{ openUntil: string | null }>(`/v1/quotes/${id}/buyer-link`),
   });
 
   const { data: mail } = useMail();
@@ -173,6 +183,7 @@ export function QuotePreviewPage() {
       const res = await apiFetch<{ token: string }>(`/v1/quotes/${id}/buyer-link`, { method: 'POST' });
       const fullUrl = `${window.location.origin}/q/${res.token}`;
       setBuyerLinkUrl(fullUrl);
+      void qc.invalidateQueries({ queryKey: ['quote', id, 'buyer-link'] });
       try {
         await navigator.clipboard.writeText(fullUrl);
       } catch {
@@ -181,6 +192,18 @@ export function QuotePreviewPage() {
       notify('success', 'Link copied');
     } catch (e) {
       notify('error', e instanceof ApiError ? e.message : 'The link could not be made. Try again.');
+    }
+  };
+
+  const handleWithdrawLink = async () => {
+    try {
+      await apiFetch(`/v1/quotes/${id}/buyer-link`, { method: 'DELETE' });
+      setBuyerLinkUrl(null);
+      notify('success', 'Link withdrawn. The buyer can no longer open or accept it.');
+    } catch (e) {
+      notify('error', e instanceof ApiError ? e.message : 'The link was not withdrawn. Try again.');
+    } finally {
+      void qc.invalidateQueries({ queryKey: ['quote', id, 'buyer-link'] });
     }
   };
 
@@ -253,13 +276,20 @@ export function QuotePreviewPage() {
           This is a draft. It can be sent once it is approved.
         </p>
       )}
-      {buyerLinkUrl && (
-        <p className="mb-4 rounded-lg bg-blue-50 px-4 py-2.5 text-sm">
-          The buyer can open and accept the quote here for 14 days:{' '}
-          <a href={buyerLinkUrl} className="break-all font-medium text-blue-700 underline">
-            {buyerLinkUrl}
-          </a>
-        </p>
+      {link?.openUntil && (
+        <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-blue-50 px-4 py-2.5 text-sm">
+          <p className="min-w-0 flex-1 basis-60">
+            The buyer can open and accept this quote from their link until {new Date(link.openUntil).toLocaleDateString()}.
+            {buyerLinkUrl && (
+              <a href={buyerLinkUrl} className="block break-all font-medium text-blue-700 underline">
+                {buyerLinkUrl}
+              </a>
+            )}
+          </p>
+          <button type="button" className="btn" onClick={() => void handleWithdrawLink()}>
+            Withdraw the link
+          </button>
+        </div>
       )}
 
       {approved && !mailbox && mail?.providers.some((p) => p.configured) && (

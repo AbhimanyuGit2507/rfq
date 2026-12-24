@@ -166,7 +166,10 @@ export class RfqsController {
       const customer = rfq.customer_id
         ? await tx.customer.findUnique({ where: { id: rfq.customer_id }, select: { name: true } })
         : null;
-      return { rfq, quotationId: q?.id ?? null, customerName: customer?.name ?? null };
+      const about = rfq.related_quote_id
+        ? await tx.quotation.findUnique({ where: { id: rfq.related_quote_id }, select: { id: true, quote_number: true } })
+        : null;
+      return { rfq, about, quotationId: q?.id ?? null, customerName: customer?.name ?? null };
     });
 
     let bodyHtml: string | null = null;
@@ -197,6 +200,8 @@ export class RfqsController {
       },
       quote: quoteBundle,
       customerName: res.customerName,
+      /** The earlier quote this email answers. */
+      about: res.about && { quotationId: res.about.id, quoteNumber: res.about.quote_number },
       failureReason:
         res.rfq.status === 'failed'
           ? ((res.rfq.stage_runs.findLast((r) => r.status === 'failed')?.error as { reason?: string } | null)?.reason ?? null)

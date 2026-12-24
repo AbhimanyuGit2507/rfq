@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpStatus, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { sha256Hex } from '../../common/crypto.js';
 import { mintBuyerLink } from './buyer-link.js';
@@ -19,16 +19,40 @@ const RespondSchema = z
     buyerName: z.string().trim().min(1).max(200).optional(),
     note: z.string().trim().max(2000).optional(),
   })
-  .refine((b) => b.action !== 'accept' || b.buyerName, { message: 'Enter your name to accept the quote', path: ['buyerName'] })
-  .refine((b) => b.action !== 'comment' || b.note, { message: 'Write your question first', path: ['note'] });
+  .refine((b) => b.action !== 'accept' || b.buyerName, {
+    message: 'Enter your name to accept the quote',
+    path: ['buyerName'],
+  })
+  .refine((b) => b.action !== 'comment' || b.note, {
+    message: 'Write your question first',
+    path: ['note'],
+  });
 
 /** More than this on one link is someone filling the database, not a conversation. */
 const MAX_RESPONSES_PER_LINK = 30;
+
+/** What someone wrote above the email they answered, cut to a few lines. */
+function newWords(body: string): string {
+  const [above] = body.split(/^(?:On .{5,200} wrote:|-{3,} ?Original Message ?-{3,}|_{10,}|From: .+)$/m);
+  const text = (above ?? body)
+    .split('\n')
+    .filter((l) => !l.startsWith('>'))
+    .join('\n')
+    .trim();
+  return text.length > 400 ? `${text.slice(0, 400).trimEnd()}…` : text;
+}
 
 /** A link shows one version. Once that version is revised its prices are no longer on offer. */
 function assertCurrent(linkVersion: number, currentVersion: number): void {
   if (linkVersion !== currentVersion) {
     throw new AppError('INVALID_TRANSITION', 'This quote has been revised. Ask your supplier for the new link.', HttpStatus.CONFLICT);
+  }
+}
+
+/** A withdrawn link is marked as expired. The time it would have lasted stays on it. */
+function assertOpen(status: string): void {
+  if (status === 'expired') {
+    throw new AppError('NOT_FOUND', 'This link is no longer open. Ask your supplier for a new one.', HttpStatus.NOT_FOUND);
   }
 }
 
@@ -44,10 +68,7 @@ export class BuyerLinksController {
 
   @Post('quotes/:id/buyer-link')
   @RequirePermission('quote:send')
-  async createBuyerLink(
-    @CurrentSession() session: AuthenticatedSession,
-    @Param('id') quotationId: string,
-  ) {
+  async createBuyerLink(@CurrentSession() session: AuthenticatedSession, @Param('id') quotationId: string) {
     const link = await this.tenancy.withTenant(session.tenantId, async (tx) => {
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
@@ -73,6 +94,52 @@ export class BuyerLinksController {
     return { token: link.token, linkId: link.id, expiresAt: link.expiresAt };
   }
 
+  /** Until when a buyer can still accept this quote through a link that was sent out. */
+  @Get('quotes/:id/buyer-link')
+  async openBuyerLink(@CurrentSession() session: AuthenticatedSession, @Param('id') quotationId: string) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const q = await tx.quotation.findUnique({
+        where: { id: quotationId },
+        select: { current_version: true },
+      });
+      const link = await tx.buyerQuoteLink.findFirst({
+        where: {
+          quotation_id: quotationId,
+          version: q?.current_version,
+          status: { in: ['active', 'commented'] },
+          expires_at: { gt: new Date() },
+        },
+        orderBy: { expires_at: 'desc' },
+      });
+      return { openUntil: link?.expires_at ?? null };
+    });
+  }
+
+  /** Withdraws every link to this quote that has not been accepted, also those already emailed. */
+  @Delete('quotes/:id/buyer-link')
+  @RequirePermission('quote:send')
+  async withdrawBuyerLinks(@CurrentSession() session: AuthenticatedSession, @Param('id') quotationId: string) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      // The same lock an acceptance takes, so one of the two is first.
+      await tx.$queryRaw`SELECT 1 FROM public.quotations WHERE id = ${quotationId}::uuid FOR UPDATE`;
+      const { count } = await tx.buyerQuoteLink.updateMany({
+        where: { quotation_id: quotationId, status: { in: ['active', 'commented'] } },
+        data: { status: 'expired' },
+      });
+      if (count > 0) {
+        await this.audit.log(tx, {
+          tenantId: session.tenantId,
+          actorType: 'user',
+          actorId: session.userId,
+          action: 'quote.buyer_link_withdrawn',
+          entity: 'quotation',
+          entityId: quotationId,
+        });
+      }
+      return { withdrawn: count };
+    });
+  }
+
   @Public()
   @Get('buyer-links/:token')
   async viewBuyerLink(@Param('token') token: string) {
@@ -86,6 +153,7 @@ export class BuyerLinksController {
     return this.tenancy.withTenant(route.tenant_id, async (tx) => {
       const link = await tx.buyerQuoteLink.findUnique({ where: { id: route.link_id } });
       if (!link) throw new AppError('NOT_FOUND', 'Link not found', HttpStatus.NOT_FOUND);
+      assertOpen(link.status);
       const q = await tx.quotation.findUnique({ where: { id: link.quotation_id } });
       const v = await tx.quoteVersion.findUnique({
         where: {
@@ -100,7 +168,9 @@ export class BuyerLinksController {
       if (!q || !v) throw new AppError('NOT_FOUND', 'Quote not found', HttpStatus.NOT_FOUND);
       assertCurrent(link.version, q.current_version);
 
-      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: route.tenant_id } });
+      const settings = await tx.tenantSettings.findUnique({
+        where: { tenant_id: route.tenant_id },
+      });
       const branding = (settings?.branding ?? {}) as Record<string, string | undefined>;
       const rfq = q.rfq_id ? await tx.rfq.findUnique({ where: { id: q.rfq_id }, select: { owner_user_id: true } }) : null;
       // With no owner, the contact is whoever finished the quote.
@@ -157,10 +227,7 @@ export class BuyerLinksController {
 
   @Public()
   @Post('buyer-links/:token/respond')
-  async respondBuyerLink(
-    @Param('token') token: string,
-    @Body(new ZodValidationPipe(RespondSchema)) body: z.infer<typeof RespondSchema>,
-  ) {
+  async respondBuyerLink(@Param('token') token: string, @Body(new ZodValidationPipe(RespondSchema)) body: z.infer<typeof RespondSchema>) {
     const tokenHash = sha256Hex(token);
     const routes = await this.platform.getPrismaClient().$queryRaw<
       Array<{ tenant_id: string; link_id: string }>
@@ -174,23 +241,38 @@ export class BuyerLinksController {
       if (link.expires_at.getTime() < Date.now()) {
         throw new AppError('NOT_FOUND', 'Buyer quote link expired', HttpStatus.NOT_FOUND);
       }
-      if (link.status === 'accepted') {
-        throw new AppError('INVALID_TRANSITION', 'Quote link has already been accepted', HttpStatus.CONFLICT);
-      }
-      // Locked so a revision cannot start between this check and the acceptance.
+      // Locked so that a revision, a withdrawal or a second press of the button waits for this one.
       const [q] = await tx.$queryRaw<
-        Array<{ current_version: number; quote_number: string; owner_user_id: string | null; rfq_id: string | null; outcome: string | null }>
+        Array<{
+          current_version: number;
+          quote_number: string;
+          owner_user_id: string | null;
+          rfq_id: string | null;
+          outcome: string | null;
+        }>
       >`
         SELECT current_version, quote_number, owner_user_id, rfq_id, outcome FROM public.quotations
         WHERE id = ${link.quotation_id}::uuid FOR UPDATE`;
       if (!q) throw new AppError('NOT_FOUND', 'Quote not found', HttpStatus.NOT_FOUND);
+      const { status } = await tx.buyerQuoteLink.findUniqueOrThrow({
+        where: { id: link.id },
+        select: { status: true },
+      });
+      assertOpen(status);
+      if (status === 'accepted') {
+        throw new AppError('INVALID_TRANSITION', 'Quote link has already been accepted', HttpStatus.CONFLICT);
+      }
       assertCurrent(link.version, q.current_version);
       if (body.action === 'accept' && q.outcome === 'lost') {
         throw new AppError('INVALID_TRANSITION', 'This quote has been closed. Ask your supplier for an updated one.', HttpStatus.CONFLICT);
       }
       const version = await tx.quoteVersion.findUnique({
         where: {
-          tenant_id_quotation_id_version: { tenant_id: route.tenant_id, quotation_id: link.quotation_id, version: link.version },
+          tenant_id_quotation_id_version: {
+            tenant_id: route.tenant_id,
+            quotation_id: link.quotation_id,
+            version: link.version,
+          },
         },
         select: { header: true, submitted_by: true },
       });
@@ -270,15 +352,39 @@ export class BuyerLinksController {
         orderBy: { created_at: 'desc' },
         take: 50,
       });
+      const emails = await tx.rfq.findMany({
+        where: {
+          related_quote_id: quotationId,
+          OR: [{ failure_code: null }, { failure_code: { notIn: ['duplicate', 'auto_reply'] } }],
+        },
+        select: {
+          id: true,
+          received_at: true,
+          message: { select: { sender_name: true, sender_address: true, body_text: true } },
+        },
+        orderBy: { received_at: 'desc' },
+        take: 50,
+      });
+      const byEmail = emails.map((e) => ({
+        id: e.id,
+        rfqId: e.id,
+        action: 'email',
+        version: null,
+        buyerName: e.message.sender_name || e.message.sender_address,
+        note: newWords(e.message.body_text),
+        createdAt: e.received_at,
+      }));
+      const byLink = items.map((r) => ({
+        id: r.id,
+        rfqId: null,
+        action: r.action,
+        version: r.version,
+        buyerName: r.buyer_name,
+        note: r.note,
+        createdAt: r.created_at,
+      }));
       return {
-        items: items.map((r) => ({
-          id: r.id,
-          action: r.action,
-          version: r.version,
-          buyerName: r.buyer_name,
-          note: r.note,
-          createdAt: r.created_at,
-        })),
+        items: [...byEmail, ...byLink].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
       };
     });
   }

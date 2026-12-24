@@ -15,6 +15,7 @@ import {
   SubstitutesDialog,
   SuppliersDialog,
 } from './workbench/dialogs';
+import { GoesWith } from './workbench/GoesWith';
 import { type LineActions, OpenLine } from './workbench/OpenLine';
 import type { PriceMemory } from './workbench/PriceHint';
 import { SettledLine } from './workbench/SettledLine';
@@ -302,12 +303,22 @@ export function WorkbenchPage() {
         </div>
       )}
 
+      {data.about && (
+        <p className="bg-amber-200 px-5 py-2 text-sm">
+          This email is about quote{' '}
+          <Link to={`/quote/${data.about.quotationId}/preview`} className="font-semibold underline">
+            {data.about.quoteNumber}
+          </Link>
+          . To change that quote, open it and choose “Change this quote”.
+        </p>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col overflow-auto lg:grid lg:grid-cols-[minmax(17rem,0.55fr)_minmax(0,1.45fr)] lg:overflow-hidden xl:grid-cols-[minmax(20rem,0.6fr)_minmax(0,1.4fr)]">
-        <div className="border-b border-slate-200 lg:flex lg:min-h-0 lg:flex-col lg:border-b-0 lg:border-r [&>section]:max-h-72 lg:[&>section]:max-h-none lg:[&>section]:flex-1">
+        <div className="shrink-0 border-b border-slate-200 lg:flex lg:shrink lg:min-h-0 lg:flex-col lg:border-b-0 lg:border-r [&>section]:max-h-72 lg:[&>section]:max-h-none lg:[&>section]:flex-1">
           <SourcePane rfq={rfq} lines={version?.lines ?? []} selectedId={selectedId} openIds={openIds} onSelect={setSelectedId} />
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-col">
+        <div className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:shrink">
           <div className="min-h-0 flex-1 bg-slate-50 px-4 py-4 lg:overflow-auto">
             {!quote || !version ? (
               <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={readAgain} />
@@ -403,6 +414,14 @@ export function WorkbenchPage() {
                     </ul>
                   )}
                 </section>
+                {!frozen && settled.length > 0 && (
+                  <GoesWith
+                    quotationId={quote.quotation.id}
+                    rowVersion={version.row_version}
+                    disabled={busy}
+                    onAdd={(i) => void change(() => send('/lines', 'POST', { catalogItemId: i.id, qty: '1', uom: i.baseUom }), `${i.sku} added. Set its quantity.`)}
+                  />
+                )}
               </>
             )}
           </div>

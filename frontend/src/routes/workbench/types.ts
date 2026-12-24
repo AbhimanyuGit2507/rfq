@@ -19,6 +19,7 @@ export interface QuoteLine {
   requested_uom: string | null;
   qty: string;
   uom: string;
+  base_qty: string;
   unit_price: string;
   price_source: string;
   price_explanation: string | null;
@@ -60,6 +61,8 @@ export interface QuoteVersion {
 export interface RfqDetail {
   customerName: string | null;
   failureReason: string | null;
+  /** The earlier quote this email answers. */
+  about: { quotationId: string; quoteNumber: string } | null;
   rfq: {
     id: string;
     status: string;

@@ -1,3 +1,4 @@
+import { guessColumns } from './guess-columns.js';
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { loadDefaultPack } from '@cd/vertical-packs';
@@ -106,22 +107,7 @@ export class CatalogService {
     const fileKey = `imports/${params.tenantId}/${crypto.randomUUID()}.csv`;
     await this.storage.putObject(fileKey, params.csvText, 'text/csv');
 
-    const proposedMapping: Record<string, string | null> = {};
-    const find = (re: RegExp) => headers.find((h) => re.test(h.toLowerCase())) ?? null;
-    proposedMapping.sku = find(/^sku$|part.*no|item.*code/);
-    proposedMapping.erp_item_id = find(/erp.*id|item.*id/) ?? proposedMapping.sku;
-    proposedMapping.mpn = find(/mpn|mfr.*part/);
-    proposedMapping.upc = find(/upc|barcode/);
-    proposedMapping.name = find(/^(name|title|desc|description)$|item.*name/) ?? find(/title|desc/);
-    proposedMapping.description = find(/description|long.*desc/) ?? proposedMapping.name;
-    proposedMapping.category = find(/category|cat/);
-    proposedMapping.brand = find(/brand|mfr|manufacturer/);
-    proposedMapping.base_uom = find(/^(base.*uom|uom|u\/?m|units?( of measure)?)$/) ?? find(/uom|unit(?!.*(price|cost))/);
-    proposedMapping.list_price = find(/list.*price|price/);
-    proposedMapping.standard_cost = find(/cost|std.*cost/);
-    proposedMapping.qty_available = find(/avail|qty.*avail|stock/);
-    proposedMapping.uom_2 = find(/uom_2|pack.*uom/);
-    proposedMapping.factor_2 = find(/factor_2|pack.*qty/);
+    const proposedMapping = guessColumns(headers);
 
     const imp = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       return tx.catalogImport.create({

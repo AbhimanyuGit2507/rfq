@@ -36,6 +36,9 @@ export function SettledLine({
   }, [selected]);
 
   const asked = line.requested_uom && line.requested_uom.toUpperCase() !== line.uom.toUpperCase();
+  // Stock is kept in the item's own unit; said here in the unit the line is sold in.
+  const perUnit = Number(line.base_qty) / Number(line.qty) || 1;
+  const stock = line.stock_available === null ? null : Math.floor(Number(line.stock_available) / perUnit);
   const notes = issues.filter((i) => i.severity !== 'info');
 
   return (
@@ -61,6 +64,9 @@ export function SettledLine({
             <div className="text-xs text-slate-500">
               from {formatQty(line.requested_qty)} {line.requested_uom!.toUpperCase()}
             </div>
+          )}
+          {stock !== null && (
+            <div className={`text-xs ${stock < Number(line.qty) ? 'text-amber-700' : 'text-slate-500'}`}>{formatQty(String(stock))} in stock</div>
           )}
         </div>
         <div className="col-start-2 sm:col-start-auto sm:text-right">
@@ -132,7 +138,7 @@ export function SettledLine({
                 {formatUnitPrice(line.unit_price)}, {priceSource(line.price_source)}
               </dd>
               <dt className="text-slate-500">In stock</dt>
-              <dd>{line.stock_available === null ? 'Not known' : formatQty(line.stock_available)}</dd>
+              <dd>{stock === null ? 'Not known' : `${formatQty(String(stock))} ${line.uom.toUpperCase()}`}</dd>
             </dl>
             {!frozen && (
               <div className="-ml-3 mt-2 flex flex-wrap">

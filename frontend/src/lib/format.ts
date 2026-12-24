@@ -46,7 +46,7 @@ export function formatPct(marginDecimal: string | number | null | undefined): st
 
 export function formatRelativeAge(isoDate: string): string {
   const diffMs = Date.now() - Date.parse(isoDate);
-  const mins = Math.max(0, Math.floor(diffMs / 60_000));
+  const mins = Math.max(1, Math.floor(diffMs / 60_000));
   if (mins < 60) return `${mins}m`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h`;
