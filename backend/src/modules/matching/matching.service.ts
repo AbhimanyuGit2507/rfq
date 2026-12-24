@@ -10,7 +10,9 @@ import { normId } from '../catalog/normalise.js';
 import { RerankOutput } from '../llm/llm.types.js';
 import { LlmService } from '../llm/llm.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
-import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { AtMost } from '../../common/turns.js';
+import { QUEUES } from '../understanding/pipeline.constants.js';
+import { inTurn } from '../understanding/turns.js';
 import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, openQuestions } from './decision.js';
 import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, withMaker } from './match-inputs.js';
 
@@ -47,12 +49,14 @@ function toCandidate(
   };
 }
 
-/** Lines searched in one transaction, and how many of those run side by side. */
+/** Lines searched in one transaction, and how many of those one worker runs side by side: each keeps a database processor busy. */
 const SEARCH_LINES = 10;
 const SEARCHES_AT_ONCE = 4;
 
 /** Keeps one review request at a few thousand tokens. */
 const REVIEW_LINES = 4;
+/** Review requests one worker has out at the model at a time. */
+const REVIEWS_AT_ONCE = 16;
 const REVIEW_CANDIDATES = 10;
 
 /** An item's facts without the note of where each came from. */
@@ -70,6 +74,9 @@ export interface RequestToMatch {
 
 @Injectable()
 export class MatchingService {
+  private readonly searches = new AtMost(SEARCHES_AT_ONCE);
+  private readonly reviews = new AtMost(REVIEWS_AT_ONCE);
+
   constructor(
     private readonly tenancy: TenancyService,
     private readonly catalog: CatalogService,
@@ -135,13 +142,13 @@ export class MatchingService {
       await this.ordersQueue.add(
         'orders.compare',
         { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `orders:${params.tenantId}:${params.rfqId}` },
+        await inTurn(this.tenancy, params.tenantId, `orders:${params.tenantId}:${params.rfqId}`, { rfqId: params.rfqId }),
       );
     } else {
       await this.priceQueue.add(
         'price.draft',
         { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `price:${params.tenantId}:${params.rfqId}` },
+        await inTurn(this.tenancy, params.tenantId, `price:${params.tenantId}:${params.rfqId}`, { rfqId: params.rfqId }),
       );
     }
   }
@@ -309,20 +316,17 @@ export class MatchingService {
     };
     // A long list on a large catalog takes a while, so no one database transaction covers all of it.
     const starts = Array.from({ length: Math.ceil(rfq.lines.length / SEARCH_LINES) }, (_, i) => i * SEARCH_LINES);
-    const worker = async () => {
-      for (let from = starts.shift(); from !== undefined; from = starts.shift()) {
-        const at = from;
-        await this.tenancy.withTenant(params.tenantId, (tx) => findItems(tx, at), { timeoutMs: 60_000 });
-      }
-    };
-    await Promise.all(Array.from({ length: SEARCHES_AT_ONCE }, worker));
+    await Promise.all(
+      starts.map((from) =>
+        this.searches.run(() => this.tenancy.withTenant(params.tenantId, (tx) => findItems(tx, from), { timeoutMs: 60_000 })),
+      ),
+    );
 
     // Stage 4: the model orders the best of what search found and may raise doubts (§14.4). The best come
     // first, so an item that could be chosen is always among them.
     // It cannot select an item: a match is always decided by decideFromSearch.
     const toReview = pending.filter((p) => !p.decided && p.candidates.length > 0);
-    for (let i = 0; i < toReview.length; i += REVIEW_LINES) {
-      const batch = toReview.slice(i, i + REVIEW_LINES);
+    const review = async (batch: Pending[]) => {
       try {
         const { output } = await this.llm.run<RerankOutput>(
           'rerank',
@@ -356,7 +360,9 @@ export class MatchingService {
         // The decision below needs no model. The order of suggestions and any doubt the model had are lost.
         logJson('warn', 'Suggestions were not reviewed by the model', { rfqId: rfq.id, lines: batch.length, err: (err as Error).message });
       }
-    }
+    };
+    const batches = Array.from({ length: Math.ceil(toReview.length / REVIEW_LINES) }, (_, i) => toReview.slice(i * REVIEW_LINES, (i + 1) * REVIEW_LINES));
+    await Promise.all(batches.map((batch) => this.reviews.run(() => review(batch))));
 
     const finalResults: MatchResult[] = pending.map((p) => {
       const d = p.decided ?? decideFromSearch(p.candidates, undefined, p.sameWording);
@@ -406,49 +412,53 @@ export class MatchingService {
       ((matchRun?.output ?? []) as unknown as MatchResult[]).map((m) => [m.lineNo, m.chosen?.catalogItemId ?? null]),
     );
 
-    for (const line of params.lines) {
+    const learned = params.lines.flatMap((line) => {
       const asked = line.rfq_line_id ? rfqLines.get(line.rfq_line_id) : undefined;
       const itemId = line.catalog_item_id;
-      if (!asked || !itemId) continue;
+      if (!asked || !itemId) return [];
       // An approved substitution is a one-off. Remembering it would turn it into the default.
-      if (hasConflict(line.match_evidence as Evidence[] | null)) continue;
+      if (hasConflict(line.match_evidence as Evidence[] | null)) return [];
+      const partNumber = asked.part_number_raw ?? '';
+      return [{ asked, itemId, rawNorm: aliasKey(asked, pack), partNumber, pnNorm: partNumber ? normId(partNumber) : '' }];
+    });
 
-      const rawNorm = aliasKey(asked, pack);
+    // Two approvals at the same moment may be about the same items. Both save in the same order, so
+    // neither can hold what the other one needs next.
+    const inOrder = (key: 'rawNorm' | 'pnNorm') =>
+      learned.filter((l) => l[key]).sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : a.asked.line_no - b.asked.line_no));
+
+    for (const { itemId, pnNorm, partNumber } of inOrder('pnNorm')) {
+      await tx.$executeRaw`
+        INSERT INTO public.customer_part_numbers
+          (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id)
+        VALUES
+          (${params.tenantId}::uuid, ${params.customerId}::uuid, ${pnNorm}, ${partNumber}, ${itemId}::uuid)
+        ON CONFLICT (tenant_id, customer_id, part_number_norm)
+        DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id
+      `;
+    }
+
+    for (const { asked, itemId, rawNorm } of inOrder('rawNorm')) {
       const pickedByRep = drafted.get(asked.line_no) !== itemId;
-      if (rawNorm) {
-        await tx.$executeRaw`
-          INSERT INTO public.sku_aliases
-            (tenant_id, customer_id, raw_text_norm, catalog_item_id, source, confidence, confirmations, usage_count, verified_by, status, last_used_at)
-          VALUES
-            (${params.tenantId}::uuid, ${params.customerId}::uuid, ${rawNorm}, ${itemId}::uuid,
-             ${pickedByRep ? 'REP_CORRECTION' : 'REP_ACCEPT'}, ${pickedByRep ? 0.97 : 0.95}, 1, 1, ${params.userId}::uuid, 'active', now())
-          ON CONFLICT (tenant_id, customer_id, raw_text_norm)
-          DO UPDATE SET
-            confirmations = CASE WHEN public.sku_aliases.catalog_item_id = EXCLUDED.catalog_item_id
-                                 THEN public.sku_aliases.confirmations + 1 ELSE 1 END,
-            catalog_item_id = EXCLUDED.catalog_item_id,
-            source = EXCLUDED.source,
-            confidence = EXCLUDED.confidence,
-            usage_count = public.sku_aliases.usage_count + 1,
-            verified_by = EXCLUDED.verified_by,
-            status = 'active',
-            last_used_at = now(),
-            updated_at = now()
-        `;
-      }
-
-      const pnNorm = asked.part_number_raw ? normId(asked.part_number_raw) : '';
-      if (pnNorm) {
-        await tx.$executeRaw`
-          INSERT INTO public.customer_part_numbers
-            (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id)
-          VALUES
-            (${params.tenantId}::uuid, ${params.customerId}::uuid, ${pnNorm}, ${asked.part_number_raw}, ${itemId}::uuid)
-          ON CONFLICT (tenant_id, customer_id, part_number_norm)
-          DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id
-        `;
-      }
-      if (!rawNorm) continue;
+      await tx.$executeRaw`
+        INSERT INTO public.sku_aliases
+          (tenant_id, customer_id, raw_text_norm, catalog_item_id, source, confidence, confirmations, usage_count, verified_by, status, last_used_at)
+        VALUES
+          (${params.tenantId}::uuid, ${params.customerId}::uuid, ${rawNorm}, ${itemId}::uuid,
+           ${pickedByRep ? 'REP_CORRECTION' : 'REP_ACCEPT'}, ${pickedByRep ? 0.97 : 0.95}, 1, 1, ${params.userId}::uuid, 'active', now())
+        ON CONFLICT (tenant_id, customer_id, raw_text_norm)
+        DO UPDATE SET
+          confirmations = CASE WHEN public.sku_aliases.catalog_item_id = EXCLUDED.catalog_item_id
+                               THEN public.sku_aliases.confirmations + 1 ELSE 1 END,
+          catalog_item_id = EXCLUDED.catalog_item_id,
+          source = EXCLUDED.source,
+          confidence = EXCLUDED.confidence,
+          usage_count = public.sku_aliases.usage_count + 1,
+          verified_by = EXCLUDED.verified_by,
+          status = 'active',
+          last_used_at = now(),
+          updated_at = now()
+      `;
 
       // Tenant-wide promotion check (§14.6): if >= 2 distinct customers map same rawNorm -> same item
       const distinctCusts = await tx.skuAlias.findMany({

@@ -83,6 +83,7 @@ async function extract(opts: {
     message: { body_text: opts.body, subject: 'RFQ', sender_name: 'Sam', sender_address: 'sam@buyer.test' },
   };
   const tx = {
+    $queryRaw: async () => [{ older: 0 }],
     rfq: {
       findUnique: async () => rfq,
       count: async () => opts.siblings ?? 1,
@@ -319,6 +320,7 @@ describe('what a model repeats under the wrong name', () => {
 describe('resuming after the next job could not be queued', () => {
   function svc(stage: string, added: string[]) {
     const tx = {
+      $queryRaw: async () => [{ older: 0 }],
       rfq: {
         findUnique: async () => ({ id: RFQ, stage, intent: 'NEW_RFQ', status: 'received', message: { attachments: [] } }),
         findMany: async () => [{ id: RFQ, stage, intent: 'NEW_RFQ', status: 'received' }],

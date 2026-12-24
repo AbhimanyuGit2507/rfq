@@ -24,7 +24,8 @@ import { withoutQuantity } from '../matching/match-inputs.js';
 import { checkChanges } from './buyer-changes.js';
 import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';
-import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
+import { QUEUES } from './pipeline.constants.js';
+import { inTurn } from './turns.js';
 import { FinalError } from './final-error.js';
 import { SidecarClient } from './sidecar.client.js';
 import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
@@ -248,7 +249,7 @@ export class UnderstandingService {
     await this.understandQueue.add(
       'understand.parse',
       { tenantId, entityId: rfqId, requestId },
-      { ...DEFAULT_JOB_OPTS, jobId: `parse:${tenantId}:${rfqId}` },
+      await inTurn(this.tenancy, tenantId, `parse:${tenantId}:${rfqId}`, { rfqId }),
     );
   }
 
@@ -256,7 +257,7 @@ export class UnderstandingService {
     await this.understandQueue.add(
       'understand.extract',
       { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-      { ...DEFAULT_JOB_OPTS, jobId: `extract:${params.tenantId}:${params.rfqId}` },
+      await inTurn(this.tenancy, params.tenantId, `extract:${params.tenantId}:${params.rfqId}`, { rfqId: params.rfqId }),
     );
   }
 
@@ -264,7 +265,7 @@ export class UnderstandingService {
     await this.customersQueue.add(
       'customers.resolve',
       { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-      { ...DEFAULT_JOB_OPTS, jobId: `cust:${params.tenantId}:${params.rfqId}` },
+      await inTurn(this.tenancy, params.tenantId, `cust:${params.tenantId}:${params.rfqId}`, { rfqId: params.rfqId }),
     );
   }
 

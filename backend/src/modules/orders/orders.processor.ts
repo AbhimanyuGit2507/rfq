@@ -2,9 +2,10 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { AT_ONCE } from '../understanding/turns.js';
 import { OrdersService } from './orders.service.js';
 
-@Processor(QUEUES.ORDERS)
+@Processor(QUEUES.ORDERS, { concurrency: AT_ONCE.QUICK })
 export class OrdersProcessor extends WorkerHost {
   constructor(private readonly orders: OrdersService) {
     super();

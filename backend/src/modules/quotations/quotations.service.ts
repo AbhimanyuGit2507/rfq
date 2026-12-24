@@ -31,6 +31,7 @@ import { QuotePricingService, RecomputeLineInput } from '../pricing/quote-pricin
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { inTurn } from '../understanding/turns.js';
 import { askedItem, type BuyerChange } from '../understanding/buyer-changes.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 
@@ -191,11 +192,11 @@ export class QuotationsService {
       };
     });
 
-    const checkRules = () =>
+    const checkRules = async () =>
       this.rulesQueue.add(
         'rules.check',
         { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `rules:${params.tenantId}:${params.rfqId}` },
+        await inTurn(this.tenancy, params.tenantId, `rules:${params.tenantId}:${params.rfqId}`, { rfqId: params.rfqId }),
       );
     if (pre === 'saved') await checkRules();
     if (!pre || pre === 'saved') return null;

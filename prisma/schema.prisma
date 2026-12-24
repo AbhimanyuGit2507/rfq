@@ -176,6 +176,7 @@ model Rfq {
 
   @@unique([tenant_id, id])
   @@index([tenant_id, status, received_at(sort: Desc)])
+  @@index([tenant_id, message_id], map: "rfqs_message")
   @@map("rfqs")
 }
 
