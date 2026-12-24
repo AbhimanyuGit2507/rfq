@@ -23,7 +23,7 @@ export interface PriceRuleInput {
   priority: number;
   effectiveFrom: string | null;
   effectiveTo: string | null;
-  source: 'ADMIN' | 'ERP_IMPORT';
+  source: 'ADMIN' | 'ERP_IMPORT' | 'FILE_IMPORT';
   createdAt?: string;
 }
 
@@ -292,12 +292,12 @@ export function resolvePrice(
     if (hitLevel) return hitLevel;
   }
 
-  // 5. Local rule, tenant default (ADMIN rules with customer_id NULL)
+  // 5. Local rule, tenant default (rules made here or read from a file, with customer_id NULL)
   const hit5 = tryBucket(
     activeRules.filter(
       (r) =>
         r.customerId === null &&
-        r.source === 'ADMIN' &&
+        r.source !== 'ERP_IMPORT' &&
         (r.catalogItemId === item.catalogItemId ||
           (r.categoryCode !== null && r.categoryCode === item.categoryCode) ||
           (!r.catalogItemId && !r.categoryCode)),

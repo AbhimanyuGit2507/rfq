@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { Evidence, MatchCandidate, MatchResult } from '@cd/contracts';
-import type { Rfq, RfqLine } from '@prisma/client';
+import type { RfqLine } from '@prisma/client';
 import { loadDefaultPack, LoadedVerticalPack } from '@cd/vertical-packs';
 import { CatalogSearchRow, CatalogService } from '../catalog/catalog.service.js';
 import { normId } from '../catalog/normalise.js';
@@ -59,6 +59,13 @@ const REVIEW_CANDIDATES = 10;
 function withoutSource(specs: unknown): Record<string, unknown> {
   const { _src, ...facts } = (specs ?? {}) as Record<string, unknown>;
   return facts;
+}
+
+/** A request as the search needs it. One that was never stored has no id. */
+export interface RequestToMatch {
+  id?: string;
+  customer_id: string | null;
+  lines: Array<Pick<RfqLine, 'line_no' | 'raw_text' | 'description_raw' | 'part_number_raw' | 'attributes' | 'uom_raw'> & { qty: { toString(): string } | null }>;
 }
 
 @Injectable()
@@ -133,7 +140,7 @@ export class MatchingService {
   /** What each line of a request would match, without saving anything. */
   async proposeMatches(params: {
     tenantId: string;
-    rfq: Rfq & { lines: RfqLine[] };
+    rfq: RequestToMatch;
     packId: string;
     useWording: boolean;
   }): Promise<MatchResult[]> {

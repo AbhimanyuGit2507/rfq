@@ -14,6 +14,26 @@ const ReplaySchema = z.object({
   useWording: z.boolean().default(false),
 });
 
+/** Read from a file by /v1/lists, a few at a time. */
+const PastQuotesSchema = z.object({
+  lines: z
+    .array(
+      z.object({
+        row: z.number().int(),
+        quote: z.string().max(200).nullable(),
+        customer: z.string().max(300).nullable(),
+        asked: z.string().min(1).max(2_000),
+        partNumber: z.string().max(200).nullable(),
+        qty: z.string().regex(/^\d+(\.\d+)?$/).nullable(),
+        uom: z.string().max(50).nullable(),
+        item: z.string().min(1).max(200),
+        price: z.string().regex(/^\d+(\.\d+)?$/).nullable(),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+
 @Controller('v1/reports')
 export class ReportsController {
   constructor(
@@ -25,6 +45,12 @@ export class ReportsController {
   @RequirePermission('audit:view')
   async replay(@CurrentSession() session: AuthenticatedSession, @Body(new ZodValidationPipe(ReplaySchema)) body: z.infer<typeof ReplaySchema>) {
     return this.replays.run(session.tenantId, body);
+  }
+
+  @Post('past-quotes')
+  @RequirePermission('audit:view')
+  async pastQuotes(@CurrentSession() session: AuthenticatedSession, @Body(new ZodValidationPipe(PastQuotesSchema)) body: z.infer<typeof PastQuotesSchema>) {
+    return { lines: await this.replays.pastQuotes(session.tenantId, body.lines) };
   }
 
   @Get(':name')

@@ -80,7 +80,7 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
     largeJsonBody(INBOUND_MAIL_BODY_LIMIT, (req) => Boolean(req.headers['x-webhook-signature'])),
   );
   app.use(
-    '/v1/catalog/imports',
+    ['/v1/catalog/imports', '/v1/lists'],
     largeJsonBody(CATALOG_IMPORT_BODY_LIMIT, (req) => Boolean((req.cookies as Record<string, string>)?.cd_session)),
   );
   // A body read above is marked as read, so these leave it alone.

@@ -44,7 +44,7 @@ async function tradeOf(tx: TenantTx): Promise<string> {
   return (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? 'fasteners';
 }
 
-function parseCsvLines(raw: string): string[][] {
+export function parseCsvLines(raw: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';

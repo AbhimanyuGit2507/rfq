@@ -26,6 +26,8 @@ import { CopilotController } from './modules/copilot/copilot.controller.js';
 import { CopilotService } from './modules/copilot/copilot.service.js';
 import { CustomersController } from './modules/customers/customers.controller.js';
 import { CustomersProcessor } from './modules/customers/customers.processor.js';
+import { ListsController } from './modules/lists/lists.controller.js';
+import { ListsService } from './modules/lists/lists.service.js';
 import { CustomersService } from './modules/customers/customers.service.js';
 import { ErpController } from './modules/erp/erp.controller.js';
 import { ErpSyncProcessor } from './modules/erp/erp-sync.processor.js';
@@ -129,6 +131,7 @@ const workerProviders =
     ChannelsController,
     CatalogController,
     CustomersController,
+    ListsController,
     AliasesController,
     PriceRulesController,
     QuotationsController,
@@ -161,6 +164,7 @@ const workerProviders =
     IntakeService,
     UnderstandingService,
     CustomersService,
+    ListsService,
     EmbeddingService,
     CatalogService,
     MatchingService,
