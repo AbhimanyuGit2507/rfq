@@ -2,9 +2,10 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { AT_ONCE } from '../understanding/turns.js';
 import { QuotationsService } from './quotations.service.js';
 
-@Processor(QUEUES.PRICE)
+@Processor(QUEUES.PRICE, { concurrency: AT_ONCE.QUICK })
 export class PriceProcessor extends WorkerHost {
   constructor(private readonly quotations: QuotationsService) {
     super();
@@ -25,7 +26,7 @@ export class PriceProcessor extends WorkerHost {
   }
 }
 
-@Processor(QUEUES.RULES)
+@Processor(QUEUES.RULES, { concurrency: AT_ONCE.QUICK })
 export class RulesProcessor extends WorkerHost {
   constructor(private readonly quotations: QuotationsService) {
     super();

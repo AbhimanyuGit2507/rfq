@@ -1,7 +1,26 @@
 import React, { Suspense, useCallback, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { ChevronDown, LogOut, Menu, Search, X } from 'lucide-react';
+import { NavLink, Outlet } from 'react-router-dom';
+import {
+  Activity,
+  BookA,
+  Boxes,
+  Building2,
+  CalendarClock,
+  ChartColumn,
+  Inbox,
+  ListChecks,
+  ListTodo,
+  LogOut,
+  Menu,
+  PackageCheck,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Tags,
+  Truck,
+  X,
+} from 'lucide-react';
 import { apiFetch, setCsrfToken } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { DeletionNotice } from '../routes/WorkspaceData';
@@ -12,58 +31,48 @@ import { SearchPalette } from './SearchPalette';
 interface NavItem {
   to: string;
   label: string;
+  icon: React.ComponentType<{ className?: string }>;
   show: boolean;
   count?: number;
 }
 
-function NavList({ items, onNavigate }: { items: NavItem[]; onNavigate: () => void }) {
-  return (
-    <ul className="space-y-px">
-      {items.map((item) => (
-        <li key={item.to}>
-          <NavLink
-            to={item.to}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              `flex items-center justify-between rounded-lg px-3 py-1.5 text-sm ${
-                isActive ? 'bg-white font-semibold text-blue-700' : 'text-slate-700 hover:bg-slate-200/70'
-              }`
-            }
-          >
-            {item.label}
-            {Boolean(item.count) && (
-              <span className="min-w-6 rounded-md bg-amber-300 px-1.5 text-center text-xs font-semibold text-slate-900 tabular-nums">
-                {item.count}
-              </span>
-            )}
-          </NavLink>
-        </li>
-      ))}
-    </ul>
-  );
+interface NavGroup {
+  /** The first group, the day's work, needs no name. */
+  title?: string;
+  items: NavItem[];
 }
 
-/** The daily screens stay in view; everything else is one click further. */
-function Nav({ main, more, onNavigate }: { main: NavItem[]; more: NavItem[]; onNavigate: () => void }) {
-  const { pathname } = useLocation();
-  const inMore = more.some((i) => pathname.startsWith(i.to));
-  const [open, setOpen] = useState(false);
-  const waiting = more.reduce((n, i) => n + (i.count ?? 0), 0);
-  const expanded = open || inMore;
-
+function Nav({ groups, onNavigate }: { groups: NavGroup[]; onNavigate: () => void }) {
   return (
-    <nav className="flex-1 overflow-y-auto px-2 py-2" aria-label="Main">
-      <NavList items={main.filter((i) => i.show)} onNavigate={onNavigate} />
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setOpen(!expanded)}
-        className="mt-4 flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-200/70"
-      >
-        <span>More{!expanded && waiting > 0 ? ` (${waiting})` : ''}</span>
-        <ChevronDown className={`h-4 w-4 ${expanded ? 'rotate-180' : ''}`} />
-      </button>
-      {expanded && <NavList items={more.filter((i) => i.show)} onNavigate={onNavigate} />}
+    <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-3" aria-label="Main">
+      {groups.map(({ title, items }) => (
+        <div key={title ?? 'work'}>
+          {title && <h2 className="px-2.5 pb-1 text-xs text-blue-300">{title}</h2>}
+          <ul className="space-y-0.5">
+            {items.map(({ to, label, icon: Icon, count }) => (
+              <li key={to}>
+                <NavLink
+                  to={to}
+                  onClick={onNavigate}
+                  className={({ isActive }) =>
+                    `flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 ${
+                      isActive ? 'bg-blue-700 font-semibold text-white' : 'text-blue-100 hover:bg-blue-800 hover:text-white'
+                    }`
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{label}</span>
+                  {Boolean(count) && (
+                    <span className="ml-auto min-w-6 rounded-md bg-amber-300 px-1.5 text-center text-xs font-semibold text-slate-900 tabular-nums">
+                      {count}
+                    </span>
+                  )}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </nav>
   );
 }
@@ -96,31 +105,51 @@ export function AppShell() {
     staleTime: 15_000,
   });
 
-  const main: NavItem[] = [
-    { to: '/today', label: 'Today', show: true },
-    { to: '/inbox', label: 'Requests', show: true },
-    { to: '/approvals', label: 'Approvals', show: can('quote:approve_exceptions'), count: approvalQueue?.items.length },
+  const groups: NavGroup[] = [
     {
-      to: '/orders',
-      label: 'Orders',
-      show: true,
-      count: orderQueue?.items.filter((o) => o.status === 'pending_review').length,
+      items: [
+        { to: '/today', label: 'Today', icon: ListTodo, show: true },
+        { to: '/inbox', label: 'Requests', icon: Inbox, show: true },
+        {
+          to: '/approvals',
+          label: 'Approvals',
+          icon: ShieldCheck,
+          show: can('quote:approve_exceptions'),
+          count: approvalQueue?.items.length,
+        },
+        {
+          to: '/orders',
+          label: 'Orders',
+          icon: PackageCheck,
+          show: true,
+          count: orderQueue?.items.filter((o) => o.status === 'pending_review').length,
+        },
+        { to: '/followups', label: 'Follow-ups', icon: CalendarClock, show: true },
+      ],
     },
-    { to: '/customers', label: 'Customers', show: true },
-    { to: '/catalog', label: 'Catalog', show: true },
-  ];
-  const more: NavItem[] = [
-    { to: '/followups', label: 'Follow-ups', show: true },
-    { to: '/sourcing', label: 'Supplier quotes', show: true },
-    { to: '/aliases', label: 'Remembered wording', show: can('aliases:manage') || can('aliases:suggest') },
-    { to: '/email', label: 'Your account', show: true },
-    { to: '/price-rules', label: 'Price rules', show: can('rules:manage') },
-    { to: '/reports', label: 'Reports', show: can('audit:view') },
-    { to: '/onboarding', label: 'Setup', show: can('admin:users') },
-    { to: '/settings', label: 'Settings', show: can('thresholds:manage') || can('admin:users') },
-    { to: '/admin', label: 'System', show: can('audit:view') || can('admin:replay') },
-  ];
-  const screens = [...main, ...more].filter((i) => i.show).map(({ to, label }) => ({ to, label }));
+    {
+      title: 'What quotes use',
+      items: [
+        { to: '/customers', label: 'Customers', icon: Building2, show: true },
+        { to: '/catalog', label: 'Catalog', icon: Boxes, show: true },
+        { to: '/price-rules', label: 'Price rules', icon: Tags, show: can('rules:manage') },
+        { to: '/sourcing', label: 'Supplier quotes', icon: Truck, show: true },
+        { to: '/aliases', label: 'Remembered wording', icon: BookA, show: can('aliases:manage') || can('aliases:suggest') },
+      ],
+    },
+    {
+      title: 'Company',
+      items: [
+        { to: '/reports', label: 'Reports', icon: ChartColumn, show: can('audit:view') },
+        { to: '/onboarding', label: 'Setup', icon: ListChecks, show: can('admin:users') },
+        { to: '/settings', label: 'Settings', icon: Settings2, show: can('thresholds:manage') || can('admin:users') },
+        { to: '/admin', label: 'System', icon: Activity, show: can('audit:view') || can('admin:replay') },
+      ],
+    },
+  ]
+    .map((g) => ({ ...g, items: g.items.filter((i) => i.show) }))
+    .filter((g) => g.items.length > 0);
+  const screens = [...groups.flatMap((g) => g.items.map(({ to, label }) => ({ to, label }))), { to: '/email', label: 'Your account' }];
 
   const switchTenant = async (tenantId: string) => {
     if (!tenantId || tenantId === session?.user.tenantId) return;
@@ -136,15 +165,22 @@ export function AppShell() {
   const tenants = tenantsData?.items ?? [];
   const tenantName = session?.workspace.name;
 
+  const initials = (session?.user.name ?? '')
+    .split(/\s+/)
+    .map((w) => w[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+
   const rail = (
-    <div className="flex h-full flex-col bg-slate-100">
-      <div className="flex items-center gap-2.5 px-4 pb-3 pt-4">
-        <Logo />
+    <div className="rail flex h-full flex-col bg-blue-900 text-white">
+      <div className="flex items-center gap-2.5 px-5 pb-4 pt-5">
+        <Logo reversed className="h-8 w-8" />
         <div className="min-w-0">
-          <div className="font-semibold leading-tight">{session?.productName ?? 'Counterdesk'}</div>
-          {tenants.length < 2 && tenantName && <div className="truncate text-xs text-slate-500">{tenantName}</div>}
+          <div className="wide text-base font-semibold leading-tight">{session?.productName ?? 'Counterdesk'}</div>
+          {tenants.length < 2 && tenantName && <div className="truncate text-xs text-blue-200">{tenantName}</div>}
         </div>
-        <div className="ml-auto hidden lg:block">
+        <div className="-mr-2 ml-auto hidden lg:block">
           <NotificationBell />
         </div>
         <button type="button" onClick={() => setMobileOpen(false)} aria-label="Close menu" className="ml-auto p-1 lg:hidden">
@@ -169,34 +205,44 @@ export function AppShell() {
         </div>
       )}
 
-      <div className="px-2">
+      <div className="px-3">
         <button
           type="button"
           onClick={() => {
             setMobileOpen(false);
             setSearchOpen(true);
           }}
-          className="flex w-full items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-600 hover:border-slate-400"
+          className="flex w-full items-center gap-2.5 rounded-lg bg-blue-950 px-2.5 py-2 text-blue-200 hover:text-white"
         >
           <Search className="h-4 w-4" />
           Search
-          <kbd className="ml-auto hidden text-xs text-slate-500 lg:inline">Ctrl K</kbd>
+          <kbd className="ml-auto hidden font-sans text-xs text-blue-300 lg:inline">Ctrl K</kbd>
         </button>
       </div>
 
-      <Nav main={main} more={more} onNavigate={() => setMobileOpen(false)} />
+      <Nav groups={groups} onNavigate={() => setMobileOpen(false)} />
 
-      <div className="flex items-center gap-2 border-t border-slate-200 px-4 py-3">
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{session?.user.name}</div>
-          <div className="truncate text-xs text-slate-500">{session?.user.email}</div>
-        </div>
+      <div className="flex items-center gap-1 border-t border-blue-800 p-3">
+        <NavLink
+          to="/email"
+          title="Your account"
+          onClick={() => setMobileOpen(false)}
+          className={({ isActive }) => `flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 ${isActive ? 'bg-blue-700' : 'hover:bg-blue-800'}`}
+        >
+          <span aria-hidden="true" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-blue-100 text-xs font-semibold text-blue-900">
+            {initials}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate font-medium leading-tight">{session?.user.name}</span>
+            <span className="block truncate text-xs text-blue-200">Your account</span>
+          </span>
+        </NavLink>
         <button
           type="button"
           onClick={() => void logout()}
           aria-label="Sign out"
           title="Sign out"
-          className="rounded-lg p-2 text-slate-600 hover:bg-slate-200"
+          className="rounded-lg p-2 text-blue-200 hover:bg-blue-800 hover:text-white"
         >
           <LogOut className="h-4 w-4" />
         </button>
@@ -205,23 +251,23 @@ export function AppShell() {
   );
 
   return (
-    <div className="flex h-dvh overflow-hidden bg-slate-100">
-      <aside className="hidden w-54 shrink-0 lg:block">{rail}</aside>
+    <div className="flex h-dvh overflow-hidden bg-slate-50">
+      <aside className="hidden w-60 shrink-0 lg:block">{rail}</aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="fixed inset-0 bg-slate-950/50" onClick={() => setMobileOpen(false)} />
-          <div className="relative z-10 w-64 max-w-[80vw]">{rail}</div>
+          <div className="fixed inset-0 bg-blue-950/60" onClick={() => setMobileOpen(false)} />
+          <div className="relative z-10 w-72 max-w-[80vw]">{rail}</div>
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden lg:border-l lg:border-slate-200">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-3 py-2 lg:hidden">
           <button type="button" onClick={() => setMobileOpen(true)} aria-label="Open menu" className="p-1.5">
             <Menu className="h-5 w-5" />
           </button>
           <Logo className="h-6 w-6" />
-          <span className="font-semibold">{session?.productName ?? 'Counterdesk'}</span>
+          <span className="wide font-semibold">{session?.productName ?? 'Counterdesk'}</span>
           <button type="button" onClick={openSearch} aria-label="Search" className="ml-auto p-1.5">
             <Search className="h-5 w-5" />
           </button>

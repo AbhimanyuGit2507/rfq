@@ -5,6 +5,7 @@ import { loadDefaultPack } from '@cd/vertical-packs';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { sha256Hex } from '../../common/crypto.js';
+import { AtMost, letOthersRun } from '../../common/turns.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { EmbeddingService, formatPgVector } from './embedding.service.js';
@@ -34,6 +35,8 @@ export interface CatalogSearchRow {
 /** A distributor's whole catalog is saved in one go, a few hundred items at a time. */
 const SAVE_ROWS = 500;
 const IMPORT_MS = 180_000;
+/** Reading an item takes a tenth of a millisecond, so after this many everybody else's requests get a turn. */
+const READ_ROWS = 200;
 
 /** Comparing wording letter by letter is slow, so only this many of the likeliest items get it. */
 const NEAREST = 200;
@@ -87,6 +90,8 @@ export function parseCsvLines(raw: string): string[][] {
 
 @Injectable()
 export class CatalogService {
+  private readonly imports = new AtMost(1);
+
   constructor(
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
@@ -162,11 +167,12 @@ export class CatalogService {
     };
   }
 
-  async confirmImportMapping(params: {
-    tenantId: string;
-    importId: string;
-    mapping: Record<string, string | null>;
-  }) {
+  /** One file after another: each takes a whole processor and a good deal of memory while it loads. */
+  confirmImportMapping(params: { tenantId: string; importId: string; mapping: Record<string, string | null> }) {
+    return this.imports.run(() => this.loadImport(params));
+  }
+
+  private async loadImport(params: { tenantId: string; importId: string; mapping: Record<string, string | null> }) {
     const { imp, packId } = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const found = await tx.catalogImport.findUnique({ where: { id: params.importId } });
       if (!found) throw new AppError('NOT_FOUND', 'Catalog import not found', HttpStatus.NOT_FOUND);
@@ -211,6 +217,7 @@ export class CatalogService {
     }> = [];
 
     for (let r = 1; r < rows.length; r++) {
+      if (r % READ_ROWS === 0) await letOthersRun();
       const row = rows[r]!;
       const sku = getCol(row, 'sku');
       const name = getCol(row, 'name') || getCol(row, 'description');
@@ -299,11 +306,19 @@ export class CatalogService {
       await this.storage.putObject(rejectKey, rejects.join('\n'), 'text/csv');
     }
 
-    const embeddings = this.embeddings.embedBatch(validRows.map((v) => v.embedText));
-
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (let i = 0; i < validRows.length; i += SAVE_ROWS) {
-        const batch = validRows.slice(i, i + SAVE_ROWS).map((v, k) => ({ ...v, embedding: formatPgVector(embeddings[i + k]!) }));
+        const rowsNow = validRows.slice(i, i + SAVE_ROWS);
+        const embeddings = this.embeddings.embedBatch(rowsNow.map((v) => v.embedText));
+        await letOthersRun();
+        const batch = rowsNow.map((v, k) => ({ ...v, embedding: formatPgVector(embeddings[k]!) }));
+        // Apart from the rest, and only where it is another one: saving over it keeps everybody who
+        // refers to the item waiting until the whole catalog is in, an approval for example.
+        await tx.$executeRaw`
+          UPDATE public.catalog_items c SET erp_item_id = r."erpItemId"
+          FROM jsonb_to_recordset(${JSON.stringify(rowsNow.map(({ sku, erpItemId }) => ({ sku, erpItemId })))}::jsonb) AS r(sku text, "erpItemId" text)
+          WHERE c.tenant_id = ${params.tenantId}::uuid AND c.sku = r.sku AND c.erp_item_id <> r."erpItemId"
+        `;
         await tx.$executeRaw`
           INSERT INTO public.catalog_items
             (tenant_id, erp_item_id, sku, sku_norm, mpn, mpn_norm, upc, name, description, category_code, brand, specs,
@@ -318,7 +333,7 @@ export class CatalogService {
             "categoryCode" text, brand text, specs jsonb, "baseUom" text, "uomConversions" jsonb, "listPrice" numeric,
             "standardCost" numeric, "qtyAvailable" numeric, "textHash" text, embedding text)
           ON CONFLICT (tenant_id, sku) DO UPDATE SET
-            erp_item_id = EXCLUDED.erp_item_id, sku_norm = EXCLUDED.sku_norm, mpn = EXCLUDED.mpn, mpn_norm = EXCLUDED.mpn_norm,
+            sku_norm = EXCLUDED.sku_norm, mpn = EXCLUDED.mpn, mpn_norm = EXCLUDED.mpn_norm,
             upc = EXCLUDED.upc, name = EXCLUDED.name, description = EXCLUDED.description, category_code = EXCLUDED.category_code,
             brand = EXCLUDED.brand, specs = EXCLUDED.specs, base_uom = EXCLUDED.base_uom, uom_conversions = EXCLUDED.uom_conversions,
             list_price = EXCLUDED.list_price, standard_cost = EXCLUDED.standard_cost, qty_available_cache = EXCLUDED.qty_available_cache,
@@ -412,11 +427,16 @@ export class CatalogService {
         ),
         -- Each step hands on the columns the next one needs. Joining back by id is very slow until the
         -- database has counted a newly imported catalog.
-        fts AS MATERIALIZED (
-          SELECT id, search_text, embedding, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+        -- Half a catalog can share a word with the line, and ts_rank_cd is slow, so ts_rank picks which it ranks.
+        shortlist AS MATERIALIZED (
+          SELECT id, search_text, embedding, search_tsv, tq
           FROM filt, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
           WHERE search_tsv @@ tq
-          ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT ${SHARING_WORDS}
+          ORDER BY ts_rank(search_tsv, tq) DESC LIMIT ${SHARING_WORDS}
+        ),
+        fts AS MATERIALIZED (
+          SELECT id, search_text, embedding, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+          FROM shortlist
         ),
         pool AS (
           SELECT id, search_text, embedding FROM fts WHERE (SELECT count(*) FROM fts) >= ${NEAREST}
@@ -505,11 +525,16 @@ export class CatalogService {
     const limit = params.limit ?? 25;
     const lexUnfiltered = rows.length >= limit ? [] : await tx.$queryRawUnsafe<CatalogSearchRow[]>(
       `
-      WITH fts AS MATERIALIZED (
-        SELECT id, search_text, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+      WITH shortlist AS MATERIALIZED (
+        SELECT id, search_text, search_tsv, tq
         FROM public.catalog_items, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
         WHERE tenant_id = $1::uuid AND is_active AND search_tsv @@ tq
-        ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT ${NEAREST}
+        ORDER BY ts_rank(search_tsv, tq) DESC LIMIT ${SHARING_WORDS}
+      ),
+      fts AS MATERIALIZED (
+        SELECT id, search_text, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+        FROM shortlist
+        ORDER BY r LIMIT ${NEAREST}
       ),
       near AS MATERIALIZED (SELECT id, word_similarity($2, search_text) AS likeness FROM fts),
       lex AS (

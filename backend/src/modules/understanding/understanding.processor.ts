@@ -2,10 +2,11 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { QUEUES } from './pipeline.constants.js';
+import { AT_ONCE } from './turns.js';
 import { UnderstandingService } from './understanding.service.js';
 
 // Mostly waiting for the model, so one long document must not hold up everyone else's mail.
-@Processor(QUEUES.UNDERSTAND, { concurrency: 5 })
+@Processor(QUEUES.UNDERSTAND, { concurrency: AT_ONCE.READ })
 export class UnderstandingProcessor extends WorkerHost {
   constructor(private readonly understanding: UnderstandingService) {
     super();

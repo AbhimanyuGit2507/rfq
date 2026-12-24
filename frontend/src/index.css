@@ -1,49 +1,52 @@
-@import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/archivo/wdth.css";
 @import "tailwindcss";
 
 /*
- * Colours come from the shop: galvanized grey for surfaces, layout blue (the dye machinists scribe
- * into) for anything you can act on, and inspection-tag yellow, red and green for a line's status
- * only. The Tailwind scale names are kept so every page draws from the same set.
+ * Colours come from the shop. Layout blue is the dye machinists brush on steel and scribe their lines
+ * into: it is the menu, the mark and everything you can act on. Paint-marker yellow means "this needs
+ * you" and nothing else. Green and red are a line's verdict. The Tailwind scale names are kept so every
+ * page draws from the same set.
  */
 @theme {
-  --font-sans: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
-  /* SKUs and figures use the same face. It was drawn so 0/O and 1/l/I cannot be mixed up. */
-  --font-mono: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --font-sans: "Archivo Variable", system-ui, sans-serif;
+  /* SKUs and figures: same face, figures of one width. */
+  --font-mono: "Archivo Variable", system-ui, sans-serif;
 
   --text-xs: 0.8125rem;
   --text-xs--line-height: 1.4;
-  --text-sm: 0.9375rem;
-  --text-sm--line-height: 1.45;
-  --text-base: 1.0625rem;
-  --text-lg: 1.25rem;
+  --text-sm: 0.90625rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-lg: 1.1875rem;
   --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
 
-  --color-slate-50: #f4f6f5;
-  --color-slate-100: #e8eceb;
-  --color-slate-200: #d3dad8;
-  --color-slate-300: #b4bfbc;
-  --color-slate-400: #66736f;
-  --color-slate-500: #55625e;
-  --color-slate-600: #44504d;
-  --color-slate-700: #33403c;
-  --color-slate-800: #232e2b;
-  --color-slate-900: #15201d;
-  --color-slate-950: #0c1412;
+  --color-slate-50: #f6f7fa;
+  --color-slate-100: #eceef4;
+  --color-slate-200: #dde0ea;
+  --color-slate-300: #bfc5d4;
+  --color-slate-400: #666e87;
+  --color-slate-500: #59617a;
+  --color-slate-600: #464e65;
+  --color-slate-700: #333a4f;
+  --color-slate-800: #222839;
+  --color-slate-900: #151a29;
+  --color-slate-950: #0b0e18;
 
-  --color-blue-50: #eef0fa;
-  --color-blue-100: #dce0f5;
-  --color-blue-200: #bac2ea;
-  --color-blue-300: #909ddb;
-  --color-blue-400: #6373c8;
-  --color-blue-500: #4152b4;
-  --color-blue-600: #2c3a9b;
-  --color-blue-700: #232f80;
-  --color-blue-800: #1c2668;
-  --color-blue-900: #161d50;
-  --color-indigo-50: #eef0fa;
-  --color-indigo-200: #bac2ea;
-  --color-indigo-700: #232f80;
+  --color-blue-50: #f1f3fd;
+  --color-blue-100: #dfe4f9;
+  --color-blue-200: #bcc5f0;
+  --color-blue-300: #97a4e4;
+  --color-blue-400: #6677cf;
+  --color-blue-500: #4254bf;
+  --color-blue-600: #2d3fb0;
+  --color-blue-700: #24338f;
+  --color-blue-800: #1d2970;
+  --color-blue-900: #161f57;
+  --color-blue-950: #101742;
+  --color-indigo-50: #f1f3fd;
+  --color-indigo-200: #bcc5f0;
+  --color-indigo-700: #24338f;
 
   --color-amber-50: #fff8dd;
   --color-amber-100: #ffeeae;
@@ -74,21 +77,31 @@
   --color-teal-200: #aed4bc;
   --color-teal-700: #1f5f3b;
 
-  --radius-md: 3px;
-  --radius-lg: 4px;
-  --radius-xl: 5px;
-  --radius-2xl: 6px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
+  --radius-xl: 9px;
+  --radius-2xl: 12px;
+
+  --shadow-lg: 0 12px 32px -8px rgb(16 23 66 / 0.28), 0 2px 6px rgb(16 23 66 / 0.08);
 }
 
 @layer base {
   html {
-    background: var(--color-slate-100);
+    background: var(--color-slate-50);
+    accent-color: var(--color-blue-600);
+  }
+
+  /* Set a little wide, like a name plate. */
+  h1,
+  .wide {
+    font-stretch: 108%;
+    letter-spacing: -0.01em;
   }
 
   body {
     font-family: var(--font-sans);
-    font-size: 0.9375rem;
-    line-height: 1.45;
+    font-size: 0.90625rem;
+    line-height: 1.5;
     color: var(--color-slate-900);
   }
 
@@ -109,14 +122,53 @@
     outline-offset: 2px;
   }
 
+  /* Blue on blue would not show. */
+  .rail :focus-visible {
+    outline-color: var(--color-amber-300);
+  }
+
   ::selection {
     background: var(--color-amber-200);
   }
 }
 
 @layer components {
+  /* Every page hangs from the same left edge as its title. */
+  .page {
+    @apply max-w-7xl px-4 pb-14 sm:px-8;
+  }
+
+  /* A sheet of paper on the bench: lists, tables and forms sit on one. */
+  .sheet {
+    @apply overflow-hidden rounded-xl border border-slate-200 bg-white;
+  }
+
+  /* Lists of records. Figures get .num so their digits line up on the right. */
+  .data {
+    @apply w-full text-left;
+  }
+  .data th {
+    @apply whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600;
+  }
+  .data td {
+    @apply px-4 py-3;
+  }
+  .data tbody tr + tr td {
+    @apply border-t border-slate-100;
+  }
+  .data tbody tr:hover td {
+    @apply bg-blue-50;
+  }
+  .data .num {
+    @apply whitespace-nowrap text-right;
+  }
+
+  .link {
+    @apply font-medium text-blue-700 underline-offset-2 hover:underline;
+  }
+
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-55;
+    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:border-slate-400 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-55;
   }
 
   .btn-primary {
@@ -128,7 +180,12 @@
   }
 
   .field {
-    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400;
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 hover:border-slate-400;
+  }
+
+  /* A list to choose from is as tall as a box to type in. */
+  select.field {
+    @apply min-h-9.5;
   }
 
   .label {
@@ -141,7 +198,7 @@ dialog:modal {
 }
 
 dialog::backdrop {
-  background: rgb(21 32 29 / 0.5);
+  background: rgb(16 23 66 / 0.45);
   overscroll-behavior: contain;
 }
 

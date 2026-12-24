@@ -31,6 +31,7 @@ import { QuotePricingService, RecomputeLineInput } from '../pricing/quote-pricin
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { inTurn } from '../understanding/turns.js';
 import { askedItem, type BuyerChange } from '../understanding/buyer-changes.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 
@@ -191,11 +192,11 @@ export class QuotationsService {
       };
     });
 
-    const checkRules = () =>
+    const checkRules = async () =>
       this.rulesQueue.add(
         'rules.check',
         { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `rules:${params.tenantId}:${params.rfqId}` },
+        await inTurn(this.tenancy, params.tenantId, `rules:${params.tenantId}:${params.rfqId}`, { rfqId: params.rfqId }),
       );
     if (pre === 'saved') await checkRules();
     if (!pre || pre === 'saved') return null;
@@ -1448,7 +1449,8 @@ export class QuotationsService {
       const tenantRow = await tx.$queryRaw<Array<{ name: string }>>`
         SELECT name FROM platform.tenants WHERE id = ${tenantId}::uuid
       `;
-      return { q, v, settings, tenantName: tenantRow[0]?.name ?? 'Distributor' };
+      const rep = q.owner_user_id ? await tx.user.findUnique({ where: { id: q.owner_user_id }, select: { name: true } }) : null;
+      return { q, v, settings, preparedBy: rep?.name ?? '', tenantName: tenantRow[0]?.name ?? 'Distributor' };
     });
 
     // Only an approved quote has a final PDF. Anything earlier is a marked draft that is never reused.
@@ -1469,8 +1471,11 @@ export class QuotationsService {
         companyName: branding.companyName || data.tenantName,
         companyAddress: branding.address ?? '',
         logoUrl: branding.logoDataUrl ?? '',
-        primaryColor: branding.primaryColor ?? '#0f172a',
-        accentColor: branding.accentColor ?? '#2563eb',
+        companyPhone: branding.phone ?? '',
+        companyEmail: branding.email ?? '',
+        preparedBy: data.preparedBy,
+        primaryColor: branding.primaryColor ?? '#161f57',
+        accentColor: branding.accentColor ?? '#2d3fb0',
         footerNote: branding.footerNote ?? 'Thank you for your business.',
         termsText: branding.termsText ?? '',
         draft: !isFinal,

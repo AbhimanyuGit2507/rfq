@@ -8,7 +8,7 @@ import { type InboxItem, RequestRow } from '../components/RequestRow';
 import { useAuth } from '../lib/auth';
 import { useTeam } from '../lib/team';
 import { UnreadMail } from '../components/UnreadMail';
-import { EmptyState, PageHeader, useToast } from '../components/ui';
+import { EmptyState, Loading, PageHeader, SearchField, Tabs, useToast } from '../components/ui';
 
 const TABS = [
   { id: 'to_review', label: 'To review' },
@@ -128,14 +128,7 @@ export function InboxPage() {
         title="Requests"
         actions={
           <>
-            <input
-              type="search"
-              aria-label="Search requests"
-              placeholder="Subject, sender or quote number"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="field w-64 py-1.5"
-            />
+            <SearchField label="Search requests" placeholder="Subject, sender or quote number" value={search} onChange={setSearch} />
             <button type="button" onClick={() => setUploadOpen(true)} className="btn btn-primary">
               Add a request
             </button>
@@ -143,23 +136,8 @@ export function InboxPage() {
         }
       />
 
-      <div className="px-6 pb-10">
-        <div className="flex flex-wrap gap-x-6 border-b border-slate-300" role="tablist">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={`-mb-px border-b-2 pb-2 text-sm ${
-                tab === t.id ? 'border-blue-600 font-semibold text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+      <div className="page">
+        <Tabs label="Requests" items={TABS} value={tab as (typeof TABS)[number]['id']} onChange={setTab} />
 
         {tab === 'to_review' && !search && (
           <div className="mt-4 empty:hidden">
@@ -168,7 +146,9 @@ export function InboxPage() {
         )}
 
         {isLoading ? (
-          <p className="py-10 text-slate-600">Loading requests…</p>
+          <div className="mt-4">
+            <Loading what="requests" />
+          </div>
         ) : items.length === 0 ? (
           <div className="mt-4">
             <EmptyState
@@ -233,7 +213,7 @@ export function InboxPage() {
                 Only mine
               </label>
             </div>
-            <ul className="mt-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+            <ul className="sheet mt-2 divide-y divide-slate-200">
               {items.map((row) => (
                 <li key={row.id} className="flex items-stretch">
                   {canAssign && (

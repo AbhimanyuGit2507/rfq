@@ -2,9 +2,10 @@ import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Job } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { AT_ONCE } from '../understanding/turns.js';
 import { MatchingService } from './matching.service.js';
 
-@Processor(QUEUES.MATCH)
+@Processor(QUEUES.MATCH, { concurrency: AT_ONCE.MATCH })
 export class MatchingProcessor extends WorkerHost {
   constructor(private readonly matching: MatchingService) {
     super();

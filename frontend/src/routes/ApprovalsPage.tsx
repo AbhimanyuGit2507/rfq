@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2 } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
-import { EmptyState, PageHeader, useToast } from '../components/ui';
+import { EmptyState, Loading, PageHeader, useToast } from '../components/ui';
 import { formatMoney, formatPct } from '../lib/format';
 
 export function ApprovalsPage() {
@@ -55,17 +55,17 @@ export function ApprovalsPage() {
     <div className="min-h-full">
       <PageHeader title="Approvals" subtitle="Quotes a rep finished that go below your margin, over a credit limit, or offer something other than what was asked for." />
 
-      <div className="px-6 pb-10">
+      <div className="page">
         {isLoading ? (
-          <p className="text-slate-600">Loading…</p>
+          <Loading what="approvals" />
         ) : items.length === 0 ? (
-          <EmptyState icon={CheckCircle2} title="Nothing waiting for you" />
+          <EmptyState icon={CheckCircle2} title="Nothing waiting for you" description="Quotes that need a manager appear here with the reason." />
         ) : (
-          <ul className="space-y-3">
+          <ul className="space-y-4">
             {items.map((item) => (
-              <li key={item.id} className="rounded-xl border border-slate-200 bg-white p-4">
+              <li key={item.id} className="sheet px-5 py-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-6">
-                  <Link to={`/rfq/${item.id}`} className="font-semibold text-blue-700 hover:underline">
+                  <Link to={`/rfq/${item.id}`} className="link text-base font-semibold">
                     {item.subject || item.quoteNumber}
                   </Link>
                   <span className="tabular-nums">

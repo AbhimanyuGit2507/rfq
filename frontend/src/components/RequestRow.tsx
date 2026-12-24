@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { Mail, PackageCheck } from 'lucide-react';
 import { HexMark } from './HexMark';
 import { StatusBadge } from './ui';
 import { formatMoney, formatRelativeAge } from '../lib/format';
@@ -47,12 +48,13 @@ export function nextStep(r: InboxItem): { text: string; state: 'open' | 'manager
 
 export function RequestRow({ row }: { row: InboxItem }) {
   const step = nextStep(row);
+  const Icon = row.intent === 'PURCHASE_ORDER' ? PackageCheck : Mail;
   return (
     <Link
       to={`/rfq/${row.id}`}
-      className="grid min-w-0 flex-1 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3 hover:bg-blue-50 md:grid-cols-[1.25rem_minmax(0,1.4fr)_minmax(0,1fr)_7rem_4rem]"
+      className="grid min-w-0 flex-1 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3 -outline-offset-2 hover:bg-blue-50 sm:px-5 md:grid-cols-[1.25rem_minmax(0,1.4fr)_minmax(0,1fr)_7rem_4rem]"
     >
-      {step ? <HexMark state={step.state} className="h-5 w-5" /> : <span />}
+      {step ? <HexMark state={step.state} className="h-5 w-5" /> : <Icon className="h-5 w-5 text-slate-400" aria-hidden />}
       <span className="min-w-0">
         <span className="block truncate font-semibold">{row.subject || 'No subject'}</span>
         <span className="block truncate text-xs text-slate-600">

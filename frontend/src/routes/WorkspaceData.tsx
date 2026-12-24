@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { formatDateTime } from '../lib/format';
 import { apiFetch, ApiError } from '../api/client';
 import { Modal } from '../components/Modal';
 import { SectionCard, useToast } from '../components/ui';
@@ -66,7 +67,7 @@ export function WorkspaceData() {
             {working && <span className="text-slate-600">This can take a few minutes. It goes on if you leave this page.</span>}
             {exported?.status === 'completed' && exported.downloadUrl && (
               <a href={exported.downloadUrl} className="font-semibold text-blue-700 underline">
-                Download ZIP (until {new Date(exported.expiresAt!).toLocaleString()})
+                Download ZIP (until {formatDateTime(exported.expiresAt!)})
               </a>
             )}
             {exported?.status === 'failed' && <span className="text-red-700">The download could not be made. Try again.</span>}
@@ -154,7 +155,7 @@ export function DeletionNotice() {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 bg-red-700 px-4 py-2.5 text-sm text-white">
       <span className="flex-1">
-        This workspace and all its data will be deleted on {new Date(session.workspace.deleteAfter).toLocaleString()}.
+        This workspace and all its data will be deleted on {formatDateTime(session.workspace.deleteAfter)}.
       </span>
       {can('admin:delete_workspace') ? (
         <button type="button" disabled={cancel.isPending} onClick={() => cancel.mutate()} className="btn border-white">

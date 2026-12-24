@@ -172,7 +172,7 @@ export function OrderReviewPage() {
         }
       />
 
-      <div className="max-w-5xl space-y-6 px-6">
+      <div className="page space-y-6">
         {error && (
           <p role="alert" className="rounded-lg bg-red-50 px-4 py-2.5 text-sm font-medium text-red-800">
             {error}

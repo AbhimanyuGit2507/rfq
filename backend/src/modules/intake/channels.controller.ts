@@ -9,7 +9,8 @@ import { Public } from '../auth/auth.guard.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
-import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { QUEUES } from '../understanding/pipeline.constants.js';
+import { inTurn } from '../understanding/turns.js';
 import { verifyWebhook } from './webhook-auth.js';
 
 @Controller('v1/webhooks')
@@ -86,7 +87,7 @@ export class ChannelsController {
     await this.understandQueue.add(
       'understand.classify',
       { tenantId, entityId: messageId, requestId: crypto.randomUUID() },
-      { ...DEFAULT_JOB_OPTS, jobId: `classify:${tenantId}:${messageId}` },
+      await inTurn(this.tenancy, tenantId, `classify:${tenantId}:${messageId}`, { messageId }),
     );
   }
 

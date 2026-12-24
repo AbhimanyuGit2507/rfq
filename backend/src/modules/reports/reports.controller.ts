@@ -77,6 +77,7 @@ export class ReportsController {
       return {
         report: name,
         ...(await this.results.between(tx, from)),
+        over: await this.results.over(tx, from ? days : null),
         exceptionCounts: Object.fromEntries(exceptions.map((e) => [e.code, e._count._all])),
         usageMeters: meters.map((m) => ({ period: m.period, metric: m.metric, value: m.value.toString() })),
         llmCalls: llmAgg[0]?.calls ?? '0',

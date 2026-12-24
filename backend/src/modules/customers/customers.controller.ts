@@ -37,16 +37,33 @@ export class CustomersController {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const rows = await tx.customer.findMany({
         where: search
-          ? { name: { contains: search, mode: 'insensitive' } }
+          ? {
+              OR: [
+                { name: { contains: search, mode: 'insensitive' } },
+                { erp_customer_id: { contains: search, mode: 'insensitive' } },
+                { email_domains: { has: search.toLowerCase() } },
+              ],
+            }
           : undefined,
         take: q.limit + 1,
         ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
-        orderBy: { name: 'asc' },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
       });
       const hasMore = rows.length > q.limit;
       const items = hasMore ? rows.slice(0, q.limit) : rows;
+      const quoted = await tx.quotation.groupBy({
+        by: ['customer_id'],
+        where: { customer_id: { in: items.map((c) => c.id) } },
+        _count: { _all: true },
+        _max: { created_at: true },
+      });
+      const quotedOf = new Map(quoted.map((c) => [c.customer_id, c]));
       return {
-        items,
+        items: items.map((c) => ({
+          ...c,
+          quote_count: quotedOf.get(c.id)?._count._all ?? 0,
+          last_quoted_at: quotedOf.get(c.id)?._max.created_at ?? null,
+        })),
         nextCursor: hasMore ? items[items.length - 1]?.id ?? null : null,
       };
     });

@@ -3,8 +3,9 @@ import { Job } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { IntakeService } from './intake.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { AT_ONCE } from '../understanding/turns.js';
 
-@Processor(QUEUES.INTAKE)
+@Processor(QUEUES.INTAKE, { concurrency: AT_ONCE.QUICK })
 export class IntakeProcessor extends WorkerHost {
   constructor(private readonly intake: IntakeService) {
     super();

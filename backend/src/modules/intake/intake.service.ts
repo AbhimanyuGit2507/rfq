@@ -13,6 +13,7 @@ import { StorageService } from '../storage/storage.service.js';
 import { assertUploadKey } from '../storage/tenant-keys.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { inTurn } from '../understanding/turns.js';
 
 /** What a message is about, however often it was answered or passed on. */
 const topicOf = (subject: string | null | undefined) =>
@@ -295,7 +296,7 @@ export class IntakeService {
         relatedQuoteId: params.relatedQuoteId ?? null,
         presetCustomerId: params.presetCustomerId ?? null,
       },
-      { ...DEFAULT_JOB_OPTS, jobId: `classify:${params.tenantId}:${params.messageId}` },
+      await inTurn(this.tenancy, params.tenantId, `classify:${params.tenantId}:${params.messageId}`, { messageId: params.messageId }),
     );
   }
 

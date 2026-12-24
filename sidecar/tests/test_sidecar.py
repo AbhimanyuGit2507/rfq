@@ -104,7 +104,7 @@ def test_quote_pdf_render():
     )
     assert pages == 1
     assert len(sha) == 64
-    assert ver == "v2"
+    assert ver == "v3"
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     txt = doc[0].get_text()
     assert "Q-2026-000001" in txt
@@ -159,6 +159,21 @@ def test_branding_colour_cannot_load_a_url(monkeypatch):
     monkeypatch.setattr(renderer, "_inline_only", lambda url, *a, **k: asked.append(url) or {"string": b""})
     assert "Q-1" in _pdf_text(_quote_model(primaryColor="red; background: url(http://127.0.0.1/x)"))
     assert asked == []
+
+
+def test_quote_pdf_reads_like_a_letter_from_the_distributor():
+    line = dict(line_no=1, sku="HB-1", description="Hex bolt", qty="12000", uom="EA", unit_price="0.0375", extended_price="45000.00", note=None)
+    text = _pdf_text(
+        dict(_quote_model(companyName="Acme", companyAddress="1 Mill Rd\nToledo, OH", companyPhone="555-0100", companyEmail="sales@acme.test",
+                          preparedBy="Rae Ortiz", termsText="Net 30.\nNo returns."),
+             quoteDate="2026-12-16", validUntil="2027-01-15", lines=[line], subtotal="45000.00", total="45000.00")
+    )
+    for said in ("Quote Q-1", "December 16, 2026", "January 15, 2027", "555-0100", "sales@acme.test", "Rae Ortiz", "12,000", "$0.0375", "$45,000.00"):
+        assert said in text, said
+    assert "$45,000.00" not in _pdf_text(_quote_model(currency="GBP"))
+    assert "£1.00" in _pdf_text(_quote_model(currency="GBP"))
+    assert "None" not in text and "version" not in text
+    assert "version 2" in _pdf_text(_quote_model(version=2))
 
 
 ID = "11111111-1111-1111-1111-111111111111"

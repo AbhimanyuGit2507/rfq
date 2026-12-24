@@ -73,7 +73,27 @@ it('counts results over the days asked for, and leaves unknown margins out of th
   expect(all.avgBlendedMargin).toBeCloseTo(0.3662, 3);
   await asAdmin(`UPDATE quote_versions SET approved_at = now() - interval '60 days' WHERE quotation_id = $1`, old.id);
   await asAdmin(`UPDATE rfqs SET received_at = now() - interval '60 days' WHERE id = $1`, old.rfq_id);
-  expect(await get('/v1/reports/executive?days=30')).toMatchObject({ rfqCount: 2, approvedOrSentCount: 1, totalSentValue: '142.00' });
+  const month = await get('/v1/reports/executive?days=30');
+  expect(month).toMatchObject({ rfqCount: 2, approvedOrSentCount: 1, totalSentValue: '142.00' });
+  // One row for every day, the empty ones too, so a chart shows the gaps.
+  expect(month.over).toMatchObject({ step: 'day' });
+  expect(month.over.rows.length).toBeGreaterThanOrEqual(30);
+  expect(month.over.rows.at(-1)).toMatchObject({ from: new Date().toISOString().slice(0, 10), requests: 2, quotes: 1, value: '142.00' });
+  expect(month.over.rows[3]).toMatchObject({ requests: 0, quotes: 0, value: '0.00' });
+  const ever = (await get('/v1/reports/executive')).over;
+  expect(ever.step).toBe('month');
+  expect(ever.rows.reduce((n: number, r: any) => n + r.requests, 0)).toBe(3);
+});
+
+it('says of each customer how much they were quoted, and finds one by number or email domain', async () => {
+  const list = async (q = '') => (await get(`/v1/customers${q}`)).items as any[];
+  const [quoted] = (await list()).filter((c) => c.quote_count > 0);
+  expect(quoted.quote_count).toBeGreaterThanOrEqual(3);
+  expect(Date.now() - Date.parse(quoted.last_quoted_at)).toBeLessThan(600_000);
+  const same = [expect.objectContaining({ id: quoted.id })];
+  expect(await list(`?search=${quoted.email_domains[0]}`)).toEqual(same);
+  expect(await list(`?search=${quoted.erp_customer_id}`)).toEqual(same);
+  expect(await list('?search=nobody-of-that-name')).toEqual([]);
 });
 
 it('writes the confirmation of an approved order from what was agreed', async () => {
@@ -103,7 +123,7 @@ it('writes the confirmation of an approved order from what was agreed', async ()
 it('emails managers once each Monday morning, unless the workspace turned it off', async () => {
   const mail = s.get(SystemMailService);
   const sent: Array<{ to: string; subject: string; text: string }> = [];
-  mail.send = async (to, subject, text) => (sent.push({ to, subject, text }), true);
+  mail.send = async (to, subject, { text }) => (sent.push({ to, subject, text }), true);
   Object.defineProperty(mail, 'configured', { get: () => true });
   const weekly = s.get(WeeklyService);
   // 8 in the morning in New York, where the workspace is.
@@ -211,4 +231,19 @@ it('names items that usually go with the ones on the quote', async () => {
   await sent(6, [hb, washer], 900);
   await sent(7, [hb, washer], 900);
   expect(await together()).toEqual([expect.objectContaining({ id: nut!.id, sku: 'NC-1', withSku: 'HB-316', times: 3, of: 4 })]);
+});
+
+it('says which quote and customer a follow-up is about', async () => {
+  const { quote, version } = await quoteFor(90);
+  await post(`/v1/quotes/${quote.id}/submit`, { rowVersion: version.row_version });
+  await post(`/v1/quotes/${quote.id}/mark-sent`, {});
+  const mine = (await get('/v1/followups')).items.filter((f: any) => f.quotation_id === quote.id);
+  expect(mine.length).toBeGreaterThan(0);
+  expect(mine[0]).toMatchObject({ quoteNumber: quote.quote_number, customerName: expect.stringMatching(/\w/), total: '142.00' });
+});
+
+it('says whose wording was remembered', async () => {
+  const { items } = await get('/v1/aliases');
+  expect(items.length).toBeGreaterThan(0);
+  expect(items[0]).toMatchObject({ customerName: 'BuyerCo' });
 });

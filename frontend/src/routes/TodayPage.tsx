@@ -1,13 +1,15 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { CircleCheck } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { describeNotice, useNotices } from '../components/Notifications';
 import { type InboxItem, RequestRow } from '../components/RequestRow';
+import { HexMark } from '../components/HexMark';
 import { UnreadMail, useUnreadMail } from '../components/UnreadMail';
-import { PageHeader } from '../components/ui';
+import { EmptyState, PageHeader } from '../components/ui';
 import { useAuth } from '../lib/auth';
-import { formatMoney, formatRelativeAge } from '../lib/format';
+import { formatDate, formatMoney, formatRelativeAge } from '../lib/format';
 
 function Block({ title, more, children }: { title: string; more?: { to: string; label: string }; children: React.ReactNode }) {
   return (
@@ -15,17 +17,27 @@ function Block({ title, more, children }: { title: string; more?: { to: string; 
       <div className="mb-2 flex items-baseline justify-between gap-3">
         <h2 className="font-semibold">{title}</h2>
         {more && (
-          <Link to={more.to} className="shrink-0 text-sm text-blue-700 hover:underline">
+          <Link to={more.to} className="link shrink-0">
             {more.label}
           </Link>
         )}
       </div>
-      <ul className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white">{children}</ul>
+      <ul className="sheet divide-y divide-slate-200">{children}</ul>
     </section>
   );
 }
 
-const line = 'flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-3 text-sm hover:bg-blue-50';
+interface OrderRow {
+  id: string;
+  status: string;
+  buyer_po_number?: string | null;
+  customer?: { name: string } | null;
+  header?: { source?: string; acceptedBy?: string | null };
+  differences: Array<{ resolved_at: string | null }>;
+}
+const differences = (o: OrderRow) => o.differences.filter((d) => !d.resolved_at).length;
+
+const line = 'flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-3 -outline-offset-2 hover:bg-blue-50 sm:px-5';
 
 /** What needs this person now, most urgent first. Empty sections are left out. */
 export function TodayPage() {
@@ -56,14 +68,13 @@ export function TodayPage() {
   });
   const { data: orders } = useQuery({
     queryKey: ['orders', 'badge'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string; status: string; buyer_po_number?: string | null; customer?: { name: string } | null; header?: { source?: string; acceptedBy?: string | null } }> }>(
+    queryFn: () => apiFetch<{ items: OrderRow[] }>(
         '/v1/orders',
       ),
   });
-
   const replies = (notices?.items ?? []).filter((n) => !n.readAt && n.kind.startsWith('buyer.'));
-  // A rep sees their own work and what nobody has taken; a manager's list is the same, so it stays short.
-  const todo = (requests?.items ?? []).filter((r) => !r.ownerUserId || r.ownerUserId === session?.user.id);
+  // Purchase orders are listed as orders to check. A rep sees their own work and what nobody has taken; a manager's list is the same, so it stays short.
+  const todo = (requests?.items ?? []).filter((r) => r.intent !== 'PURCHASE_ORDER' && (!r.ownerUserId || r.ownerUserId === session?.user.id));
   const waiting = approvals?.items ?? [];
   const due = followups?.items ?? [];
   const expiring = stale?.items ?? [];
@@ -76,13 +87,11 @@ export function TodayPage() {
   return (
     <div className="min-h-full">
       <PageHeader title="Today" subtitle={firstName ? `What needs you, ${firstName}.` : undefined} />
-      <div className="max-w-5xl space-y-6 px-4 pb-10 sm:px-6">
+      <div className="page space-y-6">
         <UnreadMail />
 
         {!isLoading && nothing && (
-          <p className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-slate-600">
-            You are up to date. New requests and buyer replies appear here.
-          </p>
+          <EmptyState icon={CircleCheck} title="You are up to date" description="New requests and buyer replies appear here." />
         )}
 
         {replies.length > 0 && (
@@ -105,7 +114,7 @@ export function TodayPage() {
         )}
 
         {waiting.length > 0 && (
-          <Block title="Waiting for your approval" more={{ to: '/approvals', label: `All ${waiting.length}` }}>
+          <Block title="Waiting for your approval" more={{ to: '/approvals', label: 'All approvals' }}>
             {waiting.slice(0, 5).map((row) => (
               <li key={row.id} className="flex">
                 <RequestRow row={row} />
@@ -128,13 +137,21 @@ export function TodayPage() {
           <Block title="Orders to check" more={{ to: '/orders', label: 'All orders' }}>
             {toCheck.slice(0, 5).map((o) => (
               <li key={o.id}>
-                <Link to={`/orders/${o.id}`} className={line}>
-                  <span className="font-semibold">{o.header?.source === 'buyer_acceptance'
-                      ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}`
-                      : o.buyer_po_number
-                        ? `Order ${o.buyer_po_number}`
-                        : 'Order without a PO number'}</span>
-                  {o.customer && <span className="text-slate-600">{o.customer.name}</span>}
+                <Link to={`/orders/${o.id}`} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-4 px-4 py-3 -outline-offset-2 hover:bg-blue-50 sm:px-5">
+                  <HexMark state={differences(o) ? 'open' : 'settled'} className="h-5 w-5" />
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold">
+                      {o.header?.source === 'buyer_acceptance'
+                        ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}`
+                        : o.buyer_po_number
+                          ? `Order ${o.buyer_po_number}`
+                          : 'Order without a PO number'}
+                    </span>
+                    <span className="block truncate text-xs text-slate-600">{o.customer?.name ?? 'Customer not chosen'}</span>
+                  </span>
+                  <span className={differences(o) ? 'font-semibold' : 'text-slate-600'}>
+                    {differences(o) ? `${differences(o)} ${differences(o) === 1 ? 'difference' : 'differences'} to settle` : 'Agrees with the quote'}
+                  </span>
                 </Link>
               </li>
             ))}
@@ -164,7 +181,7 @@ export function TodayPage() {
                     {q.customerName && `, ${q.customerName}`}
                   </span>
                   <span className="tabular-nums text-slate-600">
-                    {formatMoney(q.total)}, valid until {q.validUntil}
+                    {formatMoney(q.total)}, valid until {formatDate(q.validUntil)}
                   </span>
                 </Link>
               </li>

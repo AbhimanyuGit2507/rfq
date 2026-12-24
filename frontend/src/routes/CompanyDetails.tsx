@@ -85,12 +85,12 @@ export function CompanyDetails() {
         <div className="md:col-span-2">
           <span className="label">Logo</span>
           <div className="flex flex-wrap items-center gap-3">
-            {form.logoDataUrl && <img src={form.logoDataUrl} alt="Your logo" className="max-h-14 max-w-48 border border-slate-200" />}
+            {form.logoDataUrl && <img src={form.logoDataUrl} alt="Your logo" className="max-h-14 max-w-48 rounded-lg border border-slate-200 p-1" />}
             <input
               type="file"
               accept="image/png,image/jpeg"
               aria-label="Choose a logo"
-              className="max-w-full"
+              className="max-w-full text-slate-600 file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-slate-800 hover:file:border-slate-400"
               onChange={(e) => void chooseLogo(e.target.files?.[0])}
             />
             {form.logoDataUrl && (

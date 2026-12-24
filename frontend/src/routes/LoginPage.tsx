@@ -84,15 +84,15 @@ export function LoginPage() {
     });
 
   return (
-    <div className="grid min-h-dvh bg-slate-100 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+    <div className="grid min-h-dvh bg-white lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <div className="flex flex-col justify-center px-6 py-12 sm:px-16">
         <div className="mx-auto w-full max-w-sm">
           <div className="mb-10 flex items-center gap-2.5">
             <Logo className="h-9 w-9" />
-            <span className="text-lg font-semibold">Counterdesk</span>
+            <span className="wide text-lg font-semibold">Counterdesk</span>
           </div>
 
-          <h1 className="text-xl font-semibold">{pendingToken ? 'Enter your code' : 'Sign in'}</h1>
+          <h1 className="text-2xl font-semibold">{pendingToken ? 'Enter your code' : 'Sign in'}</h1>
           {pendingToken && <p className="mt-1 text-sm text-slate-600">Six digits from your authenticator app.</p>}
 
           {from?.passwordSet && !pendingToken && !error && (
@@ -102,7 +102,7 @@ export function LoginPage() {
           )}
 
           {notice && (
-            <p role="status" className="mt-4 rounded-lg bg-white px-3 py-2 text-sm">
+            <p role="status" className="mt-4 rounded-lg bg-blue-50 px-3 py-2 text-sm">
               {notice}
             </p>
           )}
@@ -164,7 +164,7 @@ export function LoginPage() {
               <button type="submit" disabled={submitting} className="btn btn-primary w-full py-2.5 text-sm">
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
-              <button type="button" className="text-sm text-blue-700 underline" disabled={submitting} onClick={(e) => void forgot(e)}>
+              <button type="button" className="link" disabled={submitting} onClick={(e) => void forgot(e)}>
                 I forgot my password
               </button>
             </form>
@@ -191,7 +191,7 @@ export function LoginPage() {
         </div>
       </div>
 
-      <div className="hidden items-center justify-center bg-slate-200 p-12 lg:flex">
+      <div className="hidden items-center justify-center bg-blue-900 p-12 lg:flex">
         <SampleTicket />
       </div>
     </div>
@@ -201,33 +201,47 @@ export function LoginPage() {
 /** What the product does, shown on one buyer's email instead of described. */
 function SampleTicket() {
   return (
-    <figure className="w-full max-w-lg">
-      <div className="rounded-xl bg-white p-6">
-        <p className="text-sm leading-7 text-slate-700">
+    <figure className="w-full max-w-xl text-white">
+      <figcaption className="wide mb-8 text-2xl font-semibold leading-tight text-balance">
+        Counterdesk fills in what the email makes certain and asks you about the rest.
+      </figcaption>
+      <div className="relative">
+        <Scribed />
+        <div className="relative rounded-xl bg-white px-6 py-5 text-base leading-8 text-slate-800">
           Can you quote these for Friday?
           <br />
           100 ea 3/8-16 x 1-1/2 hex cap screw grade 8
           <br />
-          <span className="bg-amber-200 px-0.5">20 ea 1/4-20 x 1 ss hex bolt</span>
-        </p>
-      </div>
-      <div className="mt-3 flex items-start gap-3 rounded-xl bg-white p-4 text-sm">
-        <HexMark state="settled" className="mt-0.5 h-5 w-5" />
-        <div>
-          <div className="font-semibold">Hex cap screw 3/8-16 x 1-1/2, grade 8</div>
-          <div className="text-slate-600">Size, length and grade all agree. Priced.</div>
+          <span className="rounded-sm bg-amber-200 px-1 -mx-1">20 ea 1/4-20 x 1 ss hex bolt</span>
+        </div>
+        <div className="relative ml-14 mt-6 overflow-hidden rounded-xl text-slate-900">
+          <div className="flex items-center gap-3 bg-white px-5 py-4">
+            <HexMark state="settled" className="h-6 w-6" />
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">Hex cap screw 3/8-16 x 1-1/2, grade 8</div>
+              <div className="text-slate-600">Size, length and grade all agree</div>
+            </div>
+            <div className="font-semibold tabular-nums">$41.00</div>
+          </div>
+          <div className="flex items-center gap-3 bg-amber-200 px-5 py-4">
+            <HexMark state="open" className="h-6 w-6" />
+            <div>
+              <div className="font-semibold">304 or 316?</div>
+              <div>The buyer only wrote “ss”, so this stays blank until you choose</div>
+            </div>
+          </div>
         </div>
       </div>
-      <div className="mt-px flex items-start gap-3 rounded-xl bg-amber-50 p-4 text-sm">
-        <HexMark state="open" className="mt-0.5 h-5 w-5" />
-        <div>
-          <div className="font-semibold">304 or 316?</div>
-          <div className="text-slate-700">The buyer only wrote “ss”. Left blank until you choose.</div>
-        </div>
-      </div>
-      <figcaption className="mt-5 max-w-md text-lg font-semibold leading-snug">
-        Counterdesk fills in what the email makes certain and asks you about the rest.
-      </figcaption>
     </figure>
+  );
+}
+
+/** Layout lines from each line of the email to its answer, as scribed on blued steel. */
+function Scribed() {
+  return (
+    <svg aria-hidden="true" className="absolute -left-4 top-0 h-full w-20" fill="none" stroke="var(--color-blue-300)" strokeWidth="1.5">
+      <path d="M20 69H6v148h62" />
+      <path d="M20 101H13v190h55" />
+    </svg>
   );
 }

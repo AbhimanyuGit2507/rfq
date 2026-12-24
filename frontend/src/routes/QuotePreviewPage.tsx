@@ -7,7 +7,7 @@ import { SendEmailModal } from '../components/SendEmailModal';
 import { useMail } from '../lib/mail';
 import { StatusBadge, useToast } from '../components/ui';
 import { docName, type ErpWriteResult, finishErpWrite } from '../lib/erp';
-import { formatMoney, formatQty, formatRelativeAge, formatUnitPrice } from '../lib/format';
+import { formatDate, formatMoney, formatQty, formatRelativeAge, formatUnitPrice } from '../lib/format';
 import { useAuth } from '../lib/auth';
 
 /** Every question, acceptance and email about this quote. */
@@ -226,7 +226,7 @@ export function QuotePreviewPage() {
   const final = approved || version.status === 'sent';
 
   return (
-    <div className="mx-auto max-w-5xl px-6 pb-12 pt-5">
+    <div className="page max-w-5xl pt-6 sm:pt-8">
       <header className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-3">
         {quotation.rfq_id && (
           <Link to={`/rfq/${quotation.rfq_id}`} aria-label="Back to the request" className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-200">
@@ -279,7 +279,7 @@ export function QuotePreviewPage() {
       {link?.openUntil && (
         <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-blue-50 px-4 py-2.5 text-sm">
           <p className="min-w-0 flex-1 basis-60">
-            The buyer can open and accept this quote from their link until {new Date(link.openUntil).toLocaleDateString()}.
+            The buyer can open and accept this quote from their link until {formatDate(link.openUntil)}.
             {buyerLinkUrl && (
               <a href={buyerLinkUrl} className="block break-all font-medium text-blue-700 underline">
                 {buyerLinkUrl}
@@ -304,7 +304,7 @@ export function QuotePreviewPage() {
 
       <BuyerReplies quotationId={id!} />
 
-      <article className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-9">
+      <article className="sheet overflow-x-auto p-4 sm:p-9">
         <div className="mb-7 flex flex-wrap justify-between gap-6">
           <div>
             <div className="text-lg font-semibold">{version.header.customerName ?? 'Customer not chosen'}</div>
@@ -312,13 +312,13 @@ export function QuotePreviewPage() {
           </div>
           <dl className="grid grid-cols-[auto_auto] gap-x-4 text-sm">
             <dt className="text-slate-600">Valid until</dt>
-            <dd className="text-right tabular-nums">{version.header.validUntil ?? 'Not set'}</dd>
+            <dd className="text-right tabular-nums">{version.header.validUntil ? formatDate(version.header.validUntil) : 'Not set'}</dd>
             <dt className="text-slate-600">Terms</dt>
             <dd className="text-right">{version.header.terms ?? 'Not set'}</dd>
           </dl>
         </div>
         <table className="w-full text-left text-sm">
-          <thead className="border-b-2 border-slate-800">
+          <thead className="border-b-2 border-blue-900">
             <tr>
               <th className="py-2 pr-3 font-semibold">Item</th>
               <th className="hidden px-3 py-2 text-right font-semibold sm:table-cell">Quantity</th>
@@ -345,7 +345,7 @@ export function QuotePreviewPage() {
             ))}
           </tbody>
         </table>
-        <dl className="ml-auto mt-4 grid w-64 grid-cols-2 gap-y-1 border-t-2 border-slate-800 pt-3 text-sm tabular-nums">
+        <dl className="ml-auto mt-4 grid w-64 grid-cols-2 gap-y-1 border-t-2 border-blue-900 pt-3 text-sm tabular-nums">
           <dt className="text-slate-600">Subtotal</dt>
           <dd className="text-right">{formatMoney(version.subtotal)}</dd>
           <dt className="text-slate-600">Freight</dt>

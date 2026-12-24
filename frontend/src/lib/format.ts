@@ -30,11 +30,8 @@ export function formatUnitPrice(val: string | null | undefined, currency = 'USD'
 
 export function formatQty(val: string | number | null | undefined): string {
   if (val === null || val === undefined || val === '') return '—';
-  const s = String(val);
-  if (s.includes('.')) {
-    return s.replace(/(\.\d*?[1-9])0+$/, '$1').replace(/\.0+$/, '');
-  }
-  return s;
+  const n = Number(val);
+  return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) : String(val);
 }
 
 export function formatPct(marginDecimal: string | number | null | undefined): string {
@@ -43,6 +40,17 @@ export function formatPct(marginDecimal: string | number | null | undefined): st
   if (!Number.isFinite(n)) return '—';
   return `${(n * 100).toFixed(1)}%`;
 }
+
+/** Dec 24, 2026. A date without a time is that day everywhere. */
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T12:00:00` : iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** Dec 24, 2026, 3:05 PM */
+export const formatDateTime = (iso: string): string =>
+  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 export function formatRelativeAge(isoDate: string): string {
   const diffMs = Date.now() - Date.parse(isoDate);
@@ -56,3 +64,11 @@ export function formatRelativeAge(isoDate: string): string {
 
 /** The customer's number as people know it. For Odoo the stored id also says which database it is from. */
 export const customerNumber = (erpCustomerId: string): string => erpCustomerId.replace(/^odoo:[0-9a-f]+:/, '');
+
+/** 4 min, 2.5 hours, 3 days: a length of time in the unit people would say it in. */
+export function formatMinutes(mins: number): string {
+  if (mins < 1) return 'Under a minute';
+  if (mins < 90) return `${Math.round(mins)} min`;
+  if (mins < 48 * 60) return `${Number((mins / 60).toFixed(1))} hours`;
+  return `${Math.round(mins / 1440)} days`;
+}

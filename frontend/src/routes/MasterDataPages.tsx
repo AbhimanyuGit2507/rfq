@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Package, Scale, Search, Tags, Users } from 'lucide-react';
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Package, Scale, Tags, Users } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { CatalogCheck, CatalogImport } from './CatalogTools';
 import { ListImport } from '../components/ListImport';
+import { Modal } from '../components/Modal';
 import { useAuth } from '../lib/auth';
-import { EmptyState, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
-import { customerNumber, formatMoney } from '../lib/format';
+import { DataTable, EmptyState, Loading, PageHeader, SearchField, StatusBadge, useToast } from '../components/ui';
+import { customerNumber, formatDate, formatUnitPrice } from '../lib/format';
 import { aliasSource, ruleName, specText } from '../lib/words';
 
 export function CatalogPage() {
@@ -15,6 +16,7 @@ export function CatalogPage() {
   const [params] = useSearchParams();
   const wanted = params.get('q') ?? '';
   const [q, setQ] = useState(wanted);
+  const [adding, setAdding] = useState(false);
   // Arriving from search while already on this page changes the address, not the component.
   useEffect(() => {
     if (wanted) setQ(wanted);
@@ -45,50 +47,50 @@ export function CatalogPage() {
         title="Catalog"
         subtitle="The items quotes are drawn from, and what was read from each name."
         actions={
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-            <input
-              type="search"
-              placeholder="SKU, part number or size"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              className="w-64 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs focus:border-blue-500 focus:bg-white focus:outline-none"
-            />
-          </div>
+          <>
+            <SearchField label="Search the catalog" placeholder="SKU, part number or size" value={q} onChange={setQ} />
+            {can('admin:users') && (
+              <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+                Add items from a file
+              </button>
+            )}
+          </>
         }
       />
 
-      <div className="space-y-5 p-6">
+      <div className="page space-y-5">
         {!data?.items.length ? (
-          <EmptyState icon={Package} title="No items found" description="Add a file below, or update items from your ERP in Settings." />
+          <EmptyState
+            icon={Package}
+            title={q ? `Nothing matches “${q}”` : 'No items yet'}
+            description={q ? 'Try a part number, a size such as 3/8-16, or fewer words.' : 'Add a file, or update items from your ERP in Settings.'}
+          />
         ) : (
-          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+          <DataTable label="Items">
+              <thead>
                 <tr>
-                  <th className="px-4 py-2.5">SKU</th>
-                  <th className="px-4 py-2.5">Description</th>
-                  <th className="px-4 py-2.5">UOM</th>
-                  <th className="px-4 py-2.5 text-right">Stock</th>
-                  <th className="px-4 py-2.5 text-right">List Price</th>
-                  <th className="px-4 py-2.5 text-right">Cost</th>
-                  <th className="px-4 py-2.5">Read from the name</th>
+                  <th>Item</th>
+                  <th className="num hidden sm:table-cell">In stock</th>
+                  <th className="num">List price</th>
+                  <th className="num hidden sm:table-cell">Cost</th>
+                  <th className="hidden lg:table-cell">Read from the name</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {data.items.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/60">
-                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-slate-900">{item.sku}</td>
-                    <td className="px-4 py-2.5 text-slate-800">{item.name}</td>
-                    <td className="px-4 py-2.5 font-mono">{item.base_uom}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-600">
-                      {item.qty_available_cache ?? '—'}
+                  <tr key={item.id}>
+                    <td>
+                      <span className="block whitespace-nowrap font-semibold">{item.sku}</span>
+                      <span className="text-slate-600">{item.name}</span>
                     </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums">{formatMoney(item.list_price)}</td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-500">
-                      {formatMoney(item.standard_cost)}
+                    <td className="num hidden sm:table-cell">
+                      {item.qty_available_cache === null ? 'Not known' : `${Number(item.qty_available_cache).toLocaleString()} ${item.base_uom}`}
                     </td>
-                    <td className="px-4 py-2.5">
+                    <td className="num">{item.list_price === null ? 'None' : formatUnitPrice(item.list_price)}</td>
+                    <td className="num hidden text-slate-600 sm:table-cell">
+                      {item.standard_cost === null ? 'Not known' : formatUnitPrice(item.standard_cost)}
+                    </td>
+                    <td className="hidden lg:table-cell">
                       <div className="flex flex-wrap gap-1">
                         {Object.entries(item.specs ?? {})
                           .filter(([k]) => k !== '_src')
@@ -102,111 +104,202 @@ export function CatalogPage() {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
         )}
 
         <CatalogCheck />
 
-        {can('admin:users') && (
-          <SectionCard title="Add items from a file" subtitle="An item whose SKU is already here is updated. Items not in the file stay as they are.">
-            <CatalogImport onDone={() => void qc.invalidateQueries({ queryKey: ['catalog'] })} />
-          </SectionCard>
-        )}
       </div>
+
+      <Modal
+        open={adding}
+        onClose={() => setAdding(false)}
+        title="Add items from a file"
+        subtitle="An item whose SKU is already here is updated. Items not in the file stay as they are."
+        maxWidthClass="max-w-3xl"
+      >
+        <CatalogImport
+          onDone={() => {
+            setAdding(false);
+            void qc.invalidateQueries({ queryKey: ['catalog'] });
+          }}
+        />
+      </Modal>
     </div>
   );
 }
 
+interface CustomerRow {
+  id: string;
+  erp_customer_id: string;
+  name: string;
+  email_domains: string[];
+  terms: string | null;
+  quote_count: number;
+  last_quoted_at: string | null;
+}
+
 export function CustomersPage() {
   const qc = useQueryClient();
-  const { notify } = useToast();
   const { can } = useAuth();
-  const [name, setName] = useState('');
-  const [erpId, setErpId] = useState('');
-  const [domain, setDomain] = useState('');
+  const [search, setSearch] = useState('');
+  const [open, setOpen] = useState<'one' | 'file' | null>(null);
 
-  const { data } = useQuery({
-    queryKey: ['customers', 'list'],
-    queryFn: () =>
-      apiFetch<{
-        items: Array<{ id: string; erp_customer_id: string; name: string; email_domains: string[]; terms: string | null }>;
-      }>('/v1/customers'),
+  const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
+    queryKey: ['customers', 'list', search],
+    initialPageParam: '',
+    placeholderData: keepPreviousData,
+    queryFn: ({ pageParam }) =>
+      apiFetch<{ items: CustomerRow[]; nextCursor: string | null }>(
+        `/v1/customers?${new URLSearchParams({ ...(search.trim() ? { search: search.trim() } : {}), ...(pageParam ? { cursor: pageParam } : {}) })}`,
+      ),
+    getNextPageParam: (last) => last.nextCursor,
   });
+  const items = data?.pages.flatMap((p) => p.items) ?? [];
+  const added = () => void qc.invalidateQueries({ queryKey: ['customers'] });
+
+  return (
+    <div className="min-h-full">
+      <PageHeader
+        title="Customers"
+        subtitle="A buyer is recognized by their email domain."
+        actions={
+          <>
+            <SearchField label="Search customers" placeholder="Name, number or email domain" value={search} onChange={setSearch} />
+            {can('rules:manage') && (
+              <>
+                <button type="button" className="btn" onClick={() => setOpen('file')}>
+                  Add from a file
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => setOpen('one')}>
+                  Add a customer
+                </button>
+              </>
+            )}
+          </>
+        }
+      />
+      <div className="page space-y-4">
+        {isLoading ? (
+          <Loading what="customers" />
+        ) : !items.length ? (
+          <EmptyState
+            icon={Users}
+            title={search ? `Nothing matches “${search}”` : 'No customers yet'}
+            description={search ? undefined : 'Add them one at a time, from a spreadsheet, or from your ERP in Settings.'}
+          />
+        ) : (
+          <>
+            <DataTable label="Customers">
+              <thead>
+                <tr>
+                  <th>Customer</th>
+                  <th className="hidden md:table-cell">Email domains</th>
+                  <th className="hidden sm:table-cell">Terms</th>
+                  <th className="num">Quotes</th>
+                  <th className="num hidden sm:table-cell">Last quoted</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <Link to={`/customers/${c.id}`} className="link font-semibold">
+                        {c.name}
+                      </Link>
+                      <span className="block text-xs text-slate-600">{customerNumber(c.erp_customer_id)}</span>
+                    </td>
+                    <td className="hidden break-all md:table-cell">{c.email_domains.join(', ') || <span className="text-slate-600">None, so not recognized</span>}</td>
+                    <td className="hidden sm:table-cell">{c.terms}</td>
+                    <td className="num">{c.quote_count.toLocaleString()}</td>
+                    <td className="num hidden text-slate-600 sm:table-cell">{c.last_quoted_at ? formatDate(c.last_quoted_at) : 'Never'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </DataTable>
+            {hasNextPage && (
+              <button type="button" className="btn" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+                {isFetchingNextPage ? 'Loading…' : 'Show more'}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
+      <Modal open={open === 'one'} onClose={() => setOpen(null)} title="Add a customer">
+        <CustomerForm
+          onDone={() => {
+            setOpen(null);
+            added();
+          }}
+        />
+      </Modal>
+      <Modal open={open === 'file'} onClose={() => setOpen(null)} title="Add from a file" maxWidthClass="max-w-3xl">
+        <div className="space-y-6">
+          <section>
+            <h2 className="font-semibold">Customers</h2>
+            <p className="mb-3 text-slate-600">A customer whose number is already here is updated.</p>
+            <ListImport kind="customers" what={['customer', 'customers']} onDone={added} />
+          </section>
+          <section className="border-t border-slate-200 pt-5">
+            <h2 className="font-semibold">Their own part numbers</h2>
+            <p className="mb-3 text-slate-600">
+              When a buyer writes their number for an item, it is found at once. New ones are also remembered from quotes you approve.
+            </p>
+            <ListImport kind="part_numbers" what={['part number', 'part numbers']} onDone={() => undefined} />
+          </section>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function CustomerForm({ onDone }: { onDone: () => void }) {
+  const { notify } = useToast();
+  const [form, setForm] = useState({ erpCustomerId: '', name: '', domain: '', terms: '' });
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value });
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    const { domain, terms, ...rest } = form;
     try {
       await apiFetch('/v1/customers', {
         method: 'POST',
-        body: JSON.stringify({ erpCustomerId: erpId, name, emailDomains: domain ? [domain] : [] }),
+        body: JSON.stringify({ ...rest, terms: terms.trim() || null, emailDomains: domain.trim() ? [domain.trim().replace(/^.*@/, '')] : [] }),
       });
-      setName('');
-      setErpId('');
-      setDomain('');
+      setForm({ erpCustomerId: '', name: '', domain: '', terms: '' });
       notify('success', 'Customer added');
-      void qc.invalidateQueries({ queryKey: ['customers'] });
+      onDone();
     } catch (err) {
       notify('error', err instanceof ApiError ? err.message : 'The customer was not added. Try again.');
     }
   };
 
   return (
-    <div className="min-h-full">
-      <PageHeader title="Customers" subtitle="A buyer is recognized by their email domain." />
-      <div className="mx-auto max-w-5xl space-y-5 p-6">
-        <SectionCard title="Add a customer">
-          <form onSubmit={create} className="flex flex-wrap gap-2.5 text-xs">
-            <input required aria-label="Customer number" placeholder="Customer number, e.g. C-200" value={erpId} onChange={(e) => setErpId(e.target.value)} className="w-40 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input required aria-label="Company name" placeholder="Company name" value={name} onChange={(e) => setName(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input aria-label="Email domain" placeholder="Email domain, e.g. acme.com" value={domain} onChange={(e) => setDomain(e.target.value)} className="w-52 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">Add customer</button>
-          </form>
-        </SectionCard>
-
-        {can('rules:manage') && (
-          <SectionCard title="Add customers from a file" subtitle="A customer whose number is already here is updated.">
-            <ListImport kind="customers" what={['customer', 'customers']} onDone={() => void qc.invalidateQueries({ queryKey: ['customers'] })} />
-          </SectionCard>
-        )}
-        {can('rules:manage') && (
-          <SectionCard title="Add customers’ own part numbers" subtitle="When a buyer writes their number for an item, it is found at once. New ones are also remembered from quotes you approve.">
-            <ListImport kind="part_numbers" what={['part number', 'part numbers']} onDone={() => undefined} />
-          </SectionCard>
-        )}
-
-        {!data?.items.length ? (
-          <EmptyState icon={Users} title="No customers yet" />
-        ) : (
-          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
-                <tr>
-                  <th className="px-4 py-2.5">Customer number</th>
-                  <th className="px-4 py-2.5">Name</th>
-                  <th className="px-4 py-2.5">Email domains</th>
-                  <th className="px-4 py-2.5">Terms</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.items.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-50/60">
-                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-slate-800">{customerNumber(c.erp_customer_id)}</td>
-                    <td className="px-4 py-2.5 font-medium">
-                      <Link to={`/customers/${c.id}`} className="text-blue-700 hover:underline">
-                        {c.name}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-slate-500">{c.email_domains.join(', ') || '—'}</td>
-                    <td className="px-4 py-2.5 text-slate-600">{c.terms ?? ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+    <form onSubmit={create} className="space-y-4">
+      <label className="block">
+        <span className="label">Company name</span>
+        <input required className="field" value={form.name} onChange={set('name')} />
+      </label>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block">
+          <span className="label">Customer number in your ERP</span>
+          <input required className="field" placeholder="C-200" value={form.erpCustomerId} onChange={set('erpCustomerId')} />
+        </label>
+        <label className="block">
+          <span className="label">Payment terms (optional)</span>
+          <input className="field" placeholder="Net 30" value={form.terms} onChange={set('terms')} />
+        </label>
       </div>
-    </div>
+      <label className="block">
+        <span className="label">Email domain (optional)</span>
+        <input className="field" placeholder="theircompany.com" value={form.domain} onChange={set('domain')} />
+        <span className="mt-1 block text-xs text-slate-600">Requests from this domain are matched to this customer.</span>
+      </label>
+      <button type="submit" className="btn btn-primary">
+        Add customer
+      </button>
+    </form>
   );
 }
 
@@ -224,6 +317,7 @@ export function AliasesPage() {
           confidence: string;
           confirmations: number;
           status: string;
+          customerName: string | null;
           catalog_item: { sku: string; name: string };
         }>;
       }>('/v1/aliases'),
@@ -242,39 +336,55 @@ export function AliasesPage() {
   return (
     <div className="min-h-full">
       <PageHeader title="Remembered wording" subtitle="What buyers call an item, learned from quotes you approved. Retire anything that is wrong." />
-      <div className="mx-auto max-w-6xl p-6">
+      <div className="page">
         {!data?.items.length ? (
           <EmptyState icon={Tags} title="Nothing remembered yet" description="Approve a quote and its wording is remembered for that customer." />
         ) : (
-          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+          <DataTable label="Wording">
+              <thead>
                 <tr>
-                  <th className="px-4 py-2.5">Buyer writes</th>
-                  <th className="px-4 py-2.5">Means</th>
-                  <th className="px-4 py-2.5">How it was learned</th>
-                  <th className="px-4 py-2.5">Times confirmed</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5 text-right">Actions</th>
+                  <th>Buyer writes</th>
+                  <th>Means</th>
+                  <th className="hidden md:table-cell">How it was learned</th>
+                  <th className="num hidden sm:table-cell">Times confirmed</th>
+                  <th className="hidden sm:table-cell">Status</th>
+                  <th>
+                    <span className="sr-only">Change</span>
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {data.items.map((a) => (
-                  <tr key={a.id} className="hover:bg-slate-50/60">
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{a.raw_text_norm}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-blue-700">{a.catalog_item.sku}</td>
-                    <td className="px-4 py-2.5 text-slate-500">{aliasSource(a.source)}</td>
-                    <td className="px-4 py-2.5 tabular-nums">{a.confirmations}</td>
-                    <td className="px-4 py-2.5"><StatusBadge value={a.status} /></td>
-                    <td className="px-4 py-2.5 text-right space-x-3">
-                      <button type="button" onClick={() => void setStatus(a.id, 'active')} className="font-medium text-emerald-600 hover:underline">Approve</button>
-                      <button type="button" onClick={() => void setStatus(a.id, 'retired')} className="font-medium text-red-600 hover:underline">Retire</button>
+                  <tr key={a.id}>
+                    <td>
+                      “{a.raw_text_norm}”
+                      <span className="block text-xs text-slate-600">{a.customerName ?? 'Every customer'}</span>
+                    </td>
+                    <td>
+                      <span className="block whitespace-nowrap font-semibold">{a.catalog_item.sku}</span>
+                      <span className="text-slate-600">{a.catalog_item.name}</span>
+                    </td>
+                    <td className="hidden text-slate-600 md:table-cell">{aliasSource(a.source)}</td>
+                    <td className="num hidden sm:table-cell">{a.confirmations}</td>
+                    <td className="hidden sm:table-cell">
+                      <StatusBadge value={a.status} />
+                    </td>
+                    <td className="num">
+                      {a.status !== 'active' && (
+                        <button type="button" onClick={() => void setStatus(a.id, 'active')} className="btn">
+                          Approve
+                        </button>
+                      )}
+                      {a.status !== 'retired' && (
+                        <button type="button" onClick={() => void setStatus(a.id, 'retired')} className="btn ml-2">
+                          Retire
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
         )}
       </div>
     </div>
@@ -284,13 +394,14 @@ export function AliasesPage() {
 export function PriceRulesPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
+  const [open, setOpen] = useState<'discount' | 'file' | null>(null);
   const [pct, setPct] = useState('15');
   const [testResult, setTestResult] = useState<string | null>(null);
 
   const { data } = useQuery({
     queryKey: ['price-rules'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; rule_type: string; priority: number; rule_payload: unknown }>; fromErp: number; fromFile: number }>('/v1/price-rules'),
+      apiFetch<{ items: Array<{ id: string; rule_type: string; customer_id: string | null; rule_payload: unknown }>; fromErp: number; fromFile: number }>('/v1/price-rules'),
   });
 
   const testRule = async () => {
@@ -311,6 +422,7 @@ export function PriceRulesPage() {
         method: 'POST',
         body: JSON.stringify({ ruleType: 'PCT_OFF_LIST', rulePayload: { pct }, priority: 100 }),
       });
+      setOpen(null);
       notify('success', 'Price rule saved');
       void qc.invalidateQueries({ queryKey: ['price-rules'] });
     } catch (err) {
@@ -318,67 +430,105 @@ export function PriceRulesPage() {
     }
   };
 
+  const fromErp = data?.fromErp ?? 0;
+  const fromFile = data?.fromFile ?? 0;
+
   return (
     <div className="min-h-full">
-      <PageHeader title="Price rules" subtitle="Used when your ERP has no price of its own for the customer." />
-      <div className="mx-auto max-w-5xl space-y-5 p-6">
-        <SectionCard title="Discount for everyone">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <label htmlFor="pct-off" className="font-medium text-slate-700">Percent off list price</label>
-            <input id="pct-off" inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
-            <button type="button" onClick={() => void testRule()} className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium hover:bg-slate-50">
-              Try it on a $20 item
+      <PageHeader
+        title="Price rules"
+        subtitle="Used when your ERP has no price of its own for the customer."
+        actions={
+          <>
+            <button type="button" className="btn" onClick={() => setOpen('file')}>
+              Add agreed prices from a file
             </button>
-            <button type="button" onClick={() => void createRule()} className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">
-              Save rule
+            <button type="button" className="btn btn-primary" onClick={() => setOpen('discount')}>
+              Add a discount
             </button>
-            {testResult && <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-mono font-medium text-emerald-700">{testResult}</span>}
-          </div>
-        </SectionCard>
-
-        <SectionCard
-          title="Prices agreed with customers"
-          subtitle="One row for each customer and item. Leave the customer empty for a price everyone gets. A price already here is replaced."
-        >
-          <ListImport kind="prices" what={['price', 'prices']} onDone={() => void qc.invalidateQueries({ queryKey: ['price-rules'] })} />
-          {Boolean(data?.fromFile) && <p className="mt-3 text-sm text-slate-600">{data!.fromFile === 1 ? 'One price from a file is in use.' : `${data!.fromFile.toLocaleString()} prices from files are in use.`}</p>}
-        </SectionCard>
-
-        {Boolean(data?.fromErp) && (
-          <p className="text-sm text-slate-600">
-            {data!.fromErp.toLocaleString()} prices from the price levels in your ERP are used when it cannot be reached. Change them there.
-          </p>
-        )}
-
-        {!data?.items.length ? (
+          </>
+        }
+      />
+      <div className="page space-y-4">
+        {!data ? (
+          <Loading what="price rules" />
+        ) : !data.items.length && !fromErp && !fromFile ? (
           <EmptyState icon={Scale} title="No price rules" description="Quotes use the contract price from the ERP, or the list price." />
         ) : (
-          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+          <DataTable label="Price rules">
+            <thead>
+              <tr>
+                <th>Rule</th>
+                <th>What it does</th>
+                <th className="hidden sm:table-cell">Who gets it</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fromFile > 0 && (
                 <tr>
-                  <th className="px-4 py-2.5">Rule</th>
-                  <th className="px-4 py-2.5">Priority</th>
-                  <th className="px-4 py-2.5">Setting</th>
+                  <td className="font-semibold">Prices agreed with customers</td>
+                  <td>{fromFile === 1 ? 'One price from a file' : `${fromFile.toLocaleString()} prices from files`}</td>
+                  <td className="hidden sm:table-cell">The customer in the file, or everyone</td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.items.map((r) => (
-                  <tr key={r.id}>
-                    <td className="px-4 py-2.5 font-semibold text-slate-900">{ruleName(r.rule_type)}</td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">{r.priority}</td>
-                    <td className="px-4 py-2.5 text-slate-600">
-                      {Object.entries((r.rule_payload ?? {}) as Record<string, unknown>)
-                        .map(([k, v]) => specText(k, typeof v === 'object' ? JSON.stringify(v) : v))
-                        .join(', ')}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              )}
+              {fromErp > 0 && (
+                <tr>
+                  <td className="font-semibold">Price levels in your ERP</td>
+                  <td>{fromErp.toLocaleString()} prices, used when the ERP cannot be reached. Change them there.</td>
+                  <td className="hidden sm:table-cell">Customers on that level</td>
+                </tr>
+              )}
+              {data.items.map((r) => (
+                <tr key={r.id}>
+                  <td className="font-semibold">{ruleName(r.rule_type)}</td>
+                  <td>
+                    {Object.entries((r.rule_payload ?? {}) as Record<string, unknown>)
+                      .map(([k, v]) => specText(k, typeof v === 'object' ? JSON.stringify(v) : v))
+                      .join(', ')}
+                  </td>
+                  <td className="hidden sm:table-cell">{r.customer_id ? 'One customer' : 'Everyone without a price of their own'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </DataTable>
         )}
       </div>
+
+      <Modal open={open === 'discount'} onClose={() => setOpen(null)} title="Add a discount" subtitle="Everyone gets it, unless they have a price of their own.">
+        <label className="block">
+          <span className="label">Percent off list price</span>
+          <input inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} className="field max-w-28" />
+        </label>
+        {testResult && (
+          <p role="status" className="mt-3 rounded-lg bg-blue-50 px-3 py-2">
+            A $20 item would be quoted at {testResult}
+          </p>
+        )}
+        <div className="mt-5 flex flex-wrap gap-2">
+          <button type="button" onClick={() => void createRule()} className="btn btn-primary">
+            Save rule
+          </button>
+          <button type="button" onClick={() => void testRule()} className="btn">
+            Try it on a $20 item
+          </button>
+        </div>
+      </Modal>
+      <Modal
+        open={open === 'file'}
+        onClose={() => setOpen(null)}
+        title="Prices agreed with customers"
+        subtitle="One row for each customer and item. Leave the customer empty for a price everyone gets. A price already here is replaced."
+        maxWidthClass="max-w-3xl"
+      >
+        <ListImport
+          kind="prices"
+          what={['price', 'prices']}
+          onDone={() => {
+            setOpen(null);
+            void qc.invalidateQueries({ queryKey: ['price-rules'] });
+          }}
+        />
+      </Modal>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
 import { StatusBadge, useToast } from '../components/ui';
-import { formatMoney, formatPct } from '../lib/format';
+import { formatDate, formatMoney, formatPct } from '../lib/format';
 import { CustomerPicker } from './workbench/CustomerPicker';
 import {
   CatalogDialog,
@@ -361,7 +361,7 @@ export function WorkbenchPage() {
                     Ship to <span className="text-slate-900">{version.header.shipTo ?? 'not given'}</span>
                   </span>
                   <span className="text-slate-600">
-                    Valid until <span className="text-slate-900 tabular-nums">{version.header.validUntil ?? 'not set'}</span>
+                    Valid until <span className="text-slate-900 tabular-nums">{version.header.validUntil ? formatDate(version.header.validUntil) : 'not set'}</span>
                   </span>
                   {!frozen && (
                     <button type="button" className="font-medium text-blue-700 hover:underline" onClick={() => setDialog({ kind: 'header' })}>

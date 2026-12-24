@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { ExtractedHeader } from '@cd/contracts';
-import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { QUEUES } from '../understanding/pipeline.constants.js';
+import { inTurn } from '../understanding/turns.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { FREE_MAIL_DOMAINS } from './free-mail.js';
 
@@ -125,7 +126,7 @@ export class CustomersService {
       await this.matchQueue.add(
         'match.lines',
         { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `match:${params.tenantId}:${params.rfqId}` },
+        await inTurn(this.tenancy, params.tenantId, `match:${params.tenantId}:${params.rfqId}`, { rfqId: params.rfqId }),
       );
     }
   }

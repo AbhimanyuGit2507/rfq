@@ -305,7 +305,7 @@ export class OrdersService {
       wanted.push({
         kind: 'DUPLICATE_PO',
         severity: 'critical',
-        message: `Purchase order ${order.buyer_po_number} already came in on ${twice.created_at.toISOString().slice(0, 10)}. Approve this one only if it is a second order.`,
+        message: `Purchase order ${order.buyer_po_number} already came in on ${twice.created_at.toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' })}. Approve this one only if it is a second order.`,
         data: { orderId: twice.id },
       });
     }

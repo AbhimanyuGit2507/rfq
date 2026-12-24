@@ -8,7 +8,7 @@ const MAKERS = ['Ridge Union', 'Harbor Works', 'North Mill', 'Delta Forge'];
 const WORDS = ['for general industrial use', 'indoor and outdoor rated', 'corrosion resistant finish', 'contractor pack with hardware'];
 const nameOf = (i: number) => `${MAKERS[i % 4]} ${KINDS[i % 10]} model ${10_000 + i} ${(i % 48) + 1} in x ${(i % 7) + 2} in, ${WORDS[i % 4]}, series ${i % 97}`;
 const file = (from: number, to: number) =>
-  ['sku,name,mpn,brand,base_uom,list_price', ...Array.from({ length: to - from }, (_, k) => `L-${from + k},"${nameOf(from + k)}",M${from + k},${MAKERS[(from + k) % 4]},EA,5.00`)].join('\n');
+  ['sku,name,mpn,brand,base_uom,list_price,standard_cost', ...Array.from({ length: to - from }, (_, k) => `L-${from + k},"${nameOf(from + k)}",M${from + k},${MAKERS[(from + k) % 4]},EA,5.00,3.00`)].join('\n');
 
 const SIZE = 20_000;
 let stack: Stack;
@@ -22,9 +22,18 @@ afterAll(async () => {
   await stack?.close();
 });
 
-it('imports a catalog of 20,000 items', async () => {
-  await stack.importCatalog(file(0, SIZE));
+it('imports a catalog of 20,000 items, three at a time, while everyone else goes on working', async () => {
+  let [last, longest] = [performance.now(), 0];
+  const beat = setInterval(() => {
+    const now = performance.now();
+    longest = Math.max(longest, now - last);
+    last = now;
+  }, 10);
+  await Promise.all([1, 2, 3].map(() => stack.importCatalog(file(0, SIZE))));
+  clearInterval(beat);
   expect(await active()).toBe(SIZE);
+  // This one process also answers everybody's clicks. Reading the uploaded file is the longest it is busy.
+  expect(longest).toBeLessThan(1_000);
 }, 120_000);
 
 it('quotes a long request against it', async () => {
@@ -37,6 +46,15 @@ it('quotes a long request against it', async () => {
     90_000,
   );
   expect(version.lines.map((l: any) => (l.catalog_item_id ? l.sku_snapshot : null))).toEqual(wanted.map((i) => `L-${i}`));
+}, 120_000);
+
+it('approves a quote while the catalog is loaded again', async () => {
+  const { quote, version } = await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject: 'RFQ meanwhile', body: `Please quote\n3 ea ${nameOf(7)}\n` });
+  const loading = stack.importCatalog(file(0, SIZE)).then(() => 'loaded');
+  await new Promise((r) => setTimeout(r, 6_000));
+  const approving = stack.api('post', `/v1/quotes/${quote.id}/submit`, { rowVersion: version.row_version }).then((r) => r.status);
+  expect(await Promise.race([loading, approving])).toBe(201);
+  await loading;
 }, 120_000);
 
 it('keeps what an admin set by hand, and hides what a new full file leaves out', async () => {

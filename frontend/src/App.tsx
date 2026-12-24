@@ -1,6 +1,7 @@
 import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { HexMark } from './components/HexMark';
 import { AppShell } from './components/AppShell';
 import { ToastProvider } from './components/ui';
 import { AuthProvider, useAuth } from './lib/auth';
@@ -59,8 +60,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 
 function NotFound() {
   return (
-    <div className="p-8">
-      <h1 className="text-xl font-semibold">There is no page at this address</h1>
+    <div className="mx-auto flex max-w-md flex-col items-center px-6 py-24 text-center">
+      <HexMark state="open" label="Nothing here" className="h-14 w-14" />
+      <h1 className="mt-6 text-xl font-semibold">There is no page at this address</h1>
       <p className="mt-2 text-slate-600">The link may be old, or cut off when it was copied.</p>
       <Link to="/today" className="btn btn-primary mt-4">
         Go to Today

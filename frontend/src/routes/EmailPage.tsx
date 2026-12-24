@@ -64,7 +64,7 @@ export function EmailPage() {
   return (
     <div className="min-h-full">
       <PageHeader title="Your account" subtitle="The mailbox you send quotes from, and how you sign in." />
-      <div className="mx-auto max-w-2xl space-y-4 px-4 pb-10 sm:px-6">
+      <div className="page space-y-4">
         {account && (
           <SectionCard title={account.status === 'connected' ? 'Connected' : 'Connect again'}>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
