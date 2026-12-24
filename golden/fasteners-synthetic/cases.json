@@ -248,5 +248,36 @@
         "expect": "HN-050-316"
       }
     ]
+  },
+  {
+    "id": "separate-columns",
+    "via": "csv",
+    "content": "Qty,Item,Size,Length,Grade\n30,Hex cap screw,1/2-13,2,8\n45,Hex cap screw,3/8-16,1-1/2,5\n20,Hex cap screw,1/4-20,3/4,316\n60,Hex nut,5/8-11,,8\n10,Hex cap screw,1/2-13,2-1/4,8\n25,Socket head cap screw,M8,30,12.9\n",
+    "lines": [
+      {
+        "text": "30,Hex cap screw,1/2-13,2,8",
+        "expect": "HCS-050-200-G8Y"
+      },
+      {
+        "text": "45,Hex cap screw,3/8-16,1-1/2,5",
+        "expect": "HCS-038-150-G5Z"
+      },
+      {
+        "text": "20,Hex cap screw,1/4-20,3/4,316",
+        "expect": "HCS-025-075-316"
+      },
+      {
+        "text": "60,Hex nut,5/8-11,,8",
+        "expect": "HN-063-G8Y"
+      },
+      {
+        "text": "10,Hex cap screw,1/2-13,2-1/4,8",
+        "expect": "none"
+      },
+      {
+        "text": "25,Socket head cap screw,M8,30,12.9",
+        "expect": "SHCS-M8-30-129"
+      }
+    ]
   }
 ]

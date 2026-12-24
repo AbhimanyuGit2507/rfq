@@ -69,7 +69,9 @@ export class MockLlmProvider implements LlmProviderAdapter {
         manufacturer: findIdx(/mfr|mfg|brand|manufacturer/),
         lineNumber: findIdx(/^line|^#$|^item\s*#/),
         notes: findIdx(/note|comment|remark/),
-        attributes: {},
+        attributes: Object.fromEntries(
+          [['diameter', findIdx(/^size$|^diameter$/)], ['length', findIdx(/^length$/)], ['grade', findIdx(/^grade$/)]].filter(([, i]) => i !== null),
+        ),
         confidence: {
           qty: qtyIdx !== null ? 0.95 : 0.2,
           description: descIdx !== null ? 0.95 : 0.2,

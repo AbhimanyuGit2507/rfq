@@ -22,7 +22,8 @@ function readStated(
   if (def.type === 'enum') {
     const known = def.values.find((v) => v === lower || v.replaceAll('_', ' ') === lower) ?? def.synonyms?.[lower];
     // A value nobody defined ("cadmium") is kept: it was asked for, and no item can be shown to have it.
-    return known ?? pack.extract(value)[def.key] ?? lower;
+    // A bare "8" in a grade column only means something with the name of the column in front.
+    return known ?? pack.extract(value)[def.key] ?? pack.extract(`${def.key} ${value}`)[def.key] ?? lower;
   }
   const fastener = pack.spec.size_parser === 'fastener';
   const metric = /^m?\s*(\d+(?:\.\d+)?)\s*(?:mm)?$/i.exec(value);
@@ -47,6 +48,33 @@ function readStated(
     return `${Number(n[1])} ${isMetric ? 'mm' : 'tpi'}`;
   }
   return lower;
+}
+
+/**
+ * True when the value repeats what the pack already read, filed under another name: "316" as a grade
+ * beside 316 stainless, "hex" as the head of a hex nut. Anything it says beyond that still counts.
+ */
+function saysNothingNew(
+  pack: LoadedVerticalPack,
+  def: LoadedVerticalPack['spec']['attributes'][number],
+  value: string,
+  packed: Record<string, unknown>,
+): boolean {
+  if (def.type !== 'enum') return false;
+  const says = Object.entries(pack.extract(value));
+  if (pack.unread(value).length > 0) return false;
+  // Only words that tell nothing apart ("cap"), unless this attribute has a value of that name ("steel").
+  if (says.length === 0) return !def.values.includes(value.toLowerCase());
+  const notCompared = pack.spec.implications.some((i) => i.in.includes(String(packed[i.attribute])) && i.drop.includes(def.key));
+  return says.every(([k, v]) => (k === def.key ? notCompared : packed[k] === v));
+}
+
+/** A cell from a column of its own, in the words it would have within a description: `2" long`, "grade 8". */
+export function cellInWords(pack: LoadedVerticalPack, key: string, value: string, metric: boolean): string {
+  if (!/^\d[\d\s./-]*$/.test(value)) return value;
+  if (key === 'length' && pack.spec.size_parser === 'fastener') return `${value}${metric ? ' mm' : '"'} long`;
+  const named = `${key} ${value}`;
+  return pack.extract(value)[key] === undefined && pack.extract(named)[key] !== undefined ? named : value;
 }
 
 /**
@@ -76,6 +104,7 @@ export function mergeAttributes(
     }
     const def = pack.spec.attributes.find((a) => a.key === key);
     if (!def) continue;
+    if (saysNothingNew(pack, def, value, packed)) continue;
     const read = readStated(pack, def, value, { ...stated, ...packed });
     if (read !== undefined) out[key] = read;
   }

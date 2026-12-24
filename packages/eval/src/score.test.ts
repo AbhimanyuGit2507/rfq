@@ -13,6 +13,12 @@ describe('scoring', () => {
     expect(scoreLine({ text: '', expect: 'A' }, actual(null))).toBe('missed_match');
     expect(scoreLine({ text: '', expect: 'A' }, undefined)).toBe('lost_line');
   });
+  it('reports a quantity that is not the one asked for', () => {
+    const c = { id: 'c', via: 'body' as const, content: '', lines: [{ text: '1', expect: 'A', qty: 5 }, { text: '2', expect: 'B', qty: 5 }, { text: '3', expect: 'C' }] };
+    const r = scoreCases([{ case: c, actual: [{ ...actual('A'), qty: 5 }, { ...actual('B'), qty: null }, { ...actual('C'), qty: 9 }] }]);
+    expect(r.wrongQty).toBe(1);
+    expect(r.failures).toMatchObject([{ text: '2', outcome: 'wrong_qty' }]);
+  });
   it('reports precision, coverage and whether the right item was offered', () => {
     const r = scoreCases([
       {

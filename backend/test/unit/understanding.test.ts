@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/common/config.js';
 import { mergeAttributes } from '../../src/modules/understanding/line-attributes.js';
+import { loadDefaultPack } from '@cd/vertical-packs';
 import { splitText } from '../../src/modules/understanding/text-chunks.js';
 import { UnderstandingService } from '../../src/modules/understanding/understanding.service.js';
 import { testEnv } from './env.js';
@@ -207,6 +208,27 @@ describe('scanned pages', () => {
 });
 
 describe('table columns', () => {
+  it('reads a size, length and grade in columns of their own as one item', async () => {
+    const headers = ['Qty', 'Item', 'Size', 'Length', 'Grade'];
+    const { saved } = await extract({
+      body: '',
+      docs: [doc({ tables: [table(headers, [
+        ['30', 'Hex cap screw', '1/2-13', '2', '8'],
+        ['20', 'Hex cap screw', '1/4-20', '3/4', '316'],
+        ['25', 'Socket head cap screw', 'M8', '30', '12.9'],
+        ['5', 'Hex cap screw 1/2-13', '', '2', '5'],
+      ])] })],
+      answer: () => cols({ qty: 0, description: 1, attributes: { diameter: 2, length: 3, grade: 4 } }),
+    });
+    expect(saved[0]!.attributes).toMatchObject({ diameter: 0.5, length: 2, grade: 'grade_8' });
+    expect(saved[1]!.attributes).toMatchObject({ length: 0.75, material: 'stainless_316' });
+    expect(saved[1]!.attributes).not.toHaveProperty('grade');
+    expect(saved[2]!.attributes).toMatchObject({ diameter: '8 mm', length: '30 mm', grade: 'class_12_9' });
+    expect(saved[3]!.attributes).toMatchObject({ length: 2, grade: 'grade_5' });
+    // Every word is understood, so nothing is left that would send the line to a person.
+    for (const l of saved) expect(loadDefaultPack('fasteners').unread(l.description_raw)).toEqual([]);
+  });
+
   it('uses the buyer part number, unit price and item attribute columns', async () => {
     const { saved } = await extract({
       body: '',
@@ -245,6 +267,7 @@ describe('attributes from the model', () => {
     ],
     },
     extract: () => ({}),
+    unread: (text: string) => text.split(' '),
   };
 
   it('never overrides or resolves what the pack read, and passes the pack result through', () => {
@@ -264,6 +287,32 @@ describe('attributes from the model', () => {
       material: '316',
       length: 2,
     });
+  });
+});
+
+describe('what a model repeats under the wrong name', () => {
+  const fasteners = loadDefaultPack('fasteners');
+  const merged = (text: string, stated: Record<string, unknown>) => mergeAttributes(fasteners, fasteners.extract(text), stated);
+  const same = (text: string, stated: Record<string, unknown>) => expect(merged(text, stated)).toEqual(fasteners.extract(text));
+
+  it('counts once', () => {
+    same('1/2-13 hex nut 316 ss', { grade: '316', head: 'hex' });
+    same('5/8-11 x 3 HHCS 18-8 stainless', { grade: '18-8', drive: 'hex' });
+    const cell = '3/8"-16 x 3" 316 SS hex cap screw';
+    same(cell, { grade: cell, drive: cell, finish: cell });
+    same('3/8-16 x 1-1/2 hex cap screw grade 8', { drive: 'cap' });
+  });
+
+  it('still counts when it says anything we did not read there', () => {
+    expect(merged('3/8-16 x 1 hex cap screw', { grade: '8' })).toMatchObject({ grade: 'grade_8' });
+    expect(merged('3/8-16 x 1 hex cap screw', { material: '316' })).toMatchObject({ material: 'stainless_316' });
+    expect(merged('1/2-13 hex nut 316 ss', { grade: '304' })).toMatchObject({ grade: '304' });
+    expect(merged('1/2-13 hex nut 316 ss', { head: 'castle' })).toMatchObject({ head: 'castle' });
+    expect(merged('3/8-16 x 1 socket head cap screw', { finish: 'cadmium' })).toMatchObject({ finish: 'cadmium' });
+    // In a sentence "steel" tells nothing apart. As the material asked for it rules out stainless.
+    expect(merged('1/2-13 hex cap screw', { material: 'steel' })).toMatchObject({ material: 'steel' });
+    // The length is the same number as the diameter, and is still a length.
+    expect(merged('1/2-13 hex cap screw', { length: '1/2' })).toMatchObject({ diameter: 0.5, length: 0.5 });
   });
 });
 

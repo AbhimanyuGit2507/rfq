@@ -13,12 +13,16 @@ async function postJson<T>(
   body: unknown,
   timeoutMs: number,
 ): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const signal = AbortSignal.timeout(timeoutMs);
+  const deadline = Date.now() + timeoutMs;
+  let res: Response;
+  for (;;) {
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
+    // Over the limit for this minute: wait as long as asked. A longer wait is left to the job's own retries.
+    const waitMs = Number(res.headers.get('retry-after')) * 1000;
+    if (res.status !== 429 || !(waitMs > 0) || Date.now() + waitMs > deadline) break;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
   if (!res.ok) {
     // The provider's error type and message only; request content is never logged.
     const detail = (await res.json().catch(() => null)) as {
@@ -46,12 +50,19 @@ function finish(
 }
 
 export class OpenAiLlmProvider implements LlmProviderAdapter {
-  readonly name = 'openai';
+  readonly name: string = 'openai';
+  protected readonly label: string = 'OpenAI';
+  protected readonly url: string = 'https://api.openai.com/v1/chat/completions';
 
   constructor(private readonly apiKey: string) {}
 
+  /** What only some providers with this API accept. */
+  protected extra(_params: ProviderInvokeParams): Record<string, unknown> {
+    return {};
+  }
+
   async invoke(params: ProviderInvokeParams): Promise<ProviderInvokeResult> {
-    if (!this.apiKey) throw new Error('OpenAI API key not configured');
+    if (!this.apiKey) throw new Error(`${this.label} API key not configured`);
     const content: Array<Record<string, unknown>> = [{ type: 'text', text: params.userPrompt }];
     for (const b64 of params.imagesBase64 ?? []) {
       content.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${b64}` } });
@@ -60,10 +71,11 @@ export class OpenAiLlmProvider implements LlmProviderAdapter {
       choices?: Array<{ finish_reason?: string; message?: { content?: string | null; refusal?: string | null } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     }>(
-      'OpenAI',
-      'https://api.openai.com/v1/chat/completions',
+      this.label,
+      this.url,
       { Authorization: `Bearer ${this.apiKey}` },
       {
+        ...this.extra(params),
         model: params.model,
         temperature: 0,
         max_completion_tokens: params.maxOutputTokens,
@@ -85,12 +97,23 @@ export class OpenAiLlmProvider implements LlmProviderAdapter {
         ? choice.finish_reason
         : null;
     return finish(
-      'OpenAI',
+      this.label,
       params,
       { input: data.usage?.prompt_tokens, output: data.usage?.completion_tokens },
       failure,
       choice?.message?.content,
     );
+  }
+}
+
+/** The same API as OpenAI. The models reason before they answer, so the effort counts. */
+export class GroqLlmProvider extends OpenAiLlmProvider {
+  override readonly name = 'groq';
+  protected override readonly label = 'Groq';
+  protected override readonly url = 'https://api.groq.com/openai/v1/chat/completions';
+
+  protected override extra(params: ProviderInvokeParams): Record<string, unknown> {
+    return { reasoning_effort: params.effort };
   }
 }
 

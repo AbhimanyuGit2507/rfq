@@ -11,6 +11,10 @@ export function modelFor(kind: string, task: TaskName, configured: string): stri
       return LIGHT_TASKS.has(task) ? 'claude-haiku-5-5' : 'claude-sonnet-5-6';
     case 'openai':
       return 'gpt-4o-mini';
+    case 'groq':
+      // The only one of these that takes a picture is Qwen.
+      if (task === 'read_scan') return 'qwen/qwen3.8-27b';
+      return LIGHT_TASKS.has(task) ? 'openai/gpt-oss-20b' : 'openai/gpt-oss-120b';
     case 'mock':
       return 'mock';
     default:

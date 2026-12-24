@@ -4,6 +4,8 @@ export interface ExpectedLine {
   text: string;
   /** SKU when the line identifies one item. `choose` when a careful rep would have to ask. `none` when we do not sell it. */
   expect: string;
+  /** The quantity asked for, where the case checks it. */
+  qty?: number;
   /** For `choose`: SKUs that must be among the suggestions. */
   offers?: string[];
 }
@@ -18,6 +20,7 @@ export interface EvalCase {
 
 export interface ActualLine {
   chosenSku: string | null;
+  qty?: number | null;
   suggestedSkus: string[];
   reason: string | null;
 }
@@ -43,7 +46,9 @@ export interface EvalReport {
   matchCoverage: number;
   /** Of the lines left to the rep where a right answer exists, how often it was among the suggestions. */
   suggestionRecall: number;
-  failures: Array<{ caseId: string; outcome: Outcome | 'not_suggested'; text: string; expect: string; got: string | null; reason: string | null }>;
+  /** Lines whose quantity is not the one asked for. */
+  wrongQty: number;
+  failures: Array<{ caseId: string; outcome: Outcome | 'not_suggested' | 'wrong_qty'; text: string; expect: string; got: string | null; reason: string | null }>;
 }
 
 const ratio = (a: number, b: number) => (b === 0 ? 1 : Number((a / b).toFixed(4)));
@@ -61,6 +66,7 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
   let lines = 0;
   let answerable = 0;
   let suggested = 0;
+  let wrongQty = 0;
 
   for (const { case: c, actual } of results) {
     c.lines.forEach((expected, i) => {
@@ -70,6 +76,10 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
       outcomes[outcome]++;
       const failure = { caseId: c.id, text: expected.text, expect: expected.expect, got: got?.chosenSku ?? null, reason: got?.reason ?? null };
       if (outcome !== 'right_match' && outcome !== 'right_abstain') failures.push({ ...failure, outcome });
+      if (got && expected.qty !== undefined && got.qty !== expected.qty) {
+        wrongQty++;
+        failures.push({ ...failure, outcome: 'wrong_qty', reason: `Quantity ${got.qty ?? 'missing'}, asked for ${expected.qty}` });
+      }
 
       const wanted = outcome === 'missed_match' ? [expected.expect] : outcome === 'right_abstain' ? (expected.offers ?? []) : [];
       if (wanted.length > 0) {
@@ -93,6 +103,7 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
       results.flatMap((r) => r.case.lines).filter((l) => l.expect !== 'choose' && l.expect !== 'none').length,
     ),
     suggestionRecall: ratio(suggested, answerable),
+    wrongQty,
     failures,
   };
 }

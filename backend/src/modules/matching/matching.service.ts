@@ -1,6 +1,7 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
+import { logJson } from '../../common/logger.js';
 import { Evidence, MatchCandidate, MatchResult } from '@cd/contracts';
 import type { Rfq, RfqLine } from '@prisma/client';
 import { loadDefaultPack, LoadedVerticalPack } from '@cd/vertical-packs';
@@ -44,6 +45,16 @@ function toCandidate(
       .filter((e) => e.state === 'conflict')
       .map((e) => ({ attribute: e.attribute, requested: e.requested ?? '', item: e.item ?? '' })),
   };
+}
+
+/** Keeps one review request at a few thousand tokens. */
+const REVIEW_LINES = 4;
+const REVIEW_CANDIDATES = 10;
+
+/** An item's facts without the note of where each came from. */
+function withoutSource(specs: unknown): Record<string, unknown> {
+  const { _src, ...facts } = (specs ?? {}) as Record<string, unknown>;
+  return facts;
 }
 
 @Injectable()
@@ -265,11 +276,12 @@ export class MatchingService {
       }
     });
 
-    // Stage 4: the model orders what search found and may raise doubts (≤ 10 lines/call, §14.4).
+    // Stage 4: the model orders the best of what search found and may raise doubts (§14.4). The best come
+    // first, so an item that could be chosen is always among them.
     // It cannot select an item: a match is always decided by decideFromSearch.
     const toReview = pending.filter((p) => !p.decided && p.candidates.length > 0);
-    for (let i = 0; i < toReview.length; i += 10) {
-      const batch = toReview.slice(i, i + 10);
+    for (let i = 0; i < toReview.length; i += REVIEW_LINES) {
+      const batch = toReview.slice(i, i + REVIEW_LINES);
       try {
         const { output } = await this.llm.run<RerankOutput>(
           'rerank',
@@ -278,11 +290,11 @@ export class MatchingService {
               lineNo: p.lineNo,
               rawText: p.rawText,
               attributes: p.attrs,
-              candidates: p.candidates.map((c, idx) => ({
+              candidates: p.candidates.slice(0, REVIEW_CANDIDATES).map((c, idx) => ({
                 idShort: `c${idx + 1}`,
                 sku: c.sku ?? '',
                 name: c.name ?? '',
-                specs: p.rows.find((r) => r.id === c.catalogItemId)?.specs ?? {},
+                specs: withoutSource(p.rows.find((r) => r.id === c.catalogItemId)?.specs),
               })),
             })),
           },
@@ -299,8 +311,9 @@ export class MatchingService {
           const rest = p.candidates.filter((c) => !ranked.includes(c));
           p.decided = decideFromSearch([...new Set(ranked), ...rest], doubted);
         }
-      } catch {
+      } catch (err) {
         // The decision below needs no model. The order of suggestions and any doubt the model had are lost.
+        logJson('warn', 'Suggestions were not reviewed by the model', { rfqId: rfq.id, lines: batch.length, err: (err as Error).message });
       }
     }
 
