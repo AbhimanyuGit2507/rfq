@@ -638,6 +638,22 @@ model UsageMeter {
   @@map("usage_meters")
 }
 
+model BuyerResponse {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String   @db.Uuid
+  quotation_id String   @db.Uuid
+  link_id      String   @db.Uuid
+  version      Int
+  action       String
+  buyer_name   String?
+  note         String?
+  created_at   DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, quotation_id, created_at(sort: Desc)])
+  @@map("buyer_responses")
+}
+
 model Notification {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id  String    @db.Uuid

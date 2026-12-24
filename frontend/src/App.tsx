@@ -26,7 +26,7 @@ const FollowupsPage = page(phase2, 'FollowupsPage');
 const OrderReviewPage = page(() => import('./routes/OrderReviewPage'), 'OrderReviewPage');
 const OrdersPage = page(phase2, 'OrdersPage');
 const ReportsPage = page(phase2, 'ReportsPage');
-const BuyerQuoteLinkPage = page(phase3, 'BuyerQuoteLinkPage');
+const BuyerQuoteLinkPage = page(() => import('./routes/BuyerPage'), 'BuyerQuoteLinkPage');
 const CopilotPage = page(phase3, 'CopilotPage');
 const PartnerPage = page(phase3, 'PartnerPage');
 const SourcingPage = page(phase3, 'SourcingPage');

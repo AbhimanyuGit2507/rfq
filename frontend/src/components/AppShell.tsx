@@ -6,6 +6,7 @@ import { apiFetch, setCsrfToken } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { DeletionNotice } from '../routes/WorkspaceData';
 import { Logo } from './HexMark';
+import { NotificationBell } from './Notifications';
 
 interface NavItem {
   to: string;
@@ -128,6 +129,9 @@ export function AppShell() {
           <div className="font-semibold leading-tight">{session?.productName ?? 'Counterdesk'}</div>
           {tenants.length < 2 && tenantName && <div className="truncate text-xs text-slate-500">{tenantName}</div>}
         </div>
+        <div className="ml-auto hidden lg:block">
+          <NotificationBell />
+        </div>
         <button type="button" onClick={() => setMobileOpen(false)} aria-label="Close menu" className="ml-auto p-1 lg:hidden">
           <X className="h-5 w-5" />
         </button>
@@ -188,6 +192,9 @@ export function AppShell() {
           </button>
           <Logo className="h-6 w-6" />
           <span className="font-semibold">{session?.productName ?? 'Counterdesk'}</span>
+          <div className="ml-auto">
+            <NotificationBell align="right" />
+          </div>
         </header>
         <DeletionNotice />
         <main className="flex-1 overflow-auto bg-slate-50">

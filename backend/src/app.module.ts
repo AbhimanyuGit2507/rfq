@@ -49,6 +49,7 @@ import { OrdersService } from './modules/orders/orders.service.js';
 import { PlatformService } from './modules/platform/platform.service.js';
 import { PriceRulesController } from './modules/pricing/price-rules.controller.js';
 import { QuotePricingService } from './modules/pricing/quote-pricing.service.js';
+import { NotificationsController } from './modules/notifications/notifications.controller.js';
 import { BuyerLinksController } from './modules/quotations/buyer-links.controller.js';
 import { QuotationsController } from './modules/quotations/quotations.controller.js';
 import {
@@ -125,6 +126,7 @@ const workerProviders =
     PriceRulesController,
     QuotationsController,
     BuyerLinksController,
+    NotificationsController,
     RfqsController,
     ErpController,
     OrdersController,

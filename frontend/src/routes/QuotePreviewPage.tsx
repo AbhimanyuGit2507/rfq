@@ -5,8 +5,38 @@ import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { StatusBadge, useToast } from '../components/ui';
 import { docName, type ErpWriteResult, finishErpWrite } from '../lib/erp';
-import { formatMoney, formatQty, formatUnitPrice } from '../lib/format';
+import { formatMoney, formatQty, formatRelativeAge, formatUnitPrice } from '../lib/format';
 import { useAuth } from '../lib/auth';
+
+/** Every question and acceptance that came through the buyer's link. */
+function BuyerReplies({ quotationId }: { quotationId: string }) {
+  const { data } = useQuery({
+    queryKey: ['quote', quotationId, 'replies'],
+    queryFn: () =>
+      apiFetch<{ items: Array<{ id: string; action: string; version: number; buyerName: string | null; note: string | null; createdAt: string }> }>(
+        `/v1/quotes/${quotationId}/buyer-responses`,
+      ),
+  });
+  if (!data?.items.length) return null;
+  return (
+    <section aria-label="From the buyer" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+      <h2 className="mb-2 text-sm font-semibold">From the buyer</h2>
+      <ul className="space-y-2 text-sm">
+        {data.items.map((r) => (
+          <li key={r.id}>
+            <span className="font-semibold">
+              {r.buyerName || 'The buyer'} {r.action === 'accept' ? 'accepted the quote' : 'asked'}
+            </span>{' '}
+            <span className="text-slate-600">
+              {formatRelativeAge(r.createdAt)} ago, version {r.version}
+            </span>
+            {r.note && <p className="whitespace-pre-line">{r.note}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function QuotePreviewPage() {
   const { id } = useParams<{ id: string }>();
@@ -220,6 +250,8 @@ export function QuotePreviewPage() {
           </a>
         </p>
       )}
+
+      <BuyerReplies quotationId={id!} />
 
       <article className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-6 sm:p-9">
         <div className="mb-7 flex flex-wrap justify-between gap-6">

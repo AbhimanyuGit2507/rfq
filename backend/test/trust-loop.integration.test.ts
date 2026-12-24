@@ -137,7 +137,7 @@ describe('a buyer link', () => {
     await stack.api('post', `/v1/quotes/${quote.id}/new-version`).expect(201);
 
     await stack.api('get', `/v1/buyer-links/${link.body.token}`).expect(409);
-    await stack.api('post', `/v1/buyer-links/${link.body.token}/respond`, { action: 'accept' }).expect(409);
+    await stack.api('post', `/v1/buyer-links/${link.body.token}/respond`, { action: 'accept', buyerName: 'Sam' }).expect(409);
     const after = await stack.api('get', `/v1/quotes/${quote.id}`).expect(200);
     expect(after.body.quotation.outcome).not.toBe('won');
   });
