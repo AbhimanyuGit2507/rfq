@@ -16,6 +16,9 @@ const master = () => import('./routes/MasterDataPages');
 const phase2 = () => import('./routes/Phase2Pages');
 const phase3 = () => import('./routes/Phase3And4Pages');
 const AdminPage = page(admin, 'AdminPage');
+const TodayPage = page(() => import('./routes/TodayPage'), 'TodayPage');
+const EmailPage = page(() => import('./routes/EmailPage'), 'EmailPage');
+const CustomerPage = page(() => import('./routes/CustomerPage'), 'CustomerPage');
 const OnboardingPage = page(admin, 'OnboardingPage');
 const SettingsPage = page(admin, 'SettingsPage');
 const AliasesPage = page(master, 'AliasesPage');
@@ -26,7 +29,7 @@ const FollowupsPage = page(phase2, 'FollowupsPage');
 const OrderReviewPage = page(() => import('./routes/OrderReviewPage'), 'OrderReviewPage');
 const OrdersPage = page(phase2, 'OrdersPage');
 const ReportsPage = page(phase2, 'ReportsPage');
-const BuyerQuoteLinkPage = page(phase3, 'BuyerQuoteLinkPage');
+const BuyerQuoteLinkPage = page(() => import('./routes/BuyerPage'), 'BuyerQuoteLinkPage');
 const CopilotPage = page(phase3, 'CopilotPage');
 const PartnerPage = page(phase3, 'PartnerPage');
 const SourcingPage = page(phase3, 'SourcingPage');
@@ -64,7 +67,8 @@ export function App() {
                   </ProtectedRoute>
                 }
               >
-                <Route index element={<Navigate to="/inbox" replace />} />
+                <Route index element={<Navigate to="/today" replace />} />
+                <Route path="today" element={<TodayPage />} />
                 <Route path="inbox" element={<InboxPage />} />
                 <Route path="orders" element={<OrdersPage />} />
                 <Route path="orders/:id" element={<OrderReviewPage />} />
@@ -76,7 +80,10 @@ export function App() {
                 <Route path="rfq/:id" element={<WorkbenchPage />} />
                 <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
                 <Route path="approvals" element={<ApprovalsPage />} />
+                <Route path="email" element={<EmailPage />} />
+                <Route path="connect-email" element={<EmailPage />} />
                 <Route path="customers" element={<CustomersPage />} />
+                <Route path="customers/:id" element={<CustomerPage />} />
                 <Route path="catalog" element={<CatalogPage />} />
                 <Route path="aliases" element={<AliasesPage />} />
                 <Route path="price-rules" element={<PriceRulesPage />} />

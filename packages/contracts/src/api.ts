@@ -122,6 +122,7 @@ export const SocketEventNameSchema = z.enum([
   'erp.writeback',
   'followup.due',
   'notification',
+  'buyer.replied',
 ]);
 export type SocketEventName = z.infer<typeof SocketEventNameSchema>;
 

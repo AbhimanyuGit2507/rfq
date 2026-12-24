@@ -1,0 +1,73 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import { HexMark } from './HexMark';
+import { StatusBadge } from './ui';
+import { formatMoney, formatRelativeAge } from '../lib/format';
+
+export interface InboxItem {
+  id: string;
+  receivedAt: string;
+  customerName: string | null;
+  subject: string | null;
+  senderAddress: string;
+  intent: string;
+  status: string;
+  ownerUserId: string | null;
+  ownerName: string | null;
+  lineCount: number;
+  quotationId: string | null;
+  quoteNumber: string | null;
+  quoteStatus: string | null;
+  total: string | null;
+  criticalCount: number;
+  openLineCount: number;
+  reasons: string[];
+}
+
+/** The next thing to do on a request, in words. */
+export function nextStep(r: InboxItem): { text: string; state: 'open' | 'manager' | 'settled' } | null {
+  if (r.status === 'failed') return { text: 'Could not be read', state: 'manager' };
+  if (!r.quotationId) return null;
+  if (r.quoteStatus === 'sent') return { text: 'Sent', state: 'settled' };
+  const parts = [
+    ...(r.customerName ? [] : ['Choose the customer']),
+    ...(r.openLineCount > 0 ? [`${r.openLineCount} of ${r.lineCount} lines ${r.openLineCount === 1 ? 'needs' : 'need'} you`] : []),
+  ];
+  if (parts.length > 0) return { text: parts.join(', '), state: 'open' };
+  if (r.criticalCount > 0) return { text: r.reasons[0] ?? 'Needs a manager', state: 'manager' };
+  if (r.quoteStatus === 'approved') return { text: 'Approved, ready to send', state: 'settled' };
+  return { text: 'Ready to approve', state: 'settled' };
+}
+
+export function RequestRow({ row }: { row: InboxItem }) {
+  const step = nextStep(row);
+  return (
+    <Link
+      to={`/rfq/${row.id}`}
+      className="grid min-w-0 flex-1 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3 hover:bg-blue-50 md:grid-cols-[1.25rem_minmax(0,1.4fr)_minmax(0,1fr)_7rem_4rem]"
+    >
+      {step ? <HexMark state={step.state} className="h-5 w-5" /> : <span />}
+      <span className="min-w-0">
+        <span className="block truncate font-semibold">{row.subject || 'No subject'}</span>
+        <span className="block truncate text-xs text-slate-600">
+          {row.customerName ?? row.senderAddress}
+          {row.quoteNumber && `, ${row.quoteNumber}`}
+          {row.ownerName && `, ${row.ownerName}`}
+        </span>
+      </span>
+      <span
+        className={`col-start-2 row-start-2 truncate text-sm md:col-start-auto md:row-start-auto ${
+          step?.state === 'open' ? 'font-semibold' : step?.state === 'manager' ? 'text-red-700' : 'text-slate-600'
+        }`}
+      >
+        {step ? step.text : row.intent === 'NEW_RFQ' ? 'Reading…' : <StatusBadge value={row.intent} />}
+      </span>
+      <span className="col-start-3 row-start-1 text-right font-semibold tabular-nums md:col-start-auto md:row-start-auto">
+        {row.quotationId ? formatMoney(row.total) : ''}
+      </span>
+      <span className="col-start-3 row-start-2 text-right text-xs text-slate-500 tabular-nums md:col-start-auto md:row-start-auto">
+        {formatRelativeAge(row.receivedAt)}
+      </span>
+    </Link>
+  );
+}

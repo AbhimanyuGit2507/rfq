@@ -10,6 +10,9 @@ import {
 } from '@cd/contracts';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { buildMime } from '../mail/mime.js';
+import { isLimitedToOwn } from '../auth/request-visibility.js';
+import { priceMemory } from '../pricing/price-memory.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
@@ -225,6 +228,15 @@ export class QuotationsController {
     return this.quotes.renderPdf(session.tenantId, id);
   }
 
+  @Get(':id/price-memory')
+  async memory(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    const found = await this.tenancy.withTenant(session.tenantId, async (tx) =>
+      priceMemory(tx, id, { quoteNumbers: !(await isLimitedToOwn(tx, session)) }),
+    );
+    if (!found) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
+    return found;
+  }
+
   @Get(':id/reply-text')
   async replyText(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
     return this.quotes.buildReplyText(session.tenantId, id);
@@ -251,29 +263,13 @@ export class QuotationsController {
     const toAddr = hdr.contactEmail ?? '';
     const pdfRes = await this.quotes.renderPdf(session.tenantId, id);
     const pdfBuf = await this.storage.getObjectBuffer(pdfRes.pdfKey);
-    const boundary = `----=_Part_${Date.now()}`;
-
-    const eml = [
-      `To: ${toAddr}`,
-      `Subject: ${reply.subject}`,
-      `X-Unsent: 1`,
-      `MIME-Version: 1.0`,
-      `Content-Type: multipart/mixed; boundary="${boundary}"`,
-      '',
-      `--${boundary}`,
-      `Content-Type: text/plain; charset="utf-8"`,
-      '',
-      reply.text,
-      '',
-      `--${boundary}`,
-      `Content-Type: application/pdf; name="${quotation.quote_number}.pdf"`,
-      `Content-Transfer-Encoding: base64`,
-      `Content-Disposition: attachment; filename="${quotation.quote_number}.pdf"`,
-      '',
-      pdfBuf.toString('base64').replace(/(.{76})/g, '$1\r\n'),
-      '',
-      `--${boundary}--`,
-    ].join('\r\n');
+    const eml = buildMime({
+      to: toAddr,
+      subject: reply.subject,
+      text: reply.text,
+      draft: true,
+      attachment: { filename: `${quotation.quote_number}.pdf`, contentType: 'application/pdf', content: pdfBuf },
+    });
 
     res.setHeader('Content-Type', 'message/rfc822');
     res.setHeader('Content-Disposition', `attachment; filename="${quotation.quote_number}.eml"`);

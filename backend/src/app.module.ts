@@ -49,6 +49,10 @@ import { OrdersService } from './modules/orders/orders.service.js';
 import { PlatformService } from './modules/platform/platform.service.js';
 import { PriceRulesController } from './modules/pricing/price-rules.controller.js';
 import { QuotePricingService } from './modules/pricing/quote-pricing.service.js';
+import { WorkspaceController } from './modules/workspace/workspace.controller.js';
+import { MailController } from './modules/mail/mail.controller.js';
+import { MailService } from './modules/mail/mail.service.js';
+import { NotificationsController } from './modules/notifications/notifications.controller.js';
 import { BuyerLinksController } from './modules/quotations/buyer-links.controller.js';
 import { QuotationsController } from './modules/quotations/quotations.controller.js';
 import {
@@ -59,6 +63,7 @@ import {
 import { QuotationsService } from './modules/quotations/quotations.service.js';
 import { RfqsController } from './modules/quotations/rfqs.controller.js';
 import { RedisService } from './modules/redis/redis.service.js';
+import { ReplayService } from './modules/reports/replay.service.js';
 import { ReportsController } from './modules/reports/reports.controller.js';
 import { SourcingController } from './modules/sourcing/sourcing.controller.js';
 import { SourcingService } from './modules/sourcing/sourcing.service.js';
@@ -125,6 +130,9 @@ const workerProviders =
     PriceRulesController,
     QuotationsController,
     BuyerLinksController,
+    NotificationsController,
+    MailController,
+    WorkspaceController,
     RfqsController,
     ErpController,
     OrdersController,
@@ -158,6 +166,8 @@ const workerProviders =
     EventsGateway,
     FollowupsService,
     QuotationsService,
+    MailService,
+    ReplayService,
     OrdersService,
     SourcingService,
     CopilotService,

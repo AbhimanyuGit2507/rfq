@@ -55,6 +55,11 @@ const BaseEnvSchema = z.object({
   S3_SECRET_KEY: z.string().min(1),
   S3_REGION: z.string().default('us-east-1'),
   TOKEN_ENCRYPTION_KEY: Hex64,
+  // Set to let reps send from their own mailbox. Without them the app offers copy and paste only.
+  GOOGLE_OAUTH_CLIENT_ID: z.string().optional().default(''),
+  GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional().default(''),
+  MICROSOFT_OAUTH_CLIENT_ID: z.string().optional().default(''),
+  MICROSOFT_OAUTH_CLIENT_SECRET: z.string().optional().default(''),
   TOKEN_ENCRYPTION_KEY_PREVIOUS: Hex64.optional().or(z.literal('')),
   SESSION_SECRET: z.string().min(32),
   APP_BASE_URL: z.string().url(),

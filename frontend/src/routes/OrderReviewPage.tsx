@@ -22,6 +22,7 @@ interface Difference {
 interface Order {
   id: string;
   buyer_po_number: string | null;
+  header: { source?: string; acceptedBy?: string | null };
   status: string;
   customer_id: string | null;
   linkedQuote: { id: string; quote_number: string; rfq_id: string | null } | null;
@@ -109,7 +110,11 @@ export function OrderReviewPage() {
   return (
     <div className="min-h-full pb-10">
       <PageHeader
-        title={`Purchase order ${data.buyer_po_number ?? 'without a number'}`}
+        title={
+          data.header.source === 'buyer_acceptance'
+            ? `Accepted online${data.header.acceptedBy ? ` by ${data.header.acceptedBy}` : ''}`
+            : `Purchase order ${data.buyer_po_number ?? 'without a number'}`
+        }
         actions={
           <>
             <StatusBadge value={data.status} />

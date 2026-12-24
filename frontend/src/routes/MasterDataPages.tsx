@@ -1,14 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Package, Scale, Search, Tags, Users } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { EmptyState, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
 import { formatMoney } from '../lib/format';
+import { aliasSource, ruleName, specText } from '../lib/words';
 
 export function CatalogPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams();
+  const wanted = params.get('q') ?? '';
+  const [q, setQ] = useState(wanted);
+  // Arriving from search while already on this page changes the address, not the component.
+  useEffect(() => {
+    if (wanted) setQ(wanted);
+  }, [wanted]);
   const [csvText, setCsvText] = useState('');
   const [importPreview, setImportPreview] = useState<{
     importId: string;
@@ -94,8 +102,8 @@ export function CatalogPage() {
                   <th className="px-4 py-2.5">UOM</th>
                   <th className="px-4 py-2.5 text-right">Stock</th>
                   <th className="px-4 py-2.5 text-right">List Price</th>
-                  <th className="px-4 py-2.5 text-right">Std Cost</th>
-                  <th className="px-4 py-2.5">Extracted Specs</th>
+                  <th className="px-4 py-2.5 text-right">Cost</th>
+                  <th className="px-4 py-2.5">Read from the name</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -116,8 +124,8 @@ export function CatalogPage() {
                         {Object.entries(item.specs ?? {})
                           .filter(([k]) => k !== '_src')
                           .map(([k, v]) => (
-                            <span key={k} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600">
-                              {k}={String(v)}
+                            <span key={k} className="whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
+                              {specText(k, v)}
                             </span>
                           ))}
                       </div>
@@ -200,10 +208,10 @@ export function CustomersPage() {
       <div className="mx-auto max-w-5xl space-y-5 p-6">
         <SectionCard title="Add a customer">
           <form onSubmit={create} className="flex flex-wrap gap-2.5 text-xs">
-            <input required placeholder="ERP ID (e.g. C-200)" value={erpId} onChange={(e) => setErpId(e.target.value)} className="w-40 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input required placeholder="Company Name" value={name} onChange={(e) => setName(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input placeholder="Email Domain (e.g. acme.com)" value={domain} onChange={(e) => setDomain(e.target.value)} className="w-52 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">Add Customer</button>
+            <input required aria-label="Customer number" placeholder="Customer number, e.g. C-200" value={erpId} onChange={(e) => setErpId(e.target.value)} className="w-40 rounded-lg border border-slate-300 px-3 py-1.5" />
+            <input required aria-label="Company name" placeholder="Company name" value={name} onChange={(e) => setName(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
+            <input aria-label="Email domain" placeholder="Email domain, e.g. acme.com" value={domain} onChange={(e) => setDomain(e.target.value)} className="w-52 rounded-lg border border-slate-300 px-3 py-1.5" />
+            <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">Add customer</button>
           </form>
         </SectionCard>
 
@@ -214,9 +222,9 @@ export function CustomersPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">ERP ID</th>
+                  <th className="px-4 py-2.5">Customer number</th>
                   <th className="px-4 py-2.5">Name</th>
-                  <th className="px-4 py-2.5">Matching Domains</th>
+                  <th className="px-4 py-2.5">Email domains</th>
                   <th className="px-4 py-2.5">Terms</th>
                 </tr>
               </thead>
@@ -224,9 +232,13 @@ export function CustomersPage() {
                 {data.items.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50/60">
                     <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">{c.erp_customer_id}</td>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{c.name}</td>
+                    <td className="px-4 py-2.5 font-medium">
+                      <Link to={`/customers/${c.id}`} className="text-blue-700 hover:underline">
+                        {c.name}
+                      </Link>
+                    </td>
                     <td className="px-4 py-2.5 font-mono text-slate-500">{c.email_domains.join(', ') || '—'}</td>
-                    <td className="px-4 py-2.5 text-slate-600">{c.terms ?? 'Net 30'}</td>
+                    <td className="px-4 py-2.5 text-slate-600">{c.terms ?? ''}</td>
                   </tr>
                 ))}
               </tbody>
@@ -280,8 +292,8 @@ export function AliasesPage() {
                 <tr>
                   <th className="px-4 py-2.5">Buyer writes</th>
                   <th className="px-4 py-2.5">Means</th>
-                  <th className="px-4 py-2.5">Source</th>
-                  <th className="px-4 py-2.5">Conf / Uses</th>
+                  <th className="px-4 py-2.5">How it was learned</th>
+                  <th className="px-4 py-2.5">Times confirmed</th>
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5 text-right">Actions</th>
                 </tr>
@@ -291,8 +303,8 @@ export function AliasesPage() {
                   <tr key={a.id} className="hover:bg-slate-50/60">
                     <td className="px-4 py-2.5 font-medium text-slate-900">{a.raw_text_norm}</td>
                     <td className="px-4 py-2.5 font-mono font-semibold text-blue-700">{a.catalog_item.sku}</td>
-                    <td className="px-4 py-2.5 text-slate-500">{a.source}</td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums">{a.confidence} ({a.confirmations})</td>
+                    <td className="px-4 py-2.5 text-slate-500">{aliasSource(a.source)}</td>
+                    <td className="px-4 py-2.5 tabular-nums">{a.confirmations}</td>
                     <td className="px-4 py-2.5"><StatusBadge value={a.status} /></td>
                     <td className="px-4 py-2.5 text-right space-x-3">
                       <button type="button" onClick={() => void setStatus(a.id, 'active')} className="font-medium text-emerald-600 hover:underline">Approve</button>
@@ -352,13 +364,13 @@ export function PriceRulesPage() {
       <div className="mx-auto max-w-5xl space-y-5 p-6">
         <SectionCard title="Discount for everyone">
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-medium text-slate-700">Tenant Default % Off List:</span>
-            <input value={pct} onChange={(e) => setPct(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
+            <label htmlFor="pct-off" className="font-medium text-slate-700">Percent off list price</label>
+            <input id="pct-off" inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
             <button type="button" onClick={() => void testRule()} className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium hover:bg-slate-50">
-              Simulate vs $20 List
+              Try it on a $20 item
             </button>
             <button type="button" onClick={() => void createRule()} className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">
-              Save Rule
+              Save rule
             </button>
             {testResult && <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-mono font-medium text-emerald-700">{testResult}</span>}
           </div>
@@ -378,17 +390,21 @@ export function PriceRulesPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Rule Type</th>
+                  <th className="px-4 py-2.5">Rule</th>
                   <th className="px-4 py-2.5">Priority</th>
-                  <th className="px-4 py-2.5">Parameters</th>
+                  <th className="px-4 py-2.5">Setting</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.items.map((r) => (
                   <tr key={r.id}>
-                    <td className="px-4 py-2.5 font-semibold text-slate-900">{r.rule_type}</td>
+                    <td className="px-4 py-2.5 font-semibold text-slate-900">{ruleName(r.rule_type)}</td>
                     <td className="px-4 py-2.5 font-mono tabular-nums">{r.priority}</td>
-                    <td className="px-4 py-2.5 font-mono text-slate-600">{JSON.stringify(r.rule_payload)}</td>
+                    <td className="px-4 py-2.5 text-slate-600">
+                      {Object.entries((r.rule_payload ?? {}) as Record<string, unknown>)
+                        .map(([k, v]) => specText(k, typeof v === 'object' ? JSON.stringify(v) : v))
+                        .join(', ')}
+                    </td>
                   </tr>
                 ))}
               </tbody>

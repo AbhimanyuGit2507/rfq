@@ -2,9 +2,12 @@ id: electrical
 version: 1
 attributes:
   - key: gauge
+    fit: true
+    primary: true
     type: text
     reliability: high
   - key: voltage
+    fit: true
     type: text
     reliability: high
   - key: insulation
@@ -15,6 +18,7 @@ attributes:
       "romex": nm_b
     reliability: medium
   - key: nema_rating
+    fit: true
     type: enum
     values: [nema_1, nema_3r, nema_4, nema_4x, nema_12]
     synonyms:

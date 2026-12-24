@@ -49,6 +49,8 @@ export interface Stack {
   sendMail(email: Email): Promise<void>;
   /** Sends a signed inbound email and waits for the drafted quote. */
   quoteFor(email: Email): Promise<{ rfq: any; quote: any; version: any }>;
+  /** Delivers an email without waiting for what becomes of it. */
+  deliver(email: Email): Promise<unknown>;
   get<T>(token: abstract new (...args: never[]) => T): T;
   close(): Promise<void>;
 }
@@ -232,6 +234,8 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
       }
       throw new Error(`"${email.subject}" was not stored`);
     },
+    deliver: postMail,
+
     async quoteFor(email) {
       const before = new Set<string>(
         (await api('get', '/v1/rfqs').expect(200)).body.items.map((x: { id: string }) => x.id),

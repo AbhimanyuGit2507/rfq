@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { HexMark } from '../../components/HexMark';
 import { formatMoney, formatPct, formatQty, formatUnitPrice } from '../../lib/format';
 import { EditableCell } from './EditableCell';
+import { PriceHint, type PriceMemory } from './PriceHint';
 import type { LineActions } from './OpenLine';
 import { EVIDENCE_WORD, lineState, priceSource, type QuoteIssue, type QuoteLine, words } from './types';
 
@@ -17,6 +18,7 @@ export function SettledLine({
   onSelect,
   onEditDone,
   actions,
+  memory,
 }: {
   line: QuoteLine;
   issues: QuoteIssue[];
@@ -26,6 +28,7 @@ export function SettledLine({
   onSelect: () => void;
   onEditDone: () => void;
   actions: LineActions;
+  memory?: PriceMemory;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -70,6 +73,7 @@ export function SettledLine({
             onDone={onEditDone}
             onCommit={(v) => actions.editPrice(line, v)}
           />
+          <PriceHint memory={memory} frozen={frozen} onUse={(price) => actions.editPrice(line, price)} />
         </div>
         <div className="text-right font-semibold tabular-nums">{formatMoney(line.extended_price)}</div>
         <div className="hidden text-right text-slate-600 tabular-nums sm:block">{Number(line.margin) < 0 ? 'Below cost' : formatPct(line.margin)}</div>

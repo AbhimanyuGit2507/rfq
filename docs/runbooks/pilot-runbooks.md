@@ -47,3 +47,10 @@
 ## 10. QuickBooks Data Is Old
 - Settings shows when items, customers and prices were last read. `sync_runs` has the reason of a failed run.
 - The computer with the company file has to be on. The next check is within 15 minutes of it coming back.
+
+## 11. Switching On Sending From a Rep's Mailbox
+- Register a web application with Google Cloud (permission `gmail.send`) and/or Microsoft Entra (`Mail.Send`, delegated).
+- The redirect address is `<WEB_BASE_URL>/connect-email`.
+- Set `GOOGLE_OAUTH_CLIENT_ID` and `_SECRET`, or the `MICROSOFT_` pair, and restart. Each rep then connects under "Your email".
+- "The email was not sent": `sent_emails.error` has the provider's answer. "Connect again" means the provider ended the
+  connection, for example after a password change.

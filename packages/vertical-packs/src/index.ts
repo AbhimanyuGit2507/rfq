@@ -9,6 +9,10 @@ import yaml from 'yaml';
 import { z } from 'zod';
 import { foldSizeText, parseFastenerSize } from './fastener-size.js';
 
+/**
+ * `fit`: a substitute must have the same value, or it will not go where the original goes.
+ * `primary`: the size itself; with no match on it there is no substitute.
+ */
 const AttributeSchema = z.discriminatedUnion('type', [
   z.object({
     key: z.string(),
@@ -16,12 +20,16 @@ const AttributeSchema = z.discriminatedUnion('type', [
     base_unit: z.string(),
     tolerance: z.string(),
     reliability: z.enum(['high', 'medium', 'low']),
+    fit: z.boolean().optional(),
+    primary: z.boolean().optional(),
   }),
   z.object({
     key: z.string(),
     type: z.literal('text'),
     normalise: z.string().optional(),
     reliability: z.enum(['high', 'medium', 'low']),
+    fit: z.boolean().optional(),
+    primary: z.boolean().optional(),
   }),
   z.object({
     key: z.string(),
@@ -33,6 +41,8 @@ const AttributeSchema = z.discriminatedUnion('type', [
     /** Collect every stated value; two that disagree are reported as ambiguous. */
     collect: z.boolean().optional(),
     reliability: z.enum(['high', 'medium', 'low']),
+    fit: z.boolean().optional(),
+    primary: z.boolean().optional(),
   }),
 ]);
 
@@ -150,7 +160,10 @@ export function loadVerticalPackFromFile(filePath: string): LoadedVerticalPack {
           for (const [k, tmpl] of Object.entries(ex.emits)) {
             let val = tmpl;
             for (const [gk, gv] of Object.entries(m.groups)) {
-              val = val.replaceAll(`{${gk}}`, gv ?? '');
+              // "1 1/2" inside a line is one size, written 1-1/2. At the very start it could as well be
+              // a quantity of 1, so it is left as written and matches no size by itself.
+              const size = m.index > 0 ? (gv ?? '').replace(/^(\d+) +(?=\d+\/)/, '$1-') : (gv ?? '');
+              val = val.replaceAll(`{${gk}}`, size);
             }
             const attrDef = parsed.attributes.find((a) => a.key === k);
             if (attrDef?.type === 'length') {

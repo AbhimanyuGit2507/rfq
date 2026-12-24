@@ -1,0 +1,110 @@
+import React, { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiFetch, ApiError } from '../api/client';
+import { SectionCard, useToast } from '../components/ui';
+
+type Branding = Partial<Record<'companyName' | 'address' | 'phone' | 'email' | 'footerNote' | 'termsText' | 'logoDataUrl', string | null>>;
+
+/** Shrinks a chosen picture to the size a letterhead needs, so it fits in a request and in a PDF. */
+async function toLogo(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  let scale = Math.min(1, 320 / bitmap.width, 120 / bitmap.height);
+  for (let attempt = 0; attempt < 6; attempt++, scale *= 0.75) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL('image/png');
+    if (url.length <= 80_000) return url;
+  }
+  throw new Error('too large');
+}
+
+const FIELDS = [
+  ['companyName', 'Company name'],
+  ['phone', 'Phone'],
+  ['email', 'Email buyers can write to'],
+] as const;
+
+export function CompanyDetails() {
+  const qc = useQueryClient();
+  const { notify } = useToast();
+  const [form, setForm] = useState<Branding>({});
+  const { data } = useQuery({
+    queryKey: ['settings'],
+    queryFn: () => apiFetch<{ branding?: Branding }>('/v1/settings'),
+  });
+  useEffect(() => {
+    if (data) setForm(data.branding ?? {});
+  }, [data]);
+
+  const set = (key: keyof Branding, value: string | null) => setForm((f) => ({ ...f, [key]: value }));
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/v1/settings', { method: 'PATCH', body: JSON.stringify({ branding: form }) });
+      notify('success', 'Company details saved');
+      void qc.invalidateQueries({ queryKey: ['settings'] });
+      void qc.invalidateQueries({ queryKey: ['setup'] });
+    } catch (err) {
+      notify('error', err instanceof ApiError ? err.message : 'The details were not saved. Try again.');
+    }
+  };
+
+  const chooseLogo = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      set('logoDataUrl', await toLogo(file));
+    } catch {
+      notify('error', 'That picture could not be used. Try a smaller PNG or JPEG.');
+    }
+  };
+
+  return (
+    <SectionCard title="Your company" subtitle="Shown to buyers on quotes, the PDF and the page they accept from.">
+      <form onSubmit={save} className="grid gap-3 text-sm md:grid-cols-2">
+        {FIELDS.map(([key, label]) => (
+          <label key={key}>
+            <span className="label">{label}</span>
+            <input className="field w-full" value={form[key] ?? ''} onChange={(e) => set(key, e.target.value)} />
+          </label>
+        ))}
+        <label>
+          <span className="label">Address</span>
+          <textarea className="field w-full" rows={3} value={form.address ?? ''} onChange={(e) => set('address', e.target.value)} />
+        </label>
+        <label className="md:col-span-2">
+          <span className="label">Terms printed on every quote</span>
+          <textarea className="field w-full" rows={3} value={form.termsText ?? ''} onChange={(e) => set('termsText', e.target.value)} />
+        </label>
+        <label className="md:col-span-2">
+          <span className="label">Line at the bottom of the quote</span>
+          <input className="field w-full" value={form.footerNote ?? ''} onChange={(e) => set('footerNote', e.target.value)} />
+        </label>
+        <div className="md:col-span-2">
+          <span className="label">Logo</span>
+          <div className="flex flex-wrap items-center gap-3">
+            {form.logoDataUrl && <img src={form.logoDataUrl} alt="Your logo" className="max-h-14 max-w-48 border border-slate-200" />}
+            <input
+              type="file"
+              accept="image/png,image/jpeg"
+              aria-label="Choose a logo"
+              onChange={(e) => void chooseLogo(e.target.files?.[0])}
+            />
+            {form.logoDataUrl && (
+              <button type="button" className="btn" onClick={() => set('logoDataUrl', null)}>
+                Remove logo
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="md:col-span-2">
+          <button type="submit" className="btn btn-primary">
+            Save company details
+          </button>
+        </div>
+      </form>
+    </SectionCard>
+  );
+}

@@ -638,6 +638,58 @@ model UsageMeter {
   @@map("usage_meters")
 }
 
+model BuyerResponse {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String   @db.Uuid
+  quotation_id String   @db.Uuid
+  link_id      String   @db.Uuid
+  version      Int
+  action       String
+  buyer_name   String?
+  note         String?
+  created_at   DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, quotation_id, created_at(sort: Desc)])
+  @@map("buyer_responses")
+}
+
+model MailAccount {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  provider   String
+  address    String
+  tokens_enc Bytes
+  status     String   @default("connected")
+  created_at DateTime @default(now()) @db.Timestamptz
+  updated_at DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, user_id])
+  @@map("mail_accounts")
+}
+
+model SentEmail {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id       String   @db.Uuid
+  quotation_id    String   @db.Uuid
+  version         Int
+  followup_id     String?  @db.Uuid
+  user_id         String   @db.Uuid
+  to_address      String
+  subject         String
+  status          String   @default("sending")
+  error           String?
+  idempotency_key String
+  created_at      DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, quotation_id, created_at(sort: Desc)])
+  @@map("sent_emails")
+}
+
 model Notification {
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id  String    @db.Uuid

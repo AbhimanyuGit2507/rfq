@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Permission, UserRole, hasPermission } from '@cd/contracts';
 import { io } from 'socket.io-client';
+import { useToast } from '../components/ui';
 import { apiFetch, setCsrfToken } from '../api/client';
 
 export interface AuthMeResponse {
@@ -46,6 +47,7 @@ const AuthContext = createContext<AuthContextValue>({
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
+  const { notify } = useToast();
   const { data, isLoading, refetch } = useQuery<AuthMeResponse | null>({
     queryKey: ['auth', 'me'],
     queryFn: async () => {
@@ -63,8 +65,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!data?.user) return;
     const socket = io('/events', { withCredentials: true, transports: ['websocket', 'polling'] });
+    const alerts = () => void qc.invalidateQueries({ queryKey: ['notifications'] });
     socket.on('rfq.new', () => {
+      alerts();
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
+    });
+    socket.on('followup.due', alerts);
+    socket.on('buyer.replied', (payload: { id?: string }) => {
+      alerts();
+      notify('info', 'A buyer answered one of your quotes');
+      if (payload?.id) void qc.invalidateQueries({ queryKey: ['quote', payload.id] });
     });
     socket.on('rfq.updated', (payload: { id?: string }) => {
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
@@ -80,7 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       socket.disconnect();
     };
-  }, [data?.user, qc]);
+  }, [data?.user, qc, notify]);
 
   const can = (perm: Permission) => {
     if (!data?.user) return false;

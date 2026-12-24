@@ -16,11 +16,13 @@ import { classifySubmission } from '@cd/pricing';
 import { Prisma, QuoteLine } from '@prisma/client';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { Decimal } from 'decimal.js';
+import { rememberSentQuote } from '../pricing/price-memory.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ErpService } from '../erp/erp.service.js';
 import { EventsGateway } from '../events/events.gateway.js';
-import { FollowupsService } from '../followups/followups.service.js';
+import { FollowupsService, QUOTE_REVISED } from '../followups/followups.service.js';
+import { retireAcceptanceOrders } from '../orders/acceptance.js';
 import { LlmService } from '../llm/llm.service.js';
 import { DraftClarificationOutput } from '../llm/llm.types.js';
 import { evidenceFor } from '../matching/match-inputs.js';
@@ -1151,6 +1153,9 @@ export class QuotationsService {
       }
 
       await tx.quoteVersion.update({ where: { id: v.id }, data: { status: 'superseded' } });
+      // Drafted follow-ups and an unwritten online acceptance belong to the figures being replaced.
+      await this.followups.cancelAllForQuotation(tx, q.id, QUOTE_REVISED);
+      await retireAcceptanceOrders(tx, tenantId, q.id);
       const nextVer = v.version + 1;
       const newVerId = crypto.randomUUID();
       await tx.quoteVersion.create({
@@ -1200,6 +1205,7 @@ export class QuotationsService {
         data: { status: 'sent', sent_at: now, sent_by: userId },
       });
       await tx.quotation.update({ where: { id: q.id }, data: { status: 'sent' } });
+      await rememberSentQuote(tx, tenantId, q.id, q.current_version);
       await this.followups.scheduleForSentQuote(tx, tenantId, q.id);
       await this.audit.log(tx, {
         tenantId,
@@ -1289,8 +1295,9 @@ export class QuotationsService {
     const rendered = await this.sidecar.renderQuotePdf({
       uploadUrl: putUrl,
       model: {
-        companyName: branding.companyName ?? data.tenantName,
+        companyName: branding.companyName || data.tenantName,
         companyAddress: branding.address ?? '',
+        logoUrl: branding.logoDataUrl ?? '',
         primaryColor: branding.primaryColor ?? '#0f172a',
         accentColor: branding.accentColor ?? '#2563eb',
         footerNote: branding.footerNote ?? 'Thank you for your business.',
@@ -1345,6 +1352,11 @@ export class QuotationsService {
   async buildReplyText(tenantId: string, quotationId: string) {
     const { quotation, version } = await this.getFullQuote(tenantId, quotationId);
     const hdr = (version.header ?? {}) as Record<string, string | null>;
+    const currency = await this.tenancy.withTenant(tenantId, async (tx) => {
+      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId }, select: { currency: true } });
+      return settings?.currency ?? 'USD';
+    });
+    const total = new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(version.total ?? 0));
     const lineCount = version.lines.filter((l) => !l.is_freight).length;
     const notes = version.exceptions
       .filter((e) => e.code === 'BROKEN_PACK_WARNING' || e.code === 'INSUFFICIENT_STOCK')
@@ -1353,13 +1365,12 @@ export class QuotationsService {
     const text = [
       `Hi ${hdr.contactName || 'there'},`,
       '',
-      `Please find attached Quote ${quotation.quote_number} (v${version.version}) for ${lineCount} line(s), totaling $${Number(version.total ?? 0).toFixed(2)} (valid until ${hdr.validUntil ?? 'TBD'}).`,
+      `Please find attached Quote ${quotation.quote_number} (v${version.version}) for ${lineCount} line(s), totaling ${total} (valid until ${hdr.validUntil ?? 'TBD'}).`,
       ...(notes.length > 0 ? ['', 'Please note:', ...notes.map((n) => `- ${n}`)] : []),
       '',
       'Let us know if you have any questions or would like to proceed.',
     ].join('\n');
 
-    const total = `$${Number(version.total ?? 0).toFixed(2)}`;
     const html = [
       `<p>Hi ${escapeHtml(hdr.contactName || 'there')},</p>`,
       `<p>Please find attached Quote <strong>${escapeHtml(quotation.quote_number)}</strong> (v${version.version}) for ${lineCount} line(s), totaling <strong>${total}</strong> (valid until ${escapeHtml(hdr.validUntil ?? 'TBD')}).</p>`,

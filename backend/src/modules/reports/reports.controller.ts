@@ -1,12 +1,31 @@
-import { Controller, Get, Param, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Res } from '@nestjs/common';
+import { z } from 'zod';
+import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { ReplayService } from './replay.service.js';
 import type { Response } from 'express';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
+/** A few at a time, so the page can show progress and no request runs for minutes. */
+const ReplaySchema = z.object({
+  offset: z.number().int().min(0).max(500).default(0),
+  limit: z.number().int().min(1).max(5).default(5),
+  useWording: z.boolean().default(false),
+});
+
 @Controller('v1/reports')
 export class ReportsController {
-  constructor(private readonly tenancy: TenancyService) {}
+  constructor(
+    private readonly tenancy: TenancyService,
+    private readonly replays: ReplayService,
+  ) {}
+
+  @Post('replay')
+  @RequirePermission('audit:view')
+  async replay(@CurrentSession() session: AuthenticatedSession, @Body(new ZodValidationPipe(ReplaySchema)) body: z.infer<typeof ReplaySchema>) {
+    return this.replays.run(session.tenantId, body);
+  }
 
   @Get(':name')
   @RequirePermission('audit:view')

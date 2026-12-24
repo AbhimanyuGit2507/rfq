@@ -5,6 +5,8 @@ import { ClipboardCheck, Clock, Copy, Download, RefreshCw } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { EmptyState, PageHeader, SectionCard, StatCard, StatusBadge, useToast } from '../components/ui';
 import { formatMoney } from '../lib/format';
+import { useMail } from '../lib/mail';
+import { ReplayCard } from './ReplayCard';
 
 export function OrdersPage() {
   const { data, isLoading } = useQuery({
@@ -14,6 +16,7 @@ export function OrdersPage() {
         items: Array<{
           id: string;
           buyer_po_number: string | null;
+          header?: { source?: string; acceptedBy?: string | null };
           status: string;
           created_at: string;
           differences: Array<{ id: string; resolved_at: string | null; severity: string }>;
@@ -27,7 +30,7 @@ export function OrdersPage() {
     <div className="min-h-full">
       <PageHeader
         title="Orders"
-        subtitle="Purchase orders from buyers, checked against the quote they answer."
+        subtitle="Purchase orders and online acceptances, checked against the quote they answer."
       />
       <div className="space-y-5 p-6">
         {isLoading ? (
@@ -37,7 +40,7 @@ export function OrdersPage() {
         ) : items.length === 0 ? (
           <EmptyState
             icon={ClipboardCheck}
-            title="No purchase orders yet"
+            title="No orders yet"
             description="When a buyer emails a purchase order, it appears here with every difference from your quote."
           />
         ) : (
@@ -58,7 +61,7 @@ export function OrdersPage() {
                   return (
                     <tr key={o.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3 font-mono font-semibold text-slate-900">
-                        {o.buyer_po_number ?? o.id.slice(0, 8)}
+                        {o.header?.source === 'buyer_acceptance' ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}` : (o.buyer_po_number ?? o.id.slice(0, 8))}
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge value={o.status} />
@@ -96,6 +99,7 @@ export function OrdersPage() {
 /** Why the reminders for a quote stopped. */
 const STOPPED: Record<string, string> = {
   buyer_replied: 'The buyer answered',
+  quote_revised: 'The quote was revised',
   po_linked: 'The buyer ordered',
   buyer_accepted_link: 'The buyer accepted the quote',
   outcome_set: 'The quote was decided',
@@ -123,6 +127,22 @@ export function FollowupsPage() {
   });
 
   const items = data?.items ?? [];
+  const { data: mail } = useMail();
+  const mailbox = mail?.account?.status === 'connected';
+  const [sending, setSending] = useState<string | null>(null);
+
+  const sendNow = async (id: string) => {
+    setSending(id);
+    try {
+      await apiFetch(`/v1/followups/${id}/send`, { method: 'POST' });
+      notify('success', 'Follow-up sent');
+      void qc.invalidateQueries({ queryKey: ['followups'] });
+    } catch (e) {
+      notify('error', e instanceof ApiError ? e.message : 'The follow-up was not sent. Try again.');
+    } finally {
+      setSending(null);
+    }
+  };
 
   const act = async (id: string, action: 'skip' | 'cancel' | 'mark-sent') => {
     try {
@@ -226,12 +246,22 @@ export function FollowupsPage() {
                     )}
                     {f.status !== 'sent' && f.status !== 'cancelled' && (
                       <>
+                        {f.status === 'drafted' && mailbox && (
+                          <button
+                            type="button"
+                            disabled={sending === f.id}
+                            onClick={() => void sendNow(f.id)}
+                            className="rounded-lg bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-700"
+                          >
+                            {sending === f.id ? 'Sending…' : 'Send now'}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void act(f.id, 'mark-sent')}
-                          className="rounded-lg bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-700"
+                          className="rounded-lg border border-slate-200 px-2.5 py-1 hover:bg-slate-50"
                         >
-                          Mark Sent
+                          I sent it myself
                         </button>
                         <button
                           type="button"
@@ -328,6 +358,8 @@ export function ReportsPage() {
             <StatCard label="Approved and sent" value={formatMoney(data.totalSentValue)} hint={`Avg margin ${(data.avgBlendedMargin * 100).toFixed(1)}%`} />
           </div>
         )}
+
+        <ReplayCard />
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <SectionCard title="Plan">

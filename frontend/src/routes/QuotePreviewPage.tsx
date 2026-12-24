@@ -3,10 +3,42 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { SendEmailModal } from '../components/SendEmailModal';
+import { useMail } from '../lib/mail';
 import { StatusBadge, useToast } from '../components/ui';
 import { docName, type ErpWriteResult, finishErpWrite } from '../lib/erp';
-import { formatMoney, formatQty, formatUnitPrice } from '../lib/format';
+import { formatMoney, formatQty, formatRelativeAge, formatUnitPrice } from '../lib/format';
 import { useAuth } from '../lib/auth';
+
+/** Every question and acceptance that came through the buyer's link. */
+function BuyerReplies({ quotationId }: { quotationId: string }) {
+  const { data } = useQuery({
+    queryKey: ['quote', quotationId, 'replies'],
+    queryFn: () =>
+      apiFetch<{ items: Array<{ id: string; action: string; version: number; buyerName: string | null; note: string | null; createdAt: string }> }>(
+        `/v1/quotes/${quotationId}/buyer-responses`,
+      ),
+  });
+  if (!data?.items.length) return null;
+  return (
+    <section aria-label="From the buyer" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+      <h2 className="mb-2 text-sm font-semibold">From the buyer</h2>
+      <ul className="space-y-2 text-sm">
+        {data.items.map((r) => (
+          <li key={r.id}>
+            <span className="font-semibold">
+              {r.buyerName || 'The buyer'} {r.action === 'accept' ? 'accepted the quote' : 'asked'}
+            </span>{' '}
+            <span className="text-slate-600">
+              {formatRelativeAge(r.createdAt)} ago, version {r.version}
+            </span>
+            {r.note && <p className="whitespace-pre-line">{r.note}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function QuotePreviewPage() {
   const { id } = useParams<{ id: string }>();
@@ -58,6 +90,10 @@ export function QuotePreviewPage() {
         `/v1/quotes/${id}/writes`,
       ),
   });
+
+  const { data: mail } = useMail();
+  const mailbox = mail?.account?.status === 'connected' ? mail.account.address : null;
+  const [sendOpen, setSendOpen] = useState(false);
 
   const handleRenderPdf = async () => {
     const res = await apiFetch<{ url: string }>(`/v1/quotes/${id}/render`, { method: 'POST' });
@@ -184,8 +220,13 @@ export function QuotePreviewPage() {
           <button type="button" onClick={() => void handleDownloadPdf()} className="btn">
             {final ? 'Download PDF' : 'Draft PDF'}
           </button>
+          {final && mailbox && (
+            <button type="button" onClick={() => setSendOpen(true)} className={`btn ${approved ? 'btn-primary' : ''}`}>
+              {approved ? 'Send the quote' : 'Send again'}
+            </button>
+          )}
           {final && (
-            <button type="button" onClick={() => void handleCopyReply()} className={`btn ${approved ? 'btn-primary' : ''}`}>
+            <button type="button" onClick={() => void handleCopyReply()} className={`btn ${approved && !mailbox ? 'btn-primary' : ''}`}>
               Copy the reply
             </button>
           )}
@@ -221,7 +262,19 @@ export function QuotePreviewPage() {
         </p>
       )}
 
-      <article className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-6 sm:p-9">
+      {approved && !mailbox && mail?.providers.some((p) => p.configured) && (
+        <p className="mb-4 text-sm text-slate-700">
+          <Link to="/email" className="font-medium text-blue-700 underline">
+            Connect your email
+          </Link>{' '}
+          to send quotes from here.
+        </p>
+      )}
+      {mailbox && <SendEmailModal quotationId={id!} from={mailbox} open={sendOpen} onClose={() => setSendOpen(false)} />}
+
+      <BuyerReplies quotationId={id!} />
+
+      <article className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-9">
         <div className="mb-7 flex flex-wrap justify-between gap-6">
           <div>
             <div className="text-lg font-semibold">{version.header.customerName ?? 'Customer not chosen'}</div>
@@ -238,8 +291,8 @@ export function QuotePreviewPage() {
           <thead className="border-b-2 border-slate-800">
             <tr>
               <th className="py-2 pr-3 font-semibold">Item</th>
-              <th className="px-3 py-2 text-right font-semibold">Quantity</th>
-              <th className="px-3 py-2 text-right font-semibold">Unit price</th>
+              <th className="hidden px-3 py-2 text-right font-semibold sm:table-cell">Quantity</th>
+              <th className="hidden px-3 py-2 text-right font-semibold sm:table-cell">Unit price</th>
               <th className="py-2 pl-3 text-right font-semibold">Amount</th>
             </tr>
           </thead>
@@ -249,11 +302,14 @@ export function QuotePreviewPage() {
                 <td className="py-2.5 pr-3">
                   <div className="font-semibold">{l.sku_snapshot ?? 'Item not chosen'}</div>
                   <div className="text-slate-600">{l.description_snapshot}</div>
+                  <div className="tabular-nums sm:hidden">
+                    {formatQty(l.qty)} {l.uom.toUpperCase()} at {formatUnitPrice(l.unit_price)}
+                  </div>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell">
                   {formatQty(l.qty)} {l.uom.toUpperCase()}
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{formatUnitPrice(l.unit_price)}</td>
+                <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{formatUnitPrice(l.unit_price)}</td>
                 <td className="py-2.5 pl-3 text-right tabular-nums">{formatMoney(l.extended_price)}</td>
               </tr>
             ))}

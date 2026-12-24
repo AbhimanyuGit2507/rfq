@@ -1,3 +1,6 @@
+import { loadDefaultPack } from '@cd/vertical-packs';
+import { itemAttributes } from '../matching/match-inputs.js';
+import { substituteDifferences } from '../matching/substitutes.js';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
@@ -59,39 +62,41 @@ export class CatalogController {
     });
   }
 
-  /** Phase 3 Substitutes (M12): active in-stock equivalents sharing category/high-reliability attributes */
+  /** Items that fit where this one fits, in stock first, with every difference named (M12). */
   @Get('items/:id/substitutes')
   async getSubstitutes(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const target = await tx.catalogItem.findUnique({ where: { id } });
       if (!target) throw new AppError('NOT_FOUND', 'Catalog item not found', HttpStatus.NOT_FOUND);
+      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
+      const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+      const original = itemAttributes(target, pack);
       const candidates = await tx.catalogItem.findMany({
         where: {
           id: { not: target.id },
           is_active: true,
           ...(target.category_code ? { category_code: target.category_code } : {}),
         },
-        take: 25,
+        orderBy: { sku: 'asc' },
+        take: 20_000,
       });
-      const targetSpecs = (target.specs ?? {}) as Record<string, unknown>;
-      const scored = candidates
-        .map((c) => {
-          const cSpecs = (c.specs ?? {}) as Record<string, unknown>;
-          let matchCount = 0;
-          for (const [k, v] of Object.entries(targetSpecs)) {
-            if (k !== '_src' && cSpecs[k] === v) matchCount++;
-          }
-          const stock = Number(c.qty_available_cache ?? 0);
-          return { item: c, matchCount, inStock: stock > 0 };
+      const items = candidates
+        .flatMap((c) => {
+          const differences = substituteDifferences(pack, original, itemAttributes(c, pack));
+          return differences ? [{ item: c, differences, inStock: Number(c.qty_available_cache ?? 0) > 0 }] : [];
         })
-        .sort((a, b) => Number(b.inStock) - Number(a.inStock) || b.matchCount - a.matchCount)
+        .sort((a, b) => Number(b.inStock) - Number(a.inStock) || a.differences.length - b.differences.length)
         .slice(0, 10);
       return {
-        items: scored.map((s) => ({
-          ...s.item,
-          substituteScore: s.matchCount,
-          inStock: s.inStock,
-          reason: `${s.matchCount} shared specs · ${s.inStock ? 'in stock' : 'backorder'}`,
+        items: items.map(({ item, differences, inStock }) => ({
+          ...item,
+          inStock,
+          differences,
+          reason: [
+            'Same size',
+            differences.length ? differences.join(', ') : 'no other difference read',
+            item.qty_available_cache === null ? 'stock not known' : inStock ? 'in stock' : 'out of stock',
+          ].join(' · '),
         })),
       };
     });

@@ -3,6 +3,7 @@ version: 2
 size_parser: fastener
 attributes:
   - key: product
+    fit: true
     type: enum
     collect: true
     values: [bolt, machine_screw, wood_screw, lag_screw, set_screw, tapping_screw, shoulder_screw, stud, threaded_rod, nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, washer, flat_washer, lock_washer, fender_washer, wedge_anchor, rivet, cotter_pin]
@@ -82,15 +83,19 @@ attributes:
       cotter pins: cotter_pin
     reliability: high
   - key: diameter
+    fit: true
+    primary: true
     type: length
     base_unit: in
     tolerance: "0.001"
     reliability: high
   - key: thread_pitch
+    fit: true
     type: text
     normalise: thread_pitch
     reliability: high
   - key: length
+    fit: true
     type: length
     base_unit: in
     tolerance: "0.001"
@@ -169,6 +174,7 @@ attributes:
       alum: aluminum
     reliability: medium
   - key: head
+    fit: true
     type: enum
     values: [hex, socket, flat, button, pan, round, truss, carriage, hex_washer]
     synonyms:
@@ -201,6 +207,7 @@ attributes:
       robertson: square
     reliability: medium
   - key: thread_hand
+    fit: true
     type: enum
     values: [left_hand]
     synonyms:

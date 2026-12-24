@@ -86,7 +86,7 @@ export function SubstitutesDialog({ line, onPick, onClose }: { line: QuoteLine; 
   });
   return (
     <Modal open onClose={onClose} title={`Substitutes for ${line.sku_snapshot}`} maxWidthClass="max-w-xl">
-      <HitList items={data?.items} empty="No substitutes are listed for this item." onPick={onPick} />
+      <HitList items={data?.items} empty="Nothing else in the catalog is the same size." onPick={onPick} />
     </Modal>
   );
 }

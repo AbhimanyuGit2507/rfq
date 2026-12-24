@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { Evidence, MatchCandidate, MatchResult } from '@cd/contracts';
+import type { Rfq, RfqLine } from '@prisma/client';
 import { loadDefaultPack, LoadedVerticalPack } from '@cd/vertical-packs';
 import { CatalogSearchRow, CatalogService } from '../catalog/catalog.service.js';
 import { normId } from '../catalog/normalise.js';
@@ -74,8 +75,54 @@ export class MatchingService {
     if (!data) return [];
 
     const { rfq, packId } = data;
-    const pack = loadDefaultPack(packId);
     const startedAt = new Date();
+    const finalResults = await this.proposeMatches({ tenantId: params.tenantId, rfq, packId, useWording: true });
+
+    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await tx.stageRun.create({
+        data: {
+          tenant_id: params.tenantId,
+          rfq_id: params.rfqId,
+          stage: 'match.lines',
+          attempt: 1,
+          status: 'ok',
+          output: finalResults as unknown as object,
+          started_at: startedAt,
+          finished_at: new Date(),
+        },
+      });
+      await tx.rfq.update({
+        where: { id: params.rfqId },
+        data: { status: 'matched', stage: 'match.lines' },
+      });
+    });
+
+    if (rfq.intent === 'PURCHASE_ORDER') {
+      await this.ordersQueue.add(
+        'orders.compare',
+        { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
+        { ...DEFAULT_JOB_OPTS, jobId: `orders:${params.tenantId}:${params.rfqId}` },
+      );
+    } else {
+      await this.priceQueue.add(
+        'price.draft',
+        { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
+        { ...DEFAULT_JOB_OPTS, jobId: `price:${params.tenantId}:${params.rfqId}` },
+      );
+    }
+
+    return finalResults;
+  }
+
+  /** What each line of a request would match, without saving anything. */
+  async proposeMatches(params: {
+    tenantId: string;
+    rfq: Rfq & { lines: RfqLine[] };
+    packId: string;
+    useWording: boolean;
+  }): Promise<MatchResult[]> {
+    const { rfq, packId } = params;
+    const pack = loadDefaultPack(packId);
 
     type Pending = {
       lineNo: number;
@@ -151,7 +198,7 @@ export class MatchingService {
         const alias =
           own ??
           (await tx.skuAlias.findFirst({ where: { customer_id: null, raw_text_norm: key, status: 'active' }, include }));
-        if (alias?.catalog_item.is_active) {
+        if (params.useWording && alias?.catalog_item.is_active) {
           const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT');
           const neverConfirmed = alias.source === 'HISTORICAL_PDF' && alias.confirmations === 0;
           if (neverConfirmed) {
@@ -210,7 +257,7 @@ export class MatchingService {
               })),
             })),
           },
-          { tenantId: params.tenantId, rfqId: params.rfqId },
+          { tenantId: params.tenantId, rfqId: rfq.id },
         );
         for (const r of output.results) {
           const p = batch.find((x) => x.lineNo === r.lineNo);
@@ -240,39 +287,6 @@ export class MatchingService {
         reason: p.unknownPartNumber ? `Part number ${p.unknownPartNumber} is not in the catalog. ${d.reason}` : d.reason,
       };
     });
-
-    await this.tenancy.withTenant(params.tenantId, async (tx) => {
-      await tx.stageRun.create({
-        data: {
-          tenant_id: params.tenantId,
-          rfq_id: params.rfqId,
-          stage: 'match.lines',
-          attempt: 1,
-          status: 'ok',
-          output: finalResults as unknown as object,
-          started_at: startedAt,
-          finished_at: new Date(),
-        },
-      });
-      await tx.rfq.update({
-        where: { id: params.rfqId },
-        data: { status: 'matched', stage: 'match.lines' },
-      });
-    });
-
-    if (rfq.intent === 'PURCHASE_ORDER') {
-      await this.ordersQueue.add(
-        'orders.compare',
-        { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `orders:${params.tenantId}:${params.rfqId}` },
-      );
-    } else {
-      await this.priceQueue.add(
-        'price.draft',
-        { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
-        { ...DEFAULT_JOB_OPTS, jobId: `price:${params.tenantId}:${params.rfqId}` },
-      );
-    }
 
     return finalResults;
   }

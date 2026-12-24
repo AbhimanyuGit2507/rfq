@@ -15,6 +15,7 @@ import {
   SuppliersDialog,
 } from './workbench/dialogs';
 import { type LineActions, OpenLine } from './workbench/OpenLine';
+import type { PriceMemory } from './workbench/PriceHint';
 import { SettledLine } from './workbench/SettledLine';
 import { SourcePane } from './workbench/SourcePane';
 import { isBlocking, lineState, type QuoteIssue, type QuoteLine, type RfqDetail } from './workbench/types';
@@ -57,6 +58,11 @@ export function WorkbenchPage() {
 
   const quote = data?.quote ?? null;
   const version = quote?.version;
+  const { data: priceMemory } = useQuery({
+    queryKey: ['price-memory', quote?.quotation.id, version?.row_version],
+    queryFn: () => apiFetch<{ lines: PriceMemory[] }>(`/v1/quotes/${quote!.quotation.id}/price-memory`),
+    enabled: Boolean(quote),
+  });
   const frozen = Boolean(version?.frozen_at);
 
   const { open, settled, ordered, issuesOf, quoteIssues, needsManager } = useMemo(() => {
@@ -373,6 +379,7 @@ export function WorkbenchPage() {
                         <SettledLine
                           key={l.id}
                           {...rowProps(l)}
+                          memory={priceMemory?.lines.find((m) => m.lineId === l.id)}
                           editing={l.id === selectedId ? editing : null}
                           onEditDone={() => setEditing(null)}
                           onSelect={() => setSelectedId((cur) => (cur === l.id ? null : l.id))}

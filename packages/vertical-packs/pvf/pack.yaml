@@ -2,9 +2,12 @@ id: pvf
 version: 1
 attributes:
   - key: nominal_size
+    fit: true
+    primary: true
     type: text
     reliability: high
   - key: schedule
+    fit: true
     type: enum
     values: [sch40, sch80, sch160]
     synonyms:
@@ -23,12 +26,13 @@ attributes:
       "ss": stainless_304
     reliability: high
   - key: pressure_class
+    fit: true
     type: enum
     values: ["150", "300", "600", "3000"]
     reliability: medium
 extractors:
   - name: nps_size
-    regex: '(?<nps>\d+/\d+|\d+(?:\.\d+)?)\s*(?:"|in|inch|nps)'
+    regex: '(?<![\w./-])(?<nps>\d+[- ]+\d+/(?:2|4|8)|\d+/\d+|\d*\.\d+|\d+)\s*(?:"|in\b|inch|nps)'
     emits:
       nominal_size: "NPS {nps}"
   - name: dn_size

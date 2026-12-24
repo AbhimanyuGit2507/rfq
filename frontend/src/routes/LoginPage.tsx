@@ -25,7 +25,7 @@ export function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
 
   // Leaving only once the session has loaded: going earlier bounced people straight back here.
-  if (session) return <Navigate to="/inbox" replace />;
+  if (session) return <Navigate to="/today" replace />;
 
   const run = async (e: React.FormEvent, fn: () => Promise<void>) => {
     e.preventDefault();

@@ -49,7 +49,7 @@ export function EditableCell({
           e.stopPropagation();
           open();
         }}
-        className="-mx-1.5 rounded-md px-1.5 text-right tabular-nums decoration-slate-400 decoration-dotted underline-offset-4 hover:bg-blue-50 hover:underline"
+        className="-mx-1.5 min-h-6 rounded-md px-1.5 text-right tabular-nums decoration-slate-400 decoration-dotted underline-offset-4 hover:bg-blue-50 hover:underline"
       >
         {display}
       </button>

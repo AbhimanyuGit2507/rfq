@@ -1,0 +1,105 @@
+import { HttpStatus } from '@nestjs/common';
+import type { InboundOrder } from '@prisma/client';
+import { sha256Hex } from '../../common/crypto.js';
+import { AppError } from '../../common/errors.js';
+import type { TenantTx } from '../tenancy/tenancy.service.js';
+
+/** Marks an order made from a buyer's "Accept" rather than from a purchase order they sent. */
+export const ACCEPTANCE = 'buyer_acceptance';
+
+export const isAcceptance = (header: unknown) => (header as { source?: unknown } | null)?.source === ACCEPTANCE;
+
+export const orderWriteKey = (tenantId: string, orderId: string) => sha256Hex(`${tenantId}|order|${orderId}|SALES_ORDER`);
+
+/** Writes that reached the ERP, may have, or were handed over as a file to import. */
+async function reachedErp(tx: TenantTx, keys: string[]): Promise<Set<string>> {
+  const logs = await tx.erpWritebackLog.findMany({
+    where: { idempotency_key: { in: keys }, status: { in: ['PENDING', 'SUCCESS', 'NEEDS_REVIEW', 'EXPORTED'] } },
+  });
+  // PENDING with this phase stopped before anything was sent.
+  const stopped = (l: (typeof logs)[number]) =>
+    l.status === 'PENDING' && (l.response_payload as { phase?: string } | null)?.phase === 'before_write';
+  return new Set(logs.filter((l) => !stopped(l)).map((l) => l.idempotency_key));
+}
+
+async function ordersInErp(tx: TenantTx, tenantId: string, orders: InboundOrder[]): Promise<Set<string>> {
+  const keys = await reachedErp(tx, orders.map((o) => orderWriteKey(tenantId, o.id)));
+  return new Set(orders.filter((o) => o.status === 'written' || keys.has(orderWriteKey(tenantId, o.id))).map((o) => o.id));
+}
+
+/**
+ * Turns an online acceptance into an order for a person to check and write to the ERP. A purchase
+ * order for the quote, or a sales order already written from it, means nothing is made.
+ */
+export async function createAcceptanceOrder(
+  tx: TenantTx,
+  tenantId: string,
+  quotationId: string,
+  version: number,
+  buyerName: string | null,
+): Promise<void> {
+  const quote = await tx.quotation.findUnique({ where: { id: quotationId } });
+  if (!quote?.rfq_id) return;
+  const open = await tx.inboundOrder.findMany({ where: { quote_id: quotationId, status: { not: 'cancelled' } } });
+  if (open.some((o) => !isAcceptance(o.header) || o.quote_version === version)) return;
+  const versions = Array.from({ length: version }, (_, i) => sha256Hex(`${tenantId}|${quotationId}|${i + 1}|SALES_ORDER`));
+  if ((await reachedErp(tx, versions)).size > 0) return;
+  const quoted = await tx.quoteVersion.findFirst({
+    where: { quotation_id: quotationId, version },
+    include: { lines: { orderBy: { line_no: 'asc' } } },
+  });
+  if (!quoted) return;
+  await retireAcceptanceOrders(tx, tenantId, quotationId);
+  const header = (quoted.header ?? {}) as Record<string, string | null>;
+
+  const order = await tx.inboundOrder.create({
+    data: {
+      tenant_id: tenantId,
+      rfq_id: quote.rfq_id,
+      quote_id: quotationId,
+      quote_version: version,
+      customer_id: quote.customer_id,
+      header: { source: ACCEPTANCE, acceptedBy: buyerName, buyerReference: header.buyerReference ?? null },
+      status: 'pending_review',
+    },
+  });
+  await tx.inboundOrderLine.createMany({
+    data: quoted.lines
+      .filter((l) => !l.is_freight)
+      .map((l) => ({
+        tenant_id: tenantId,
+        order_id: order.id,
+        line_no: l.line_no,
+        raw_text: l.description_snapshot ?? l.raw_buyer_text ?? l.sku_snapshot ?? '',
+        qty: l.qty,
+        uom: l.uom,
+        unit_price: l.unit_price,
+        catalog_item_id: l.catalog_item_id,
+        quote_line_id: l.id,
+      })),
+  });
+}
+
+/** Cancels acceptance orders that have gone stale, leaving any that may already be in the ERP. */
+export async function retireAcceptanceOrders(tx: TenantTx, tenantId: string, quotationId: string, keepOrderId?: string): Promise<void> {
+  const open = await tx.inboundOrder.findMany({
+    where: { quote_id: quotationId, status: { in: ['pending_review', 'approved'] } },
+  });
+  const others = open.filter((o) => o.id !== keepOrderId && isAcceptance(o.header));
+  const written = await ordersInErp(tx, tenantId, others);
+  const ids = others.filter((o) => !written.has(o.id)).map((o) => o.id);
+  if (ids.length) await tx.inboundOrder.updateMany({ where: { id: { in: ids } }, data: { status: 'cancelled', updated_at: new Date() } });
+}
+
+/** Stops the same sale reaching the ERP twice: once from "Accept", once from the purchase order. */
+export async function assertNotAlreadyWritten(tx: TenantTx, tenantId: string, order: InboundOrder): Promise<void> {
+  if (!order.quote_id) return;
+  const others = await tx.inboundOrder.findMany({ where: { quote_id: order.quote_id, id: { not: order.id } } });
+  const related = isAcceptance(order.header) ? others : others.filter((o) => isAcceptance(o.header));
+  if ((await ordersInErp(tx, tenantId, related)).size === 0) return;
+  throw new AppError(
+    'INVALID_TRANSITION',
+    'A sales order was already written or exported for this quote. Check it in your ERP before entering another.',
+    HttpStatus.CONFLICT,
+  );
+}

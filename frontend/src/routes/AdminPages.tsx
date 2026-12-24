@@ -1,52 +1,56 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { Plus, Shield } from 'lucide-react';
+import { Plus, Shield, CheckCircle2, Circle } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { DEFAULT_MARGIN_FLOOR } from '@cd/contracts';
 import { ErpSettingsSection } from './ErpSettings';
 import { PeopleSettings } from './PeopleSettings';
 import { WorkspaceData } from './WorkspaceData';
+import { CompanyDetails } from './CompanyDetails';
 import { PageHeader, SectionCard, StatCard, StatusBadge, useToast } from '../components/ui';
+import { activityName, meterName } from '../lib/words';
 
 export function OnboardingPage() {
+  const { data } = useQuery({
+    queryKey: ['setup'],
+    queryFn: () => apiFetch<{ steps: Array<{ id: string; label: string; to: string; done: boolean }> }>('/v1/settings/setup'),
+  });
   const { data: mailboxes } = useQuery({
     queryKey: ['mailboxes'],
-    queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; display_address: string; intake_address: string; status: string }> }>('/v1/mailboxes'),
+    queryFn: () => apiFetch<{ items: Array<{ intake_address: string }> }>('/v1/mailboxes'),
   });
-
-  const steps = [
-    { label: 'Configure vertical pack, region pack & quote defaults', to: '/settings' },
-    { label: 'Import Catalog CSV or connect your ERP connector', to: '/catalog' },
-    { label: 'Verify customer accounts & contract price rules', to: '/price-rules' },
-    { label: 'Review learned buyer aliases & thresholds', to: '/aliases' },
-    { label: `Issue intake redirect address (${mailboxes?.items[0]?.intake_address ?? 'configure in Settings'})`, to: '/settings' },
-    { label: 'Set confidence & margin-floor guardrails', to: '/settings' },
-    { label: 'Invite sales reps & approval managers', to: '/settings' },
-    { label: 'Upload or redirect a sample RFQ & test workbench', to: '/inbox' },
-  ];
+  const steps = data?.steps ?? [];
+  const done = steps.filter((s) => s.done).length;
 
   return (
     <div className="min-h-full">
       <PageHeader title="Setup" subtitle="Do these before you send real buyer emails here." />
-      <div className="mx-auto max-w-3xl p-6">
-        <SectionCard title="Steps">
-          <div className="divide-y divide-slate-100 text-xs">
-            {steps.map((s, i) => (
-              <div key={i} className="flex items-center justify-between gap-3 py-3">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-50 font-mono text-xs font-bold text-blue-700 ring-1 ring-inset ring-blue-200">
-                    {i + 1}
+      <div className="mx-auto max-w-3xl p-4 sm:p-6">
+        <SectionCard title={steps.length ? `${done} of ${steps.length} done` : 'Steps'}>
+          <progress className="mb-3 h-2 w-full" max={steps.length || 1} value={done} aria-label="Setup progress" />
+          <ul className="divide-y divide-slate-100 text-sm">
+            {steps.map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-3 py-3">
+                <span className="flex items-center gap-3">
+                  {s.done ? (
+                    <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-label="Done" />
+                  ) : (
+                    <Circle className="h-5 w-5 shrink-0 text-slate-300" aria-label="Not done" />
+                  )}
+                  <span className={s.done ? 'text-slate-600' : 'font-medium'}>
+                    {s.label}
+                    {s.id === 'email' && mailboxes?.items[0] && (
+                      <span className="block break-all text-xs text-slate-600">{mailboxes.items[0].intake_address}</span>
+                    )}
                   </span>
-                  <span className="font-medium text-slate-800">{s.label}</span>
-                </div>
-                <Link to={s.to} className="shrink-0 font-semibold text-blue-600 hover:underline">
-                  Configure →
+                </span>
+                <Link to={s.to} className={`shrink-0 text-sm font-semibold ${s.done ? 'text-slate-500' : 'text-blue-700'} hover:underline`}>
+                  {s.done ? 'Change' : 'Do this'}
                 </Link>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         </SectionCard>
       </div>
     </div>
@@ -150,8 +154,8 @@ export function SettingsPage() {
           <SectionCard title="What you sell">
             <form onSubmit={saveSettings} className="space-y-3">
               <div>
-                <label className="block font-medium text-slate-700">Products</label>
-                <select value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
+                <label htmlFor="vertical" className="block font-medium text-slate-700">Products</label>
+                <select id="vertical" value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
                   <option value="fasteners">Fasteners, inch and metric</option>
                   <option value="pvf">Pipe, valves and fittings</option>
                   <option value="electrical">Electrical and wire</option>
@@ -159,16 +163,16 @@ export function SettingsPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-medium text-slate-700">Country</label>
-                  <select value={regionPack} onChange={(e) => setRegionPack(e.target.value as 'us' | 'ca' | 'uk')} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
+                  <label htmlFor="region" className="block font-medium text-slate-700">Country</label>
+                  <select id="region" value={regionPack} onChange={(e) => setRegionPack(e.target.value as 'us' | 'ca' | 'uk')} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
                     <option value="us">United States (USD)</option>
                     <option value="ca">Canada (CAD)</option>
                     <option value="uk">United Kingdom (GBP)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700">Quotes are valid for (days)</label>
-                  <input value={validityDays} onChange={(e) => setValidityDays(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
+                  <label htmlFor="validity" className="block font-medium text-slate-700">Quotes are valid for (days)</label>
+                  <input id="validity" value={validityDays} onChange={(e) => setValidityDays(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
                 </div>
               </div>
               <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">
@@ -189,6 +193,8 @@ export function SettingsPage() {
             </form>
           </SectionCard>
         </div>
+
+        <CompanyDetails />
 
         <ErpSettingsSection />
 
@@ -262,7 +268,7 @@ export function AdminPage() {
             <div className="divide-y divide-slate-100">
               {usage?.meters.map((m, idx) => (
                 <div key={idx} className="flex justify-between py-2">
-                  <span className="text-slate-600">{m.period} · {m.metric}</span>
+                  <span className="text-slate-600">{meterName(m.metric)}, {m.period}</span>
                   <span className="font-mono font-semibold text-slate-900">{m.value}</span>
                 </div>
               ))}
@@ -273,7 +279,7 @@ export function AdminPage() {
           <SectionCard title={`Failed work (${failed?.items.length ?? 0})`}>
             {!failed?.items.length ? (
               <div className="flex items-center gap-2 text-emerald-700 font-medium">
-                <Shield className="h-4 w-4" /> Zero dead-letter jobs.
+                <Shield className="h-4 w-4" /> Nothing has failed.
               </div>
             ) : (
               <div className="space-y-1.5 font-mono text-xs text-red-700">
@@ -292,7 +298,7 @@ export function AdminPage() {
             {audit?.items.slice(0, 20).map((e) => (
               <div key={e.id} className="flex items-center justify-between py-2">
                 <span className="font-medium text-slate-800">
-                  <code className="font-mono text-blue-700">{e.action}</code> · {e.entity}
+                  {activityName(e.action)}
                 </span>
                 <span className="font-mono text-xs text-slate-400">{new Date(e.at).toLocaleString()}</span>
               </div>
