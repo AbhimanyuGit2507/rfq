@@ -24,7 +24,7 @@ export class CopilotService {
       const piece = params.content.slice(i, i + 800).trim();
       if (piece) chunks.push(piece);
     }
-    const vectors = await this.embeddings.embedBatch(chunks);
+    const vectors = this.embeddings.embedBatch(chunks);
     const docId = crypto.randomUUID();
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {

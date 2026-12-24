@@ -3,6 +3,7 @@ import { BLOCKING_CODES } from '@cd/pricing';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { RequeueService } from '../admin/requeue.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { assertVisible, isLimitedToOwn } from '../auth/request-visibility.js';
@@ -26,6 +27,7 @@ export class RfqsController {
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
     private readonly quotes: QuotationsService,
+    private readonly requeue: RequeueService,
   ) {}
 
   @Get()
@@ -160,7 +162,10 @@ export class RfqsController {
       });
       if (!rfq) throw new AppError('NOT_FOUND', 'RFQ not found', HttpStatus.NOT_FOUND);
       const q = await tx.quotation.findFirst({ where: { rfq_id: id } });
-      return { rfq, quotationId: q?.id ?? null };
+      const customer = rfq.customer_id
+        ? await tx.customer.findUnique({ where: { id: rfq.customer_id }, select: { name: true } })
+        : null;
+      return { rfq, quotationId: q?.id ?? null, customerName: customer?.name ?? null };
     });
 
     let bodyHtml: string | null = null;
@@ -190,6 +195,11 @@ export class RfqsController {
         },
       },
       quote: quoteBundle,
+      customerName: res.customerName,
+      failureReason:
+        res.rfq.status === 'failed'
+          ? ((res.rfq.stage_runs.findLast((r) => r.status === 'failed')?.error as { reason?: string } | null)?.reason ?? null)
+          : null,
     };
   }
 
@@ -250,6 +260,14 @@ export class RfqsController {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       return tx.rfq.update({ where: { id }, data: { status: 'closed' } });
     });
+  }
+
+  /** Reads a request again after it failed, or opens one that was put away as a copy. */
+  @Post(':id/retry')
+  @RequirePermission('quote:edit')
+  async retry(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    await this.requeue.retry(session, id);
+    return { ok: true };
   }
 
   @Post(':id/clarify')

@@ -1395,15 +1395,23 @@ export class QuotationsService {
                 version: q.current_version,
               },
             },
-            include: { exceptions: true },
+            include: { exceptions: true, lines: { select: { id: true, raw_buyer_text: true } } },
           })
         : null;
       return { rfq, q, v };
     });
 
-    const missingFields = (data.v?.exceptions ?? [])
-      .filter((e) => e.severity === 'critical' || e.code === 'MISSING_REQUIRED_FIELDS')
-      .map((e) => e.message);
+    // The buyer reads this. Only what they can answer goes in, never why we stopped (margin, credit, stock).
+    const written = (lineId: string | null) => data.v?.lines.find((l) => l.id === lineId)?.raw_buyer_text ?? 'one of the items';
+    const missingFields = (data.v?.exceptions ?? []).flatMap((e) => {
+      if (e.code === 'MISSING_REQUIRED_FIELDS') return (e.data as { missing?: string[] } | null)?.missing ?? [];
+      if (e.code === 'MISSING_QTY') return [`quantity of: ${written(e.line_id)}`];
+      if (e.code === 'UNMATCHED_LINE') return [`exact size, grade, material and finish of: ${written(e.line_id)}`];
+      return [];
+    });
+    if (missingFields.length === 0) {
+      throw new AppError('VALIDATION_FAILED', 'There is nothing on this quote that the buyer needs to answer', HttpStatus.BAD_REQUEST);
+    }
 
     const { output } = await this.llm.run<DraftClarificationOutput>(
       'draft_clarification',

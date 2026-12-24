@@ -31,7 +31,7 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
   const text = line.raw_text;
   const qty = Number(String(line.qty ?? '').replaceAll(',', ''));
-  if (line.qty == null || !Number.isFinite(qty) || qty <= 0) return text;
+  const known = line.qty != null && Number.isFinite(qty) && qty > 0;
   const units = [...Object.keys(pack.spec.uom_synonyms), 'pcs', 'pc', 'pieces', 'piece', 'ea', 'each', ...(line.uom_raw ? [line.uom_raw.trim().toLowerCase()] : [])]
     .sort((a, b) => b.length - a.length)
     .map(escape)
@@ -45,9 +45,10 @@ export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
     new RegExp(`(?<![\\w./-])${NUMBER}\\s*(?:${units})\\b\\.?`, 'i'),
     new RegExp(`^\\W*${NUMBER}(?=[\\s)]|$)`),
   ];
-  for (const form of forms) {
+  // Without a known quantity, only a number with a unit right at the start is certain to be one.
+  for (const form of known ? forms : forms.slice(0, 1)) {
     const m = form.exec(text);
-    if (m && isQty(m[1]!)) return `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`.trim();
+    if (m && (!known || isQty(m[1]!))) return `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`.trim();
   }
   return text;
 }

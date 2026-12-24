@@ -44,6 +44,9 @@ export function sanitiseEmailHtml(html: string): string {
 
 const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 
+/** The same words again within this time are the same request sent twice. */
+const SAME_CONTENT_HOURS = 24;
+
 @Injectable()
 export class IntakeService {
   constructor(
@@ -222,16 +225,7 @@ export class IntakeService {
         });
       }
 
-      const inserted = await tx.$queryRaw<Array<{ fingerprint: string }>>`
-        INSERT INTO public.message_fingerprints (tenant_id, fingerprint, kind, message_id)
-        VALUES (${params.tenantId}::uuid, ${contentFp}, 'content', ${msgId}::uuid)
-        ON CONFLICT (tenant_id, fingerprint) DO NOTHING
-        RETURNING fingerprint
-      `;
-      if (inserted.length === 0) {
-        const orig = await tx.messageFingerprint.findFirst({ where: { fingerprint: contentFp } });
-        duplicateOfMessageId = orig?.message_id ?? null;
-      }
+      duplicateOfMessageId = await this.sameContentAs(tx, params.tenantId, contentFp, msgId);
     });
 
     if (duplicateOfMessageId) {
@@ -263,6 +257,21 @@ export class IntakeService {
     });
 
     return { messageId: msgId, rfqIds: [] };
+  }
+
+  /**
+   * The message this one repeats word for word, or null. Buyers send the same order every week, so
+   * only a recent one counts; after that the fingerprint belongs to the new message.
+   */
+  private async sameContentAs(tx: TenantTx, tenantId: string, fingerprint: string, messageId: string): Promise<string | null> {
+    const claimed = await tx.$executeRaw`
+      INSERT INTO public.message_fingerprints AS f (tenant_id, fingerprint, kind, message_id)
+      VALUES (${tenantId}::uuid, ${fingerprint}, 'content', ${messageId}::uuid)
+      ON CONFLICT (tenant_id, fingerprint) DO UPDATE SET message_id = excluded.message_id, created_at = now()
+      WHERE f.created_at < now() - make_interval(hours => ${SAME_CONTENT_HOURS}::int)
+    `;
+    if (claimed > 0) return null;
+    return (await tx.messageFingerprint.findFirst({ where: { fingerprint } }))?.message_id ?? messageId;
   }
 
   /** The job id is fixed per message, so asking twice queues one job. */
@@ -500,16 +509,7 @@ export class IntakeService {
       }
 
       if (!duplicateOfMessageId) {
-        const insContent = await tx.$queryRaw<Array<{ fingerprint: string }>>`
-          INSERT INTO public.message_fingerprints (tenant_id, fingerprint, kind, message_id)
-          VALUES (${params.tenantId}::uuid, ${contentFp}, 'content', ${msgId}::uuid)
-          ON CONFLICT (tenant_id, fingerprint) DO NOTHING
-          RETURNING fingerprint
-        `;
-        if (insContent.length === 0) {
-          const orig = await tx.messageFingerprint.findFirst({ where: { fingerprint: contentFp } });
-          duplicateOfMessageId = orig?.message_id ?? msgId;
-        }
+        duplicateOfMessageId = await this.sameContentAs(tx, params.tenantId, contentFp, msgId);
       }
 
       relatedQuoteId = await this.findRelatedQuote(tx, {

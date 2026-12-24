@@ -141,9 +141,11 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
   const { TenancyService } = await import('../src/modules/tenancy/tenancy.service.js');
 
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const { redisCounter } = await import('../src/common/rate-limit.js');
+  const { RedisService } = await import('../src/modules/redis/redis.service.js');
   const { HTTP_APP_OPTIONS, configureHttp } = await import('../src/common/http-setup.js');
   const app = mod.createNestApplication<NestExpressApplication>({ ...HTTP_APP_OPTIONS, bufferLogs: false, logger: ['error'] });
-  configureHttp(app, loadConfig());
+  configureHttp(app, loadConfig(), redisCounter(mod.get(RedisService).getClient()));
   await app.init();
   const server = app.getHttpServer();
   const platform = mod.get(PlatformService);

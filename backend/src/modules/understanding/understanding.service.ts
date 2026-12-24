@@ -20,6 +20,7 @@ import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { withoutQuantity } from '../matching/match-inputs.js';
 import { mergeAttributes } from './line-attributes.js';
+import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { SidecarClient } from './sidecar.client.js';
 import { splitText } from './text-chunks.js';
@@ -67,18 +68,7 @@ function fillHeader(into: ExtractedHeader, from: ExtractedHeader): ExtractedHead
   };
 }
 
-function stripQuotedAndSig(body: string): string {
-  const lines = body.split(/\r?\n/);
-  const kept: string[] = [];
-  for (const line of lines) {
-    if (/^On .+ wrote:$/i.test(line.trim())) break;
-    if (/^-{4,}\s*Original Message\s*-{4,}$/i.test(line.trim())) break;
-    if (/^--\s*$/.test(line)) break;
-    if (line.trim().startsWith('>')) continue;
-    kept.push(line);
-  }
-  return kept.join('\n').trim();
-}
+const LOGO_BYTES = 20_000n;
 
 function parseQtyAndUom(rawQty: string | undefined, rawUom: string | undefined): {
   qty: string | null;
@@ -151,7 +141,7 @@ export class UnderstandingService {
     }
     const relatedQuoteId = params.relatedQuoteId ?? target?.related_quote_id ?? null;
 
-    const cleanedBody = bodyForClassify(stripQuotedAndSig(msg.body_text));
+    const cleanedBody = bodyForClassify(newText(msg.subject, msg.body_text));
     const { output } = await this.llm.run<ClassifyOutput>(
       'classify',
       {
@@ -166,6 +156,14 @@ export class UnderstandingService {
       },
       { tenantId: params.tenantId },
     );
+
+    // A file the model did not mention is opened with the first request, not left out in silence.
+    // Small pictures are the logos under a signature.
+    const mentioned = new Set(output.requests.flatMap((r) => r.attachmentIds));
+    const missed = msg.attachments.filter(
+      (a) => !mentioned.has(a.id) && !(a.mime_type.startsWith('image/') && a.size_bytes < LOGO_BYTES),
+    );
+    output.requests[0]?.attachmentIds.push(...missed.map((a) => a.id));
 
     const createdRfqIds: string[] = [];
     const toParse: string[] = [];
@@ -551,7 +549,7 @@ export class UnderstandingService {
     }
 
     // 4. Email body: header details, and any items written there as well as on an attachment
-    const cleanedBody = stripQuotedAndSig(state.rfq.message.body_text);
+    const cleanedBody = newText(state.rfq.message.subject, state.rfq.message.body_text);
     let extractedHeader: ExtractedHeader = {
       customerHints: { companyName: null, accountNumber: null },
       contact: { name: null, email: null, phone: null },

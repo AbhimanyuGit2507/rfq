@@ -126,6 +126,7 @@ describe('a clear line is still filled in', () => {
     ['Screw, socket hd cap, M6 x 16, class 12.9', '8', 'SHCS-M6-16-129'],
     ['25 ea 1/2-13 nylon insert lock nut gr 5 zinc', '25', 'NYL-050-G5Z'],
     ['25 ea 1/2-13 nyloc nuts gr 5 zinc', '25', 'NYL-050-G5Z'],
+    ['=25 ea 1/2-13 nyloc nuts gr 5 zinc', null, 'NYL-050-G5Z'],
     ['316 ea 1/2-13 hex nut 316 ss', '316', 'HN-050-316'],
   ])('%s', (text, qty, sku) => {
     const d = ask(text, qty);

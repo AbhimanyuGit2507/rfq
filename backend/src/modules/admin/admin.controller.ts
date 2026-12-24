@@ -14,9 +14,10 @@ import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
-import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { ExportsService } from './exports.service.js';
+import { REPLAY_STAGES, RequeueService } from './requeue.service.js';
 
 const DELETION_WAIT_DAYS = 7;
 const DeleteWorkspaceSchema = z.object({ name: z.string().min(1), password: z.string().min(1) });
@@ -27,32 +28,7 @@ const ClientErrorSchema = z.object({
   stack: z.string().max(8_000),
 });
 
-const ReplaySchema = z.object({
-  fromStage: z.enum([
-    'understand.classify',
-    'understand.parse',
-    'understand.extract',
-    'customers.resolve',
-    'match.lines',
-    'price.draft',
-  ]),
-});
-
-/** Pipeline order, with the queue and job id prefix each stage uses for one request. */
-const PIPELINE = [
-  { stage: 'understand.classify', queue: QUEUES.UNDERSTAND, prefix: 'classify' },
-  { stage: 'understand.parse', queue: QUEUES.UNDERSTAND, prefix: 'parse' },
-  { stage: 'understand.extract', queue: QUEUES.UNDERSTAND, prefix: 'extract' },
-  { stage: 'customers.resolve', queue: QUEUES.CUSTOMERS, prefix: 'cust' },
-  { stage: 'match.lines', queue: QUEUES.MATCH, prefix: 'match' },
-  { stage: 'price.draft', queue: QUEUES.PRICE, prefix: 'price' },
-  { stage: 'orders.compare', queue: QUEUES.ORDERS, prefix: 'orders' },
-  { stage: 'rules.check', queue: QUEUES.RULES, prefix: 'rules' },
-  { stage: 'notify.draft', queue: QUEUES.NOTIFY, prefix: 'notify' },
-] as const;
-
-/** Gives the replay's database changes time to commit before a worker can pick the job up. */
-const REPLAY_DELAY_MS = 1_000;
+const ReplaySchema = z.object({ fromStage: z.enum(REPLAY_STAGES) });
 
 @Controller('v1')
 export class AdminController {
@@ -67,6 +43,7 @@ export class AdminController {
     private readonly audit: AuditService,
     private readonly exportsSvc: ExportsService,
     private readonly storage: StorageService,
+    private readonly requeue: RequeueService,
     @InjectQueue(QUEUES.INTAKE) intake: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) understand: Queue,
     @InjectQueue(QUEUES.CUSTOMERS) customers: Queue,
@@ -133,121 +110,30 @@ export class AdminController {
     @Param('id') rfqId: string,
     @Body(new ZodValidationPipe(ReplaySchema)) body: z.infer<typeof ReplaySchema>,
   ) {
-    const startIdx = PIPELINE.findIndex((p) => p.stage === body.fromStage);
-    const start = PIPELINE[startIdx]!;
-    const toRun = PIPELINE.slice(startIdx);
-
-    await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const rfq = await tx.rfq.findUnique({ where: { id: rfqId } });
-      if (!rfq) throw new AppError('NOT_FOUND', 'RFQ not found', HttpStatus.NOT_FOUND);
-
-      if (rfq.intent === 'PURCHASE_ORDER' && body.fromStage === 'price.draft') {
-        throw new AppError('VALIDATION_FAILED', 'A purchase order has no pricing stage', HttpStatus.BAD_REQUEST);
-      }
-
-      const existingQuote = await tx.quotation.findFirst({ where: { rfq_id: rfqId } });
-      if (existingQuote && existingQuote.status !== 'draft') {
-        throw new AppError(
-          'INVALID_TRANSITION',
-          'Reviewed, approved, or sent quotes cannot be replayed (§10.6)',
-          HttpStatus.CONFLICT,
-        );
-      }
-
-      const order = await tx.inboundOrder.findFirst({ where: { rfq_id: rfqId } });
-      if (order && order.status !== 'pending_review') {
-        throw new AppError(
-          'INVALID_TRANSITION',
-          'An order that has been reviewed cannot be replayed (§10.6)',
-          HttpStatus.CONFLICT,
-        );
-      }
-
-      await this.clearJobs(session.tenantId, rfqId, rfq.message_id, toRun);
-
-      if (order) {
-        await tx.orderDifference.deleteMany({ where: { order_id: order.id } });
-        await tx.inboundOrderLine.deleteMany({ where: { order_id: order.id } });
-        await tx.inboundOrder.delete({ where: { id: order.id } });
-      }
-      if (existingQuote) {
-        const vers = await tx.quoteVersion.findMany({ where: { quotation_id: existingQuote.id } });
-        const vIds = vers.map((v) => v.id);
-        if (vIds.length) {
-          await tx.quoteException.deleteMany({ where: { version_id: { in: vIds } } });
-          await tx.quoteLine.deleteMany({ where: { version_id: { in: vIds } } });
-          await tx.quoteVersion.deleteMany({ where: { id: { in: vIds } } });
-        }
-        await tx.quotation.delete({ where: { id: existingQuote.id } });
-      }
-
-      if (body.fromStage.startsWith('understand.')) {
-        await tx.rfqLine.deleteMany({ where: { rfq_id: rfqId } });
-      }
-
-      await tx.stageRun.deleteMany({
-        where: { rfq_id: rfqId, stage: { in: toRun.map((p) => p.stage) } },
-      });
-
-      const prevStage = PIPELINE[startIdx - 1]?.stage ?? 'intake.receive';
-      await tx.rfq.update({
-        where: { id: rfqId },
-        data: { status: 'received', stage: prevStage, failure_code: null },
-      });
-
-      await this.audit.log(tx, {
-        tenantId: session.tenantId,
-        actorType: 'user',
-        actorId: session.userId,
-        action: 'rfq.replay',
-        entity: 'rfq',
-        entityId: rfqId,
-        after: { fromStage: body.fromStage },
-      });
-
-      // Queued last and inside the transaction: if this fails, the draft and lines above are kept.
-      const replayingClassify = body.fromStage === 'understand.classify';
-      await this.queues.get(start.queue)!.add(
-        body.fromStage,
-        {
-          tenantId: session.tenantId,
-          entityId: replayingClassify ? rfq.message_id : rfqId,
-          requestId: crypto.randomUUID(),
-          ...(replayingClassify ? { replayRfqId: rfqId } : {}),
-        },
-        // Colons are allowed in a custom job id only as exactly three parts.
-        { ...DEFAULT_JOB_OPTS, delay: REPLAY_DELAY_MS, jobId: `replay:${rfqId}:${Date.now()}` },
-      );
-    });
-
+    await this.requeue.replay(session, rfqId, body.fromStage);
     return { ok: true, replayingFrom: body.fromStage };
   }
 
-  /**
-   * Finished jobs stay in the queue for a while, and a stage uses the same job id every time, so a
-   * later stage would be skipped on a replay unless its old job is removed first.
-   */
-  private async clearJobs(
-    tenantId: string,
-    rfqId: string,
-    messageId: string,
-    stages: ReadonlyArray<(typeof PIPELINE)[number]>,
-  ): Promise<void> {
-    const old = await Promise.all(
-      stages.map((s) =>
-        this.queues.get(s.queue)!.getJob(`${s.prefix}:${tenantId}:${s.prefix === 'classify' ? messageId : rfqId}`),
-      ),
-    );
-    const jobs = old.filter((j) => j !== undefined);
-    const states = await Promise.all(jobs.map((j) => j.getState()));
-    if (states.includes('active')) {
-      throw new AppError(
-        'INVALID_TRANSITION',
-        'This request is still being processed. Try again in a moment.',
-        HttpStatus.CONFLICT,
-      );
+  /** Runs a job again that gave up, such as mail that could not be stored. */
+  @Post('admin/failed-jobs/:queue/:jobId/retry')
+  @RequirePermission('admin:replay')
+  async retryJob(@CurrentSession() session: AuthenticatedSession, @Param('queue') queue: string, @Param('jobId') jobId: string) {
+    const job = await this.queues.get(queue)?.getJob(jobId);
+    if (!job || (job.data as { tenantId?: string }).tenantId !== session.tenantId || !(await job.isFailed())) {
+      throw new AppError('NOT_FOUND', 'That job is no longer waiting', HttpStatus.NOT_FOUND);
     }
-    for (const job of jobs) await job.remove();
+    if (queue === QUEUES.INTAKE) {
+      await job.retry('failed', { resetAttemptsMade: true });
+      return { ok: true };
+    }
+    // The request was marked as failed, and a stage does nothing for a request it already passed.
+    const { entityId } = job.data as { entityId?: string };
+    const rfq = await this.tenancy.withTenant(session.tenantId, (tx) =>
+      tx.rfq.findFirst({ where: { status: 'failed', OR: [{ id: entityId }, { message_id: entityId }] } }),
+    );
+    if (rfq) await this.requeue.retry(session, rfq.id);
+    await job.remove().catch(() => undefined);
+    return { ok: true };
   }
 
   @Get('audit')

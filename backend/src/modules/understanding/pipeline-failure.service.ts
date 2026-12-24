@@ -5,6 +5,7 @@ import type { Job } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
+import { FinalError } from './final-error.js';
 
 /** Pipeline jobs whose entityId is an RFQ, with what a rep should be told. */
 const RFQ_JOBS: Record<string, string> = {
@@ -65,7 +66,7 @@ export class PipelineFailureService implements OnApplicationBootstrap {
     }
     if (!data.entityId || !(stage in RFQ_JOBS || stage === 'understand.classify')) return;
     const { entityId } = data;
-    const reason = RFQ_JOBS[stage] ?? UNREADABLE;
+    const reason = error instanceof FinalError ? error.message : (RFQ_JOBS[stage] ?? UNREADABLE);
 
     await this.tenancy.withTenant(tenantId, async (tx) => {
       const rfq =

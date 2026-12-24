@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Plus, Shield, CheckCircle2, Circle } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
@@ -232,6 +232,8 @@ export function SettingsPage() {
 }
 
 export function AdminPage() {
+  const qc = useQueryClient();
+  const { notify } = useToast();
   const { data: health } = useQuery({
     queryKey: ['admin', 'health'],
     queryFn: () => apiFetch<{ db: string; redis: string; sidecar: string }>('/v1/admin/health'),
@@ -239,6 +241,13 @@ export function AdminPage() {
   const { data: failed } = useQuery({
     queryKey: ['admin', 'failed-jobs'],
     queryFn: () => apiFetch<{ items: Array<{ queue: string; jobId: string; name: string; failedReason: string }> }>('/v1/admin/failed-jobs'),
+  });
+  const retry = useMutation({
+    mutationFn: (j: { queue: string; jobId: string }) =>
+      apiFetch(`/v1/admin/failed-jobs/${j.queue}/${encodeURIComponent(j.jobId)}/retry`, { method: 'POST' }),
+    onSuccess: () => notify('success', 'Running it again'),
+    onError: (err) => notify('error', err instanceof ApiError ? err.message : 'Could not reach the server'),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['admin', 'failed-jobs'] }),
   });
   const { data: usage } = useQuery({
     queryKey: ['admin', 'usage'],
@@ -283,9 +292,14 @@ export function AdminPage() {
               </div>
             ) : (
               <div className="space-y-1.5 font-mono text-xs text-red-700">
-                {failed.items.map((j, i) => (
-                  <div key={i} className="rounded bg-red-50 p-2">
-                    {j.queue}/{j.name}: {j.failedReason}
+                {failed.items.map((j) => (
+                  <div key={`${j.queue}/${j.jobId}`} className="flex items-start justify-between gap-3 rounded bg-red-50 p-2">
+                    <span className="min-w-0 break-words">
+                      {j.name}: {j.failedReason}
+                    </span>
+                    <button type="button" className="btn shrink-0 font-sans" disabled={retry.isPending} onClick={() => retry.mutate(j)}>
+                      Run again
+                    </button>
                   </div>
                 ))}
               </div>

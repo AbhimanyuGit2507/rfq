@@ -4,17 +4,7 @@ import { Queue } from 'bullmq';
 import { ExtractedHeader } from '@cd/contracts';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
-
-const FREE_MAIL_DOMAINS = new Set([
-  'gmail.com',
-  'yahoo.com',
-  'outlook.com',
-  'hotmail.com',
-  'aol.com',
-  'icloud.com',
-  'proton.me',
-  'protonmail.com',
-]);
+import { FREE_MAIL_DOMAINS } from './free-mail.js';
 
 @Injectable()
 export class CustomersService {
@@ -58,55 +48,50 @@ export class CustomersService {
         }
       }
 
-      // 2. Thread link to previous quote
-      if (!customerId && rfq.related_quote_id) {
-        const quote = await tx.quotation.findUnique({ where: { id: rfq.related_quote_id } });
-        if (quote?.customer_id) {
-          customerId = quote.customer_id;
-          confidence = '0.970';
-        }
+      const active = { select: { id: true, name: true }, where: { is_active: true } } as const;
+
+      // 2. Sender domain in customers.email_domains (excluding free-mail)
+      const ownDomain = senderDomain && !FREE_MAIL_DOMAINS.has(senderDomain);
+      const sameDomain = ownDomain
+        ? await tx.customer.findMany({
+            ...active,
+            where: { ...active.where, email_domains: { has: senderDomain } },
+            orderBy: { updated_at: 'desc' },
+          })
+        : [];
+      if (!customerId && sameDomain.length === 1) {
+        customerId = sameDomain[0]!.id;
+        confidence = '0.900';
       }
 
-      // 3. Account number in header hints
-      const acctNum = header.customerHints?.accountNumber?.trim();
-      if (!customerId && acctNum) {
-        const cust = await tx.customer.findFirst({
-          where: { erp_customer_id: acctNum, is_active: true },
-        });
-        if (cust) {
-          customerId = cust.id;
-          confidence = '0.950';
+      // 3. What the message says about itself. Anyone can write an account number, a quote number or a
+      // company name, and the customer decides the prices, so these are put to the rep and not used.
+      let guess: { id: string; name: string; reason: string } | null = null;
+      if (!customerId) {
+        const quoted = rfq.related_quote_id
+          ? await tx.quotation.findUnique({ where: { id: rfq.related_quote_id }, select: { customer_id: true } })
+          : null;
+        const account = header.customerHints?.accountNumber?.trim();
+        const company = header.customerHints?.companyName?.trim();
+        const offer = (c: { id: string; name: string } | null | undefined, reason: string) => {
+          if (c && !guess) guess = { id: c.id, name: c.name, reason };
+        };
+        if (quoted?.customer_id) {
+          offer(await tx.customer.findFirst({ ...active, where: { ...active.where, id: quoted.customer_id } }), 'they answer a quote sent to this customer');
         }
-      }
-
-      // 4. Sender domain in customers.email_domains (excluding free-mail)
-      if (!customerId && senderDomain && !FREE_MAIL_DOMAINS.has(senderDomain)) {
-        const matches = await tx.customer.findMany({
-          where: { email_domains: { has: senderDomain }, is_active: true },
-          orderBy: { updated_at: 'desc' },
-        });
-        if (matches.length === 1) {
-          customerId = matches[0]!.id;
-          confidence = '0.900';
-        } else if (matches.length > 1) {
-          customerId = matches[0]!.id;
-          confidence = '0.700';
+        if (account) {
+          offer(await tx.customer.findFirst({ ...active, where: { ...active.where, erp_customer_id: account } }), `they gave account number ${account}`);
         }
-      }
-
-      // 5. Fuzzy company name via pg_trgm similarity >= 0.6
-      const companyHint = header.customerHints?.companyName?.trim();
-      if (!customerId && companyHint) {
-        const fuzzy = await tx.$queryRaw<Array<{ id: string; sim: number }>>`
-          SELECT id, similarity(name, ${companyHint}) AS sim
-          FROM public.customers
-          WHERE is_active AND similarity(name, ${companyHint}) >= 0.6
-          ORDER BY sim DESC
-          LIMIT 1
-        `;
-        if (fuzzy[0]) {
-          customerId = fuzzy[0].id;
-          confidence = Math.min(0.8, Math.max(0.6, Number(fuzzy[0].sim))).toFixed(3);
+        offer(sameDomain[0], `${sameDomain.length} customers use this email domain`);
+        if (company && !guess) {
+          const [similar] = await tx.$queryRaw<Array<{ id: string; name: string }>>`
+            SELECT id, name
+            FROM public.customers
+            WHERE is_active AND similarity(name, ${company}) >= 0.6
+            ORDER BY similarity(name, ${company}) DESC
+            LIMIT 1
+          `;
+          offer(similar, `they wrote “${company}”`);
         }
       }
 
@@ -117,7 +102,7 @@ export class CustomersService {
           stage: 'customers.resolve',
           attempt: 1,
           status: 'ok',
-          output: { customerId, contactId, confidence } as object,
+          output: { customerId, contactId, confidence, guess } as object,
           started_at: new Date(),
           finished_at: new Date(),
         },
@@ -129,6 +114,7 @@ export class CustomersService {
           customer_id: customerId,
           contact_id: contactId,
           customer_confidence: confidence,
+          header: { ...(rfq.header as object), customerGuess: guess } as object,
           stage: 'customers.resolve',
         },
       });

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import base64
+import logging
 from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from .auth import verify_internal_key
@@ -19,6 +21,8 @@ from .parsers.spreadsheet import parse_csv, parse_xls, parse_xlsx
 from .pdf.renderer import render_quote_pdf_bytes
 
 MAX_FILE_BYTES = 40 * 1024 * 1024  # 40 MB (§12.1)
+
+logger = logging.getLogger("sidecar")
 
 app = FastAPI(title="cd-sidecar", version="0.1.0")
 
@@ -65,17 +69,25 @@ async def _fetch_bytes(url: str) -> bytes:
 @app.post("/v1/parse", dependencies=[Depends(verify_internal_key)])
 async def parse_attachment(req: ParseRequest) -> dict[str, Any]:
     data = await _fetch_bytes(req.url)
+    try:
+        return await _parse(req, data)
+    except Exception as err:  # noqa: BLE001 - whatever a parser trips over, the file is the reason
+        logger.warning("Could not read an attachment: %s", type(err).__name__)
+        raise HTTPException(status_code=422, detail="The file could not be read") from err
+
+
+async def _parse(req: ParseRequest, data: bytes) -> dict[str, Any]:
     ext = Path(req.filename).suffix.lower()
     mime = req.mimeType.lower()
 
     if ext == ".xlsx" or "spreadsheetml" in mime:
-        return parse_xlsx(req.attachmentId, data)
+        return await run_in_threadpool(parse_xlsx, req.attachmentId, data)
     if ext == ".xls" or mime == "application/vnd.ms-excel":
-        return parse_xls(req.attachmentId, data)
+        return await run_in_threadpool(parse_xls, req.attachmentId, data)
     if ext == ".csv" or "csv" in mime:
-        return parse_csv(req.attachmentId, data)
+        return await run_in_threadpool(parse_csv, req.attachmentId, data)
     if ext == ".pdf" or mime == "application/pdf":
-        return parse_pdf(req.attachmentId, data)
+        return await run_in_threadpool(parse_pdf, req.attachmentId, data)
     if ext in {".png", ".jpg", ".jpeg", ".tiff", ".tif", ".webp", ".bmp"} or mime.startswith("image/"):
         return {
             "attachmentId": req.attachmentId,
@@ -103,7 +115,11 @@ async def render_pages(req: RenderPagesRequest) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=60.0) as client:
         for p in req.pages:
-            png = render_pdf_page_png(data, p, req.dpi) if is_pdf else normalise_image_to_png(data)
+            png = await (
+                run_in_threadpool(render_pdf_page_png, data, p, req.dpi)
+                if is_pdf
+                else run_in_threadpool(normalise_image_to_png, data)
+            )
             upload_url = (req.uploadUrls or {}).get(str(p))
             if upload_url:
                 put_resp = await client.put(upload_url, content=png, headers={"Content-Type": "image/png"})
@@ -117,12 +133,12 @@ async def render_pages(req: RenderPagesRequest) -> list[dict[str, Any]]:
 @app.post("/v1/ocr", dependencies=[Depends(verify_internal_key)])
 async def ocr_layout(req: OcrRequest) -> dict[str, Any]:
     data = await _fetch_bytes(req.url)
-    return {"blocks": extract_ocr_layout_boxes(data, req.pages)}
+    return {"blocks": await run_in_threadpool(extract_ocr_layout_boxes, data, req.pages)}
 
 
 @app.post("/v1/render/quote-pdf", dependencies=[Depends(verify_internal_key)])
 async def render_quote_pdf(req: RenderQuotePdfRequest) -> dict[str, Any]:
-    pdf_bytes, sha256, pages, template_ver = render_quote_pdf_bytes(req.model)
+    pdf_bytes, sha256, pages, template_ver = await run_in_threadpool(render_quote_pdf_bytes, req.model)
     if req.uploadUrl:
         async with httpx.AsyncClient(timeout=60.0) as client:
             put_resp = await client.put(

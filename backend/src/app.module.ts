@@ -9,6 +9,7 @@ import { AdminController } from './modules/admin/admin.controller.js';
 import { ExportsProcessor } from './modules/admin/exports.processor.js';
 import { MaintenanceProcessor } from './modules/admin/maintenance.processor.js';
 import { ExportsService } from './modules/admin/exports.service.js';
+import { RequeueService } from './modules/admin/requeue.service.js';
 import { PartnersController } from './modules/admin/partners.controller.js';
 import { SettingsController } from './modules/admin/settings.controller.js';
 import { AuditService } from './modules/audit/audit.service.js';
@@ -171,6 +172,7 @@ const workerProviders =
     OrdersService,
     SourcingService,
     CopilotService,
+    RequeueService,
     ExportsService,
     ...workerProviders,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },

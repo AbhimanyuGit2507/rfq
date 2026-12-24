@@ -1,5 +1,7 @@
 import io
 import os
+import zipfile
+
 import fitz
 import openpyxl
 from fastapi.testclient import TestClient
@@ -225,3 +227,60 @@ def test_pdf_table_that_runs_on_to_the_next_page_keeps_its_first_row():
     assert tables[1]["rows"] == more
     assert [r["row"] for r in tables[1]["rowRefs"]] == [1, 2]
     assert tables[2]["rows"] == [["6", "7", "EA", "M8 nut"]]
+
+
+def test_xlsx_with_a_huge_merged_range_stays_small():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Qty", "Description", "Part"])
+    ws.append([5, "Hex nut", "HN-1"])
+    plain = io.BytesIO()
+    wb.save(plain)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(plain) as src, zipfile.ZipFile(buf, "w") as dst:
+        for name in src.namelist():
+            xml = src.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                xml = xml.replace(b"</sheetData>", b'</sheetData><mergeCells><mergeCell ref="A2:XFD1048576"/></mergeCells>')
+            dst.writestr(name, xml)
+    res = parse_xlsx("a", buf.getvalue())
+    assert res["tables"][0]["rows"] == [["5", "5", "5"]]
+
+
+def test_xlsx_that_unpacks_to_far_more_than_it_weighs_is_refused():
+    import pytest
+
+    wb = openpyxl.Workbook()
+    raw = io.BytesIO()
+    wb.save(raw)
+    with zipfile.ZipFile(raw, "a", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/media/big.bin", b"0" * (300 * 1024 * 1024))
+    with pytest.raises(ValueError, match="unpacks"):
+        parse_xlsx("a", raw.getvalue())
+
+
+def test_a_slow_file_does_not_stop_the_health_check(monkeypatch):
+    import threading
+    import time
+
+    import app.main as main
+
+    async def fetch(_url):
+        return b"Qty,Description\n1,Nut"
+
+    def slow(*_args):
+        time.sleep(1.5)
+        return {"slow": True}
+
+    monkeypatch.setattr(main, "_fetch_bytes", fetch)
+    monkeypatch.setattr(main, "parse_csv", slow)
+    with TestClient(app) as client:
+        headers = {"X-Internal-Key": os.environ["INTERNAL_API_KEY"]}
+        body = {"attachmentId": "a", "url": "u", "filename": "a.csv", "mimeType": "text/csv"}
+        t = threading.Thread(target=lambda: client.post("/v1/parse", json=body, headers=headers))
+        t.start()
+        time.sleep(0.3)
+        started = time.monotonic()
+        assert client.get("/healthz").status_code == 200
+        assert time.monotonic() - started < 1.0
+        t.join()

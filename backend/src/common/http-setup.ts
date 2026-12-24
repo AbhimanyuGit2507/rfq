@@ -6,6 +6,8 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import express from 'express';
 import helmet from 'helmet';
 import type { AppConfig } from './config.js';
+import { type Counter, rateLimit } from './rate-limit.js';
+import { webOrigins } from './web-origins.js';
 
 /** Options for creating the app. Body parsing is set up in configureHttp, per route. */
 export const HTTP_APP_OPTIONS = { bufferLogs: true, rawBody: true, bodyParser: false } as const;
@@ -44,7 +46,8 @@ function largeJsonBody(limit: string, hasCredential: (req: Request) => boolean):
   return (req, res, next) => (req.method === 'POST' && hasCredential(req) ? parser(req, res, next) : next());
 }
 
-export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 'CORS_ORIGINS'>): void {
+export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 'CORS_ORIGINS' | 'TRUST_PROXY_HOPS'>, counter: Counter): void {
+  app.set('trust proxy', cfg.TRUST_PROXY_HOPS);
   app.use((req: RawRequest, res: Response, next: NextFunction) => {
     const rid = (req.headers['x-request-id'] as string | undefined) ?? crypto.randomUUID();
     req.requestId = rid;
@@ -54,10 +57,15 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
   app.use(helmet());
   app.use(cookieParser());
   app.enableCors({
-    origin: cfg.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean),
+    origin: webOrigins(cfg),
     credentials: true,
     allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key', 'X-Request-Id'],
   });
+
+  // The routes anyone can call without signing in, before a body is read.
+  app.use('/v1/auth', rateLimit(counter, 'auth', 60));
+  app.use('/v1/buyer-links', rateLimit(counter, 'buyer', 60));
+  app.use('/v1/webhooks', rateLimit(counter, 'webhooks', 600));
 
   app.use(
     '/v1/webhooks/inbound-mail',

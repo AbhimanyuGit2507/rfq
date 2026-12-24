@@ -7,7 +7,9 @@ import { refuseDefaultPasswords } from './common/default-passwords.js';
 import { reportError } from './common/error-tracking.js';
 import { HTTP_APP_OPTIONS, configureHttp } from './common/http-setup.js';
 import { logJson } from './common/logger.js';
+import { redisCounter } from './common/rate-limit.js';
 import { RedisIoAdapter } from './modules/events/redis-io.adapter.js';
+import { RedisService } from './modules/redis/redis.service.js';
 
 async function bootstrap() {
   const cfg = loadConfig();
@@ -31,7 +33,8 @@ async function bootstrap() {
   await redisAdapter.connectToRedis();
   app.useWebSocketAdapter(redisAdapter);
 
-  configureHttp(app, cfg);
+  configureHttp(app, cfg, redisCounter(app.get(RedisService).getClient()));
+  app.enableShutdownHooks();
 
   await app.listen(cfg.PORT);
   logJson('info', `Backend listening on port ${cfg.PORT}`, { mode: cfg.MODE });

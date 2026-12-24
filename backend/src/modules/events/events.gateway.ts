@@ -8,6 +8,8 @@ import {
 import { Emitter } from '@socket.io/redis-emitter';
 import { SocketEventName, SocketEventPayload } from '@cd/contracts';
 import type { Server, Socket } from 'socket.io';
+import { logJson } from '../../common/logger.js';
+import { webOrigins } from '../../common/web-origins.js';
 import { AuthService } from '../auth/auth.service.js';
 import { RedisService } from '../redis/redis.service.js';
 
@@ -17,7 +19,12 @@ function parseCookies(header: string | undefined): Record<string, string> {
   for (const part of header.split(';')) {
     const idx = part.indexOf('=');
     if (idx > 0) {
-      out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+      const value = part.slice(idx + 1).trim();
+      try {
+        out[part.slice(0, idx).trim()] = decodeURIComponent(value);
+      } catch {
+        // Another program's cookie, or a broken one. It is not our session either way.
+      }
     }
   }
   return out;
@@ -45,7 +52,22 @@ export class EventsGateway implements OnGatewayConnection, OnModuleDestroy {
     // Emitter reuses RedisService client
   }
 
+  /** Never throws: nothing awaits it, so an error here would stop the whole process. */
   async handleConnection(client: Socket): Promise<void> {
+    try {
+      await this.connect(client);
+    } catch (err) {
+      logJson('warn', 'A live connection could not be set up', { err: err instanceof Error ? err.message : String(err) });
+      client.disconnect(true);
+    }
+  }
+
+  private async connect(client: Socket): Promise<void> {
+    const { origin } = client.handshake.headers;
+    if (origin && !webOrigins().includes(origin)) {
+      client.disconnect(true);
+      return;
+    }
     const cookies = parseCookies(client.handshake.headers.cookie);
     const token = cookies['cd_session'] ?? '';
     const session = await this.auth.validateSession(token);

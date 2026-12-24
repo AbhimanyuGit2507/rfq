@@ -58,10 +58,14 @@ export interface QuoteVersion {
 }
 
 export interface RfqDetail {
+  customerName: string | null;
+  failureReason: string | null;
   rfq: {
     id: string;
     status: string;
+    failure_code: string | null;
     customer_id: string | null;
+    header: { customerGuess?: { id: string; name: string; reason: string } | null } | null;
     message: {
       subject: string | null;
       sender_address: string;

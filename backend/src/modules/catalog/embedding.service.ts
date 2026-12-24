@@ -4,30 +4,8 @@ import { getConfig } from '../../common/config.js';
 
 @Injectable()
 export class EmbeddingService {
-  async embedBatch(texts: string[], dimensions = getConfig().EMBEDDING_DIMENSIONS): Promise<number[][]> {
-    if (texts.length === 0) return [];
-    const cfg = getConfig();
-
-    if (cfg.EMBEDDING_PROVIDER === 'openai' && cfg.LLM_PRIMARY_API_KEY) {
-      const res = await fetch('https://api.openai.com/v1/embeddings', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${cfg.LLM_PRIMARY_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: cfg.EMBEDDING_MODEL,
-          input: texts,
-          dimensions,
-        }),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { data: Array<{ embedding: number[] }> };
-        return json.data.map((d) => d.embedding);
-      }
-    }
-
-    // Deterministic unit-normalized hash-projection vector for offline/CI & mock mode
+  /** Text overlap as a vector, worked out here. Search uses the same one, so the two always compare. */
+  embedBatch(texts: string[], dimensions = getConfig().EMBEDDING_DIMENSIONS): number[][] {
     return texts.map((txt) => this.hashEmbed(txt, dimensions));
   }
 
