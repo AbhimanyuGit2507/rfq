@@ -69,6 +69,7 @@ export class OrdersController {
       orderId,
       body,
       session.userId,
+      session.permissions.includes('quote:approve_exceptions'),
     );
   }
 

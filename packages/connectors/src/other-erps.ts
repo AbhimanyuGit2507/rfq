@@ -73,6 +73,7 @@ class BaseSimulatedErpConnector implements ErpConnector {
       items[id] = {
         erpItemId: id,
         unitPrice: it.listPrice ?? undefined,
+        priceKind: 'standard',
         priceUom: it.baseUom,
         unitCost: it.standardCost ?? undefined,
         qtyAvailable: it.qtyAvailable ?? undefined,

@@ -88,6 +88,8 @@ export class MatchingService {
         where: { id: params.rfqId },
         include: { lines: { orderBy: { line_no: 'asc' } } },
       });
+      // Saved on an earlier try that failed before the next job was queued.
+      if (rfq?.stage === 'match.lines') return { next: rfq.intent } as const;
       if (!rfq || (rfq.stage !== 'customers.resolve' && rfq.stage !== 'understand.extract')) {
         return null;
       }
@@ -96,6 +98,10 @@ export class MatchingService {
     });
 
     if (!data) return [];
+    if ('next' in data) {
+      await this.queueNext(params, data.next);
+      return [];
+    }
 
     const { rfq, packId } = data;
     const startedAt = new Date();
@@ -120,7 +126,12 @@ export class MatchingService {
       });
     });
 
-    if (rfq.intent === 'PURCHASE_ORDER') {
+    await this.queueNext(params, rfq.intent);
+    return finalResults;
+  }
+
+  private async queueNext(params: { tenantId: string; rfqId: string; requestId: string }, intent: string | null | undefined): Promise<void> {
+    if (intent === 'PURCHASE_ORDER') {
       await this.ordersQueue.add(
         'orders.compare',
         { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
@@ -133,8 +144,6 @@ export class MatchingService {
         { ...DEFAULT_JOB_OPTS, jobId: `price:${params.tenantId}:${params.rfqId}` },
       );
     }
-
-    return finalResults;
   }
 
   /** What each line of a request would match, without saving anything. */

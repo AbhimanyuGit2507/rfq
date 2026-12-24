@@ -7,6 +7,7 @@ import {
   ErpWriteResult,
   HealthReport,
   LiveCommercialSnapshot,
+  LiveItem,
   PriceRulePage,
   SyncCursor,
   ValidationReport,
@@ -351,7 +352,7 @@ export class QbdConductorConnector implements ErpConnector {
       const units = await this.unitsOf(ctx, it);
       items[id] = {
         erpItemId: id,
-        unitPrice: priceForLevel(it, level) ?? undefined,
+        ...priceForLevel(it, level),
         priceUom: units?.[0]?.code ?? 'EA',
         unitCost: costOf(it) ?? undefined,
         qtyAvailable: availableOf(it) ?? undefined,
@@ -638,6 +639,7 @@ export class QbdConductorConnector implements ErpConnector {
         ? {
             erpItemId: id,
             unitPrice: levelPrices?.[id] ?? it.listPrice ?? undefined,
+            priceKind: levelPrices?.[id] ? 'contract' : 'standard',
             priceUom: it.baseUom,
             unitCost: it.standardCost ?? undefined,
             qtyAvailable: it.qtyAvailable ?? undefined,
@@ -690,14 +692,12 @@ function itemIdsOf(doc: DraftErpDocument): string[] {
   return [...doc.lines.map((l) => l.erpItemId), ...(doc.freight ? [doc.freight.erpItemId] : [])];
 }
 
-/** Base-unit sales price after the customer's price level. */
-function priceForLevel(it: QbItem, level: QbPriceLevel | null): string | null {
+/** Base-unit sales price after the customer's price level, and whether that level set it. */
+function priceForLevel(it: QbItem, level: QbPriceLevel | null): Pick<LiveItem, 'unitPrice' | 'priceKind'> {
   const standard = salesPriceOf(it);
-  if (!level?.isActive) return standard;
-  if (level.priceLevelType === 'fixed_percentage') {
-    return standard !== null && level.fixedPercentage !== null ? applyPercent(standard, level.fixedPercentage) : standard;
-  }
-  const own = level.perItemPriceLevels.find((p) => p.item.id === it.id);
-  if (own?.customPrice) return own.customPrice;
-  return own?.customPricePercent && standard !== null ? applyPercent(standard, own.customPricePercent) : standard;
+  const own = level?.isActive ? level.perItemPriceLevels?.find((p) => p.item.id === it.id) : undefined;
+  const percent = !level?.isActive ? null : level.priceLevelType === 'fixed_percentage' ? level.fixedPercentage : own?.customPricePercent;
+  if (level?.isActive && level.priceLevelType !== 'fixed_percentage' && own?.customPrice) return { unitPrice: own.customPrice, priceKind: 'contract' };
+  if (percent && standard !== null) return { unitPrice: applyPercent(standard, percent), priceKind: 'contract' };
+  return { unitPrice: standard ?? undefined, priceKind: 'standard' };
 }

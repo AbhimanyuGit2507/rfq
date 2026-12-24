@@ -6,6 +6,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   ListObjectVersionsCommand,
   NoSuchKey,
@@ -49,6 +50,11 @@ export class StorageService {
         ContentType: contentType,
       }),
     );
+  }
+
+  async sizeOf(key: string): Promise<number> {
+    const res = await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+    return res.ContentLength ?? 0;
   }
 
   async getObjectBuffer(key: string): Promise<Buffer> {

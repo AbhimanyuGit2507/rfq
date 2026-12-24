@@ -3,6 +3,7 @@ import type { QbdBenchState } from '@cd/connectors';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ErpService } from '../src/modules/erp/erp.service.js';
+import { RedisService } from '../src/modules/redis/redis.service.js';
 import { PlatformService } from '../src/modules/platform/platform.service.js';
 import { TenancyService, TenantTx } from '../src/modules/tenancy/tenancy.service.js';
 import { startStack, Stack, TENANT } from './harness.js';
@@ -180,6 +181,13 @@ describe('ERP write-back and purchase orders', () => {
     await write(quote.id).expect(201);
     expect(qb.docs).toHaveLength(1);
     expect(qb.docs[0]!.doc.lines).toEqual([expect.objectContaining({ erpItemId: 'QBD-304', qty: '100', uom: 'EA', unitPrice: '2' })]);
+  });
+
+  it('waits its turn when an update is reading from the ERP', async () => {
+    const quote = await approvedQuote();
+    const redis = stack.get(RedisService).getClient();
+    await redis.set(`cd:erp:${TENANT}`, 'an update', 'PX', 1_500);
+    expect((await write(quote.id).expect(201)).body.status).toBe('SUCCESS');
   });
 
   it('keeps an offline ERP as the provider, never falls back to CSV, and recovers', async () => {

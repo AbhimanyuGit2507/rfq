@@ -180,7 +180,15 @@ export function resolvePrice(
   const sellQty = dec(sellQtyStr);
   const baseQty = sellQty.mul(sellFactor);
 
-  const listPriceSell = item.listPrice !== null ? dec(item.listPrice).mul(sellFactor) : null;
+  const liveItem = item.erpItemId && live?.live ? live.items[item.erpItemId] : undefined;
+  // An ERP holds 0.00 for an item it has no price for.
+  const livePrice =
+    liveItem?.unitPrice !== undefined && dec(liveItem.unitPrice).gt(0)
+      ? dec(liveItem.unitPrice).mul(sellFactor).div((liveItem.priceUom ? getUomFactor(item, liveItem.priceUom) : null) ?? dec(1))
+      : null;
+  const standardLive = liveItem?.priceKind === 'standard' ? livePrice : null;
+  const savedList = item.listPrice !== null && dec(item.listPrice).gt(0) ? dec(item.listPrice).mul(sellFactor) : null;
+  const listPriceSell = standardLive ?? savedList;
   const stdCostSell = item.standardCost !== null ? dec(item.standardCost).mul(sellFactor) : null;
   const resolvedCost = resolveCostInSellUom(item, sellFactor, live);
 
@@ -197,15 +205,12 @@ export function resolvePrice(
   const unitCostStr = resolvedCost.unitCost ? resolvedCost.unitCost.toFixed(6) : null;
 
   // 1. Live ERP contract price (§15.3)
-  const liveItem = item.erpItemId && live ? live.items[item.erpItemId] : undefined;
-  if (live?.live && liveItem?.unitPrice !== undefined) {
-    const liveUomFactor = liveItem.priceUom ? (getUomFactor(item, liveItem.priceUom) ?? dec(1)) : dec(1);
-    const liveUnitPrice = dec(liveItem.unitPrice).mul(sellFactor).div(liveUomFactor);
+  if (livePrice && !standardLive) {
     return {
-      unitPrice: liveUnitPrice.toFixed(6),
+      unitPrice: livePrice.toFixed(6),
       priceSource: 'ERP_CONTRACT',
       priceSourceRef: `erp:${item.erpItemId}`,
-      explanation: `Live ERP contract price: $${roundHalfUp(liveUnitPrice, 2)}/${sellUom.toUpperCase()}`,
+      explanation: `Live ERP contract price: $${roundHalfUp(livePrice, 2)}/${sellUom.toUpperCase()}`,
       unitCost: unitCostStr,
       costSource: resolvedCost.costSource,
       exceptions,
@@ -279,7 +284,7 @@ export function resolvePrice(
     if (hit4) return hit4;
 
     // 4b. The customer's price level as last read from the ERP, used while the ERP cannot answer
-    const hitLevel = tryBucket(
+    const hitLevel = standardLive ? null : tryBucket(
       activeRules.filter(
         (r) =>
           r.customerId === null &&
@@ -319,7 +324,18 @@ export function resolvePrice(
   );
   if (hit6) return hit6;
 
-  // 7. Catalog base list price
+  // 7. The price everyone pays: the ERP's own when it answered, the saved one when not
+  if (standardLive) {
+    return {
+      unitPrice: standardLive.toFixed(6),
+      priceSource: 'ERP_CONTRACT',
+      priceSourceRef: `erp:${item.erpItemId}`,
+      explanation: `Live ERP price: $${roundHalfUp(standardLive, 2)}/${sellUom.toUpperCase()}`,
+      unitCost: unitCostStr,
+      costSource: resolvedCost.costSource,
+      exceptions,
+    };
+  }
   if (listPriceSell !== null) {
     return {
       unitPrice: listPriceSell.toFixed(6),

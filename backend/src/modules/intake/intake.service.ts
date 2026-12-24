@@ -14,6 +14,10 @@ import { assertUploadKey } from '../storage/tenant-keys.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 
+/** What a message is about, however often it was answered or passed on. */
+const topicOf = (subject: string | null | undefined) =>
+  (subject ?? '').replace(/^(\s*(re|fw|fwd|aw|wg)\s*:)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
 export function cleanEmailBodyForFingerprint(body: string): string {
   // Strip quoted history and normalize whitespace (§11.3, §12.6)
   const lines = body.split(/\r?\n/);
@@ -164,11 +168,11 @@ export class IntakeService {
     const fileHashes: string[] = [];
     const fileSizes: number[] = [];
     for (const f of params.files) {
-      const buf = await this.storage.getObjectBuffer(f.storageKey);
       // The size declared when the upload began is not binding on what was sent.
-      if (buf.length > MAX_ATTACHMENT_BYTES) {
+      if ((await this.storage.sizeOf(f.storageKey)) > MAX_ATTACHMENT_BYTES) {
         throw new AppError('VALIDATION_FAILED', `File ${f.filename} exceeds 40 MB limit`, HttpStatus.BAD_REQUEST);
       }
+      const buf = await this.storage.getObjectBuffer(f.storageKey);
       fileHashes.push(sha256Hex(buf));
       fileSizes.push(buf.length);
     }
@@ -434,7 +438,7 @@ export class IntakeService {
 
     const idFp = extMsgId ? sha256Hex(`${params.tenantId}|${params.channel}|${extMsgId}`) : null;
     const contentFp = sha256Hex(
-      `${params.tenantId}|${senderAddress}|${cleanEmailBodyForFingerprint(bodyText)}|${storedAttachments
+      `${params.tenantId}|${senderAddress}|${topicOf(subject)}|${inReplyTo ?? ''}|${cleanEmailBodyForFingerprint(bodyText)}|${storedAttachments
         .map((a) => a.sha256)
         .sort()
         .join(',')}`,

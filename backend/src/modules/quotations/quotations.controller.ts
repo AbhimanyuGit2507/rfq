@@ -170,6 +170,8 @@ export class QuotationsController {
       tenantId: session.tenantId,
       quotationId: id,
       userId: session.userId,
+      version: body.version,
+      rowVersion: body.rowVersion,
       decision: 'approve',
       note: body.note,
     });
@@ -186,6 +188,8 @@ export class QuotationsController {
       tenantId: session.tenantId,
       quotationId: id,
       userId: session.userId,
+      version: body.version,
+      rowVersion: body.rowVersion,
       decision: 'reject',
       note: body.note,
     });

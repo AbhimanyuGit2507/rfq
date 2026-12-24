@@ -199,7 +199,8 @@ describe('reading an email again after the model was away', () => {
       );
 
       // Reading one of them once more leaves the other alone.
-      await s.api('post', `/v1/admin/rfqs/${both[0]!.id}/replay`, { fromStage: 'understand.classify' }).expect(201);
+      // Refused while its last job is still finishing.
+      await until('the replay', async () => (await s.api('post', `/v1/admin/rfqs/${both[0]!.id}/replay`, { fromStage: 'understand.classify' })).status === 201);
       await until('the first again', async () => {
         const r = (await rfqsOf(subject))[0]!;
         return !['intake.receive', 'understand.classify'].includes(r.stage);

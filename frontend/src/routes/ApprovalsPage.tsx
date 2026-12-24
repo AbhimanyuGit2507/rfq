@@ -23,6 +23,7 @@ export function ApprovalsPage() {
           quoteNumber: string | null;
           quotationId: string | null;
           rowVersion: number;
+          version: number;
           blendedMargin: string | null;
           total: string | null;
           criticalCount: number;
@@ -34,12 +35,12 @@ export function ApprovalsPage() {
 
   const items = data?.items ?? [];
 
-  const decide = async (quotationId: string, rowVersion: number, action: 'approve' | 'reject') => {
+  const decide = async (quotationId: string, shown: { version: number; rowVersion: number }, action: 'approve' | 'reject') => {
     setBusyId(quotationId);
     try {
       await apiFetch(`/v1/quotes/${quotationId}/${action}`, {
         method: 'POST',
-        body: JSON.stringify({ rowVersion, note: notes[quotationId] ?? '' }),
+        body: JSON.stringify({ ...shown, note: notes[quotationId] ?? '' }),
       });
       notify('success', action === 'approve' ? 'Quote approved' : 'Sent back to the rep');
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
@@ -95,7 +96,7 @@ export function ApprovalsPage() {
                     <button
                       type="button"
                       disabled={busyId === item.quotationId}
-                      onClick={() => void decide(item.quotationId!, item.rowVersion, 'approve')}
+                      onClick={() => void decide(item.quotationId!, { version: item.version, rowVersion: item.rowVersion }, 'approve')}
                       className="btn btn-primary"
                     >
                       Approve quote
@@ -103,7 +104,7 @@ export function ApprovalsPage() {
                     <button
                       type="button"
                       disabled={busyId === item.quotationId}
-                      onClick={() => void decide(item.quotationId!, item.rowVersion, 'reject')}
+                      onClick={() => void decide(item.quotationId!, { version: item.version, rowVersion: item.rowVersion }, 'reject')}
                       className="btn"
                     >
                       Send back

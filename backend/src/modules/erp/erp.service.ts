@@ -66,6 +66,8 @@ interface SyncParams {
   mode?: 'full' | 'delta';
 }
 const SYNC_WAIT_MS = 20_000;
+/** A person is waiting for this one. */
+const ERP_WAIT_MS = 5_000;
 const SYNC_WAIT_STEP_MS = 250;
 
 type ActiveConnection = NonNullable<Awaited<ReturnType<ErpService['getActiveConnection']>>>;
@@ -128,11 +130,14 @@ export class ErpService {
   }
 
   private async withErpLock<T>(tenantId: string, fn: (lock: ErpLock) => Promise<T>): Promise<T> {
-    const res = await withRenewedLock(this.redis.getClient(), `cd:erp:${tenantId}`, LOCK_TTL_MS, fn);
-    if (res.busy) {
-      throw new AppError('RATE_LIMITED', 'ERP connector busy for this tenant; retry shortly', HttpStatus.TOO_MANY_REQUESTS);
+    for (let waited = 0; ; waited += SYNC_WAIT_STEP_MS) {
+      const res = await withRenewedLock(this.redis.getClient(), `cd:erp:${tenantId}`, LOCK_TTL_MS, fn);
+      if (!res.busy) return res.value;
+      if (waited >= ERP_WAIT_MS) {
+        throw new AppError('RATE_LIMITED', 'An update from the ERP is running. Try again in a minute.', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      await new Promise((r) => setTimeout(r, SYNC_WAIT_STEP_MS));
     }
-    return res.value;
   }
 
   async connectProvider(params: {

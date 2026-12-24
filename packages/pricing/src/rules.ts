@@ -162,13 +162,24 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       });
     }
 
-    if (line.requestedQty === null) {
+    if (line.requestedQty === null || dec(line.qty).lte(0)) {
       out.push({
         code: 'MISSING_QTY',
         severity: 'critical',
         lineId: line.lineId,
         lineNo: line.lineNo,
-        message: 'Quantity is missing on this line',
+        message: line.requestedQty === null ? 'Quantity is missing on this line' : 'The quantity is zero or less',
+      });
+    }
+
+    const chosen = line.catalogItemId !== null || line.priceSource === 'VENDOR_QUOTE';
+    if (chosen && dec(line.unitPrice).lte(0) && !ctx.priceExceptions.some((e) => e.code === 'NO_PRICE')) {
+      out.push({
+        code: 'NO_PRICE',
+        severity: 'critical',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: 'This line has no price',
       });
     }
 

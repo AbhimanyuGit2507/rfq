@@ -42,6 +42,11 @@ const ALLOWED_TRANSITIONS: Record<QuoteVersionStatus, QuoteVersionStatus[]> = {
   superseded: [],
 };
 
+/** Changes to one quote happen one after the other, so none is checked against figures another is replacing. */
+async function lockQuotation(tx: TenantTx, quotationId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM public.quotations WHERE id = ${quotationId}::uuid FOR UPDATE`;
+}
+
 /** A price a person or a vendor set stays put when the quote is repriced; catalog and ERP prices follow their source. */
 function fixedPriceOf(l: {
   price_source: string;
@@ -128,6 +133,8 @@ export class QuotationsService {
         where: { id: params.rfqId },
         include: { lines: { orderBy: { line_no: 'asc' } } },
       });
+      // Saved on an earlier try that failed before the next job was queued.
+      if (rfq?.stage === 'price.draft') return 'saved' as const;
       if (!rfq || rfq.stage !== 'match.lines') return null;
 
       const existingQuote = await tx.quotation.findFirst({ where: { rfq_id: rfq.id } });
@@ -162,7 +169,14 @@ export class QuotationsService {
       };
     });
 
-    if (!pre) return null;
+    const checkRules = () =>
+      this.rulesQueue.add(
+        'rules.check',
+        { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
+        { ...DEFAULT_JOB_OPTS, jobId: `rules:${params.tenantId}:${params.rfqId}` },
+      );
+    if (pre === 'saved') await checkRules();
+    if (!pre || pre === 'saved') return null;
 
     // External ERP live snapshot OUTSIDE transaction (§8.2)
     const live = await this.erp.fetchLiveSnapshot(
@@ -329,12 +343,7 @@ export class QuotationsService {
       });
     });
 
-    await this.rulesQueue.add(
-      'rules.check',
-      { tenantId: params.tenantId, entityId: pre.rfq.id, requestId: params.requestId },
-      { ...DEFAULT_JOB_OPTS, jobId: `rules:${params.tenantId}:${pre.rfq.id}` },
-    );
-
+    await checkRules();
     return quotationId;
   }
 
@@ -344,6 +353,7 @@ export class QuotationsService {
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const rfq = await tx.rfq.findUnique({ where: { id: params.rfqId } });
+      if (rfq?.stage === 'rules.check') shouldNotify = true;
       if (!rfq || rfq.stage !== 'price.draft') return;
 
       const quotation = await tx.quotation.findFirst({ where: { rfq_id: rfq.id } });
@@ -442,6 +452,13 @@ export class QuotationsService {
     });
     const quotation = await tx.quotation.findUniqueOrThrow({ where: { id: version.quotation_id } });
     await this.recomputeVersionInTx(tx, { tenantId, quotation, version, incrementRowVersion: true });
+  }
+
+  /** Prices a stored version again and runs the rules on it. */
+  private async recheckInTx(tx: TenantTx, tenantId: string, versionId: string): Promise<void> {
+    const version = await tx.quoteVersion.findUniqueOrThrow({ where: { id: versionId }, include: { lines: { orderBy: { line_no: 'asc' } } } });
+    const quotation = await tx.quotation.findUniqueOrThrow({ where: { id: version.quotation_id } });
+    await this.recomputeVersionInTx(tx, { tenantId, quotation, version, incrementRowVersion: false });
   }
 
   private async recomputeVersionInTx(
@@ -601,7 +618,8 @@ export class QuotationsService {
     });
   }
 
-  private async loadEditableVersion(tx: TenantTx, tenantId: string, quotationId: string, expectedRowVersion: number) {
+  private async loadEditableVersion(tx: TenantTx, tenantId: string, quotationId: string, expectedRowVersion?: number) {
+    await lockQuotation(tx, quotationId);
     const q = await tx.quotation.findUnique({ where: { id: quotationId } });
     if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
     const v = await tx.quoteVersion.findUnique({
@@ -618,7 +636,7 @@ export class QuotationsService {
     if (v.frozen_at) {
       throw new AppError('INVALID_TRANSITION', 'Quote version is frozen; create a new version to edit', HttpStatus.CONFLICT);
     }
-    if (v.row_version !== expectedRowVersion) {
+    if (expectedRowVersion !== undefined && v.row_version !== expectedRowVersion) {
       throw new AppError('VERSION_CONFLICT', 'Quote was modified concurrently', HttpStatus.CONFLICT, {
         currentRowVersion: v.row_version,
         quotation: q,
@@ -630,6 +648,7 @@ export class QuotationsService {
 
   async openInReview(tenantId: string, quotationId: string) {
     return this.tenancy.withTenant(tenantId, async (tx) => {
+      await lockQuotation(tx, quotationId);
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!q || q.status !== 'draft') return null;
       await tx.quotation.update({ where: { id: q.id }, data: { status: 'in_review' } });
@@ -977,7 +996,11 @@ export class QuotationsService {
         params.quotationId,
         params.rowVersion,
       );
-      const exList = version.exceptions.map((e) => ({
+      // Checked again here: a price rule, a cost or a credit hold may have changed since the last edit.
+      await this.recomputeVersionInTx(tx, { tenantId: params.tenantId, quotation, version, incrementRowVersion: true });
+      const checked = await tx.quoteVersion.findUniqueOrThrow({ where: { id: version.id }, include: { exceptions: true } });
+      if (String(checked.total) !== String(version.total)) return { nextStatus: null, from: version.total, to: checked.total };
+      const exList = checked.exceptions.map((e) => ({
         code: e.code as Parameters<typeof classifySubmission>[0][number]['code'],
         severity: e.severity as 'info' | 'warning' | 'critical',
         message: e.message,
@@ -1028,6 +1051,15 @@ export class QuotationsService {
       return { nextStatus };
     });
 
+    if (!res.nextStatus) {
+      this.events.emitToTenant(params.tenantId, 'quote.updated', { id: params.quotationId });
+      const money = (v: unknown) => Number(v ?? 0).toFixed(2);
+      throw new AppError(
+        'VERSION_CONFLICT',
+        `Prices have changed since you opened this quote: the total was ${money(res.from)} and is now ${money(res.to)}. Check it, then submit again.`,
+        HttpStatus.CONFLICT,
+      );
+    }
     if (res.nextStatus === 'awaiting_approval') {
       this.events.emitToTenant(params.tenantId, 'approval.requested', { id: params.quotationId });
     } else {
@@ -1041,10 +1073,14 @@ export class QuotationsService {
     tenantId: string;
     quotationId: string;
     userId: string;
+    /** What the manager had on screen. */
+    version: number;
+    rowVersion: number;
     decision: 'approve' | 'reject';
     note?: string;
   }) {
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await lockQuotation(tx, params.quotationId);
       const q = await tx.quotation.findUnique({ where: { id: params.quotationId } });
       if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
       const v = await tx.quoteVersion.findUnique({
@@ -1059,6 +1095,9 @@ export class QuotationsService {
       });
       if (!v || v.status !== 'awaiting_approval') {
         throw new AppError('INVALID_TRANSITION', 'Version is not awaiting approval', HttpStatus.CONFLICT);
+      }
+      if (v.version !== params.version || v.row_version !== params.rowVersion) {
+        throw new AppError('VERSION_CONFLICT', 'This quote has changed since you opened it. Look at it again, then decide.', HttpStatus.CONFLICT);
       }
 
       if (params.decision === 'approve') {
@@ -1116,6 +1155,7 @@ export class QuotationsService {
           },
         });
         await tx.quoteLine.createMany({ data: v.lines.map((line) => copyLine(line, newVerId)) });
+        await this.recheckInTx(tx, params.tenantId, newVerId);
         await tx.quotation.update({
           where: { id: q.id },
           data: { current_version: newVerNum, status: 'in_review' },
@@ -1138,6 +1178,7 @@ export class QuotationsService {
 
   async createNewVersion(tenantId: string, quotationId: string, userId: string) {
     await this.tenancy.withTenant(tenantId, async (tx) => {
+      await lockQuotation(tx, quotationId);
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
       const v = await tx.quoteVersion.findUnique({
@@ -1182,6 +1223,7 @@ export class QuotationsService {
         },
       });
       await tx.quoteLine.createMany({ data: v.lines.map((line) => copyLine(line, newVerId)) });
+      await this.recheckInTx(tx, tenantId, newVerId);
       await tx.quotation.update({ where: { id: q.id }, data: { current_version: nextVer, status: 'draft' } });
       await this.audit.log(tx, {
         tenantId,
@@ -1198,6 +1240,7 @@ export class QuotationsService {
 
   async markSent(tenantId: string, quotationId: string, userId: string) {
     await this.tenancy.withTenant(tenantId, async (tx) => {
+      await lockQuotation(tx, quotationId);
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
       if (q.status !== 'approved') {
@@ -1250,13 +1293,9 @@ export class QuotationsService {
 
     const live = await this.erp.fetchLiveSnapshot(tenantId, pre.erpCustomerId, pre.erpItemIds);
     await this.tenancy.withTenant(tenantId, async (tx) => {
-      await this.recomputeVersionInTx(tx, {
-        tenantId,
-        quotation: pre.q,
-        version: pre.v,
-        live,
-        incrementRowVersion: true,
-      });
+      // The ERP took a moment to answer. Someone may have changed the quote meanwhile.
+      const now = await this.loadEditableVersion(tx, tenantId, quotationId);
+      await this.recomputeVersionInTx(tx, { tenantId, ...now, live, incrementRowVersion: true });
     });
     this.events.emitToTenant(tenantId, 'quote.updated', { id: quotationId });
     return this.getFullQuote(tenantId, quotationId);

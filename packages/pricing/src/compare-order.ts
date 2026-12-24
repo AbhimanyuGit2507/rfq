@@ -32,6 +32,7 @@ export interface OrderDiffItem {
     | 'QTY_CHANGED'
     | 'NEW_LINE'
     | 'MISSING_LINE'
+    | 'DUPLICATE_PO'
     | 'PRICE_BELOW_QUOTE'
     | 'PRICE_ABOVE_QUOTE'
     | 'SHIP_TO_CHANGED'

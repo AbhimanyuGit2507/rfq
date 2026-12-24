@@ -132,6 +132,7 @@ export class RfqsController {
             quotationId: q?.id ?? null,
             quoteNumber: q?.quote_number ?? null,
             quoteStatus: q?.status ?? null,
+            version: v?.version ?? 1,
             rowVersion: v?.row_version ?? 1,
             blendedMargin: v?.blended_margin ? v.blended_margin.toString() : null,
             total: v?.total ? v.total.toString() : null,
