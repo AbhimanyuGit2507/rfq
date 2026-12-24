@@ -5,12 +5,20 @@ import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
-import { isLimitedToOwn } from '../auth/request-visibility.js';
+import { assertVisible, isLimitedToOwn } from '../auth/request-visibility.js';
 import { StorageService } from '../storage/storage.service.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { QuotationsService } from './quotations.service.js';
 
 const AssignSchema = z.object({ ownerUserId: z.string().uuid().nullable() });
+const AssignManySchema = AssignSchema.extend({ ids: z.array(z.string().uuid()).min(1).max(100) });
+
+/** Work can only be given to someone who can do it. */
+async function assertCanOwn(tx: TenantTx, userId: string | null): Promise<void> {
+  if (!userId) return;
+  const user = await tx.user.findFirst({ where: { id: userId, status: 'active', role: { not: 'readonly' } } });
+  if (!user) throw new AppError('VALIDATION_FAILED', 'That person cannot be given requests', HttpStatus.BAD_REQUEST);
+}
 
 @Controller('v1/rfqs')
 export class RfqsController {
@@ -26,6 +34,7 @@ export class RfqsController {
     @Query('tab') tab = 'to_review',
     @Query('search') search = '',
     @Query('limit') limitRaw = '50',
+    @Query('mine') mine = '',
   ) {
     const limit = Math.min(100, Math.max(1, Number(limitRaw) || 50));
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
@@ -41,6 +50,7 @@ export class RfqsController {
         LEFT JOIN public.quotations q ON q.tenant_id = r.tenant_id AND q.rfq_id = r.id
         WHERE r.tenant_id = ${session.tenantId}::uuid
           AND (${!repRestricted} OR r.owner_user_id IS NULL OR r.owner_user_id = ${session.userId}::uuid)
+          AND (${mine !== 'true'} OR r.owner_user_id = ${session.userId}::uuid)
           AND (${search === ''} OR m.subject ILIKE ${like} OR m.sender_address ILIKE ${like} OR q.quote_number ILIKE ${like})
           AND CASE ${tab}::text
             WHEN 'to_review' THEN r.status NOT IN ('failed', 'closed', 'needs_buyer')
@@ -91,6 +101,11 @@ export class RfqsController {
         ? await tx.customer.findMany({ where: { id: { in: custIds } }, select: { id: true, name: true } })
         : [];
       const custMap = new Map(custRows.map((c) => [c.id, c.name]));
+      const ownerIds = rfqs.map((r) => r.owner_user_id).filter((id): id is string => Boolean(id));
+      const owners = ownerIds.length
+        ? await tx.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, name: true } })
+        : [];
+      const ownerMap = new Map(owners.map((u) => [u.id, u.name]));
 
       const enriched = rfqs
         .map((r) => {
@@ -110,6 +125,7 @@ export class RfqsController {
             status: r.status,
             failureCode: r.failure_code,
             ownerUserId: r.owner_user_id,
+            ownerName: r.owner_user_id ? ownerMap.get(r.owner_user_id) ?? null : null,
             lineCount: r.lines.length,
             quotationId: q?.id ?? null,
             quoteNumber: q?.quote_number ?? null,
@@ -205,9 +221,26 @@ export class RfqsController {
     @Body(new ZodValidationPipe(AssignSchema)) body: z.infer<typeof AssignSchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      await assertCanOwn(tx, body.ownerUserId);
       await tx.rfq.update({ where: { id }, data: { owner_user_id: body.ownerUserId } });
       await tx.quotation.updateMany({ where: { rfq_id: id }, data: { owner_user_id: body.ownerUserId } });
       return { ok: true };
+    });
+  }
+
+  @Post('assign')
+  @RequirePermission('quote:edit')
+  async assignMany(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(AssignManySchema)) body: z.infer<typeof AssignManySchema>,
+  ) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      await assertCanOwn(tx, body.ownerUserId);
+      // A rep limited to their own work cannot move a colleague's by naming its id.
+      for (const id of body.ids) await assertVisible(tx, session, 'rfq', id);
+      await tx.rfq.updateMany({ where: { id: { in: body.ids } }, data: { owner_user_id: body.ownerUserId } });
+      await tx.quotation.updateMany({ where: { rfq_id: { in: body.ids } }, data: { owner_user_id: body.ownerUserId } });
+      return { count: body.ids.length };
     });
   }
 

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Package, Scale, Search, Tags, Users } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
@@ -9,7 +10,13 @@ import { aliasSource, ruleName, specText } from '../lib/words';
 export function CatalogPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const [q, setQ] = useState('');
+  const [params] = useSearchParams();
+  const wanted = params.get('q') ?? '';
+  const [q, setQ] = useState(wanted);
+  // Arriving from search while already on this page changes the address, not the component.
+  useEffect(() => {
+    if (wanted) setQ(wanted);
+  }, [wanted]);
   const [csvText, setCsvText] = useState('');
   const [importPreview, setImportPreview] = useState<{
     importId: string;
@@ -201,10 +208,10 @@ export function CustomersPage() {
       <div className="mx-auto max-w-5xl space-y-5 p-6">
         <SectionCard title="Add a customer">
           <form onSubmit={create} className="flex flex-wrap gap-2.5 text-xs">
-            <input required placeholder="ERP ID (e.g. C-200)" value={erpId} onChange={(e) => setErpId(e.target.value)} className="w-40 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input required placeholder="Company Name" value={name} onChange={(e) => setName(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input placeholder="Email Domain (e.g. acme.com)" value={domain} onChange={(e) => setDomain(e.target.value)} className="w-52 rounded-lg border border-slate-300 px-3 py-1.5" />
-            <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">Add Customer</button>
+            <input required aria-label="Customer number" placeholder="Customer number, e.g. C-200" value={erpId} onChange={(e) => setErpId(e.target.value)} className="w-40 rounded-lg border border-slate-300 px-3 py-1.5" />
+            <input required aria-label="Company name" placeholder="Company name" value={name} onChange={(e) => setName(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
+            <input aria-label="Email domain" placeholder="Email domain, e.g. acme.com" value={domain} onChange={(e) => setDomain(e.target.value)} className="w-52 rounded-lg border border-slate-300 px-3 py-1.5" />
+            <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">Add customer</button>
           </form>
         </SectionCard>
 
@@ -215,9 +222,9 @@ export function CustomersPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">ERP ID</th>
+                  <th className="px-4 py-2.5">Customer number</th>
                   <th className="px-4 py-2.5">Name</th>
-                  <th className="px-4 py-2.5">Matching Domains</th>
+                  <th className="px-4 py-2.5">Email domains</th>
                   <th className="px-4 py-2.5">Terms</th>
                 </tr>
               </thead>
@@ -225,9 +232,13 @@ export function CustomersPage() {
                 {data.items.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50/60">
                     <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">{c.erp_customer_id}</td>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{c.name}</td>
+                    <td className="px-4 py-2.5 font-medium">
+                      <Link to={`/customers/${c.id}`} className="text-blue-700 hover:underline">
+                        {c.name}
+                      </Link>
+                    </td>
                     <td className="px-4 py-2.5 font-mono text-slate-500">{c.email_domains.join(', ') || '—'}</td>
-                    <td className="px-4 py-2.5 text-slate-600">{c.terms ?? 'Net 30'}</td>
+                    <td className="px-4 py-2.5 text-slate-600">{c.terms ?? ''}</td>
                   </tr>
                 ))}
               </tbody>

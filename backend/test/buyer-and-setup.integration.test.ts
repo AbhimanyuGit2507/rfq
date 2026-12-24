@@ -1,6 +1,10 @@
+import crypto from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type Stack, startStack } from './harness.js';
+import { AuthService } from '../src/modules/auth/auth.service.js';
+import { PlatformService } from '../src/modules/platform/platform.service.js';
+import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
+import { type Stack, TENANT, startStack } from './harness.js';
 
 const CATALOG = [
   'sku,mpn,name,category,base_uom,uom_2,factor_2,list_price,standard_cost',
@@ -93,5 +97,52 @@ describe('substitutes', () => {
     const subs = await stack.api('get', `/v1/catalog/items/${id}/substitutes`).expect(200);
     expect(subs.body.items.map((i: { sku: string }) => i.sku)).toEqual(['HB-316']);
     expect(subs.body.items[0].reason).toContain('316');
+  });
+});
+
+/** A second person who may only see their own work and what nobody has taken. */
+async function addRep() {
+  const id = crypto.randomUUID();
+  const email = 'rep@acme.test';
+  const password = 'RepPass12345!';
+  await stack.get(TenancyService).withTenant(TENANT, (tx) =>
+    tx.user.create({ data: { id, tenant_id: TENANT, name: 'Ria Rep', email, role: 'rep' } }),
+  );
+  await stack.get(PlatformService).createIdentity(id, TENANT, email, await stack.get(AuthService).hashPassword(password));
+  const res = await anyone().post('/v1/auth/login').send({ email, password }).expect(200);
+  const cookie = res.headers['set-cookie'] as unknown as string[];
+  return {
+    id,
+    get: (url: string) => anyone().get(url).set('Cookie', cookie),
+    post: (url: string, body: object) => anyone().post(url).set('Cookie', cookie).set('X-CSRF-Token', res.body.csrfToken).send(body),
+  };
+}
+
+describe('the workspace a rep sees', () => {
+  it('finds, assigns and hides requests by who owns them', async () => {
+    await stack.api('patch', '/v1/settings', { repViewAll: false }).expect(200);
+    const rep = await addRep();
+    const admin = (await stack.api('get', '/v1/auth/me').expect(200)).body.user.id;
+    const { quote } = await stack.quoteFor({
+      from: 'Pat <pat@buyerco.test>',
+      subject: 'Gaskets for the pump room',
+      body: 'Please quote\n10 ea 1/2-13 x 2 316 SS hex bolt\n',
+    });
+    const rfqId = quote.rfq_id;
+    expect((await rep.get('/v1/search?q=pump%20room').expect(200)).body.requests).toHaveLength(1);
+    expect((await rep.get('/v1/search?q=buyerco').expect(200)).body.customers).toHaveLength(1);
+
+    const team = await rep.get('/v1/team').expect(200);
+    expect(team.body.items.map((u: { name: string }) => u.name)).toContain('Ria Rep');
+
+    await stack.api('post', '/v1/rfqs/assign', { ids: [rfqId], ownerUserId: crypto.randomUUID() }).expect(400);
+    await stack.api('post', '/v1/rfqs/assign', { ids: [rfqId], ownerUserId: admin }).expect(201);
+
+    expect((await rep.get('/v1/search?q=pump%20room').expect(200)).body.requests).toHaveLength(0);
+    // Naming a colleague's request by id does not let a rep take it.
+    await rep.post('/v1/rfqs/assign', { ids: [rfqId], ownerUserId: rep.id }).expect(404);
+    const mine = await stack.api('get', '/v1/rfqs?tab=all&mine=true').expect(200);
+    expect(mine.body.items.map((r: { id: string }) => r.id)).toEqual([rfqId]);
+    expect(mine.body.items[0].ownerName).toBeTruthy();
   });
 });

@@ -1,31 +1,13 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FileUp, Inbox } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { Modal } from '../components/Modal';
-import { HexMark } from '../components/HexMark';
-import { EmptyState, PageHeader, StatusBadge, useToast } from '../components/ui';
-import { formatMoney, formatRelativeAge } from '../lib/format';
-
-interface InboxItem {
-  id: string;
-  receivedAt: string;
-  customerName: string | null;
-  subject: string | null;
-  senderAddress: string;
-  channel?: string;
-  intent: string;
-  status: string;
-  lineCount: number;
-  quotationId: string | null;
-  quoteNumber: string | null;
-  quoteStatus: string | null;
-  total: string | null;
-  criticalCount: number;
-  openLineCount: number;
-  reasons: string[];
-}
+import { type InboxItem, RequestRow } from '../components/RequestRow';
+import { useAuth } from '../lib/auth';
+import { useTeam } from '../lib/team';
+import { EmptyState, PageHeader, useToast } from '../components/ui';
 
 const TABS = [
   { id: 'to_review', label: 'To review' },
@@ -36,25 +18,20 @@ const TABS = [
   { id: 'duplicates', label: 'Duplicates' },
 ] as const;
 
-/** The next thing to do on a request, in words. */
-function nextStep(r: InboxItem): { text: string; state: 'open' | 'manager' | 'settled' } | null {
-  if (r.status === 'failed') return { text: 'Could not be read', state: 'manager' };
-  if (!r.quotationId) return null;
-  const parts = [
-    ...(r.customerName ? [] : ['Choose the customer']),
-    ...(r.openLineCount > 0 ? [`${r.openLineCount} of ${r.lineCount} lines ${r.openLineCount === 1 ? 'needs' : 'need'} you`] : []),
-  ];
-  if (parts.length > 0) return { text: parts.join(', '), state: 'open' };
-  if (r.criticalCount > 0) return { text: r.reasons[0] ?? 'Needs a manager', state: 'manager' };
-  if (r.quoteStatus === 'approved') return { text: 'Approved, ready to send', state: 'settled' };
-  return { text: 'Ready to approve', state: 'settled' };
-}
-
 export function InboxPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { notify } = useToast();
-  const [tab, setTab] = useState<string>('to_review');
+  const { session, can } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') ?? 'to_review';
+  const [mine, setMine] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const { data: team } = useTeam();
+  const setTab = (next: string) => {
+    setPicked([]);
+    setParams(next === 'to_review' ? {} : { tab: next }, { replace: true });
+  };
   const [search, setSearch] = useState('');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadSubject, setUploadSubject] = useState('');
@@ -63,14 +40,27 @@ export function InboxPage() {
   const [uploading, setUploading] = useState(false);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['rfqs', tab, search],
+    queryKey: ['rfqs', tab, search, mine],
     queryFn: () =>
       apiFetch<{ items: InboxItem[] }>(
-        `/v1/rfqs?tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}`,
+        `/v1/rfqs?tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}&mine=${mine}`,
       ),
   });
 
   const items = data?.items ?? [];
+  const canAssign = can('quote:edit');
+  const selected = picked.filter((id) => items.some((r) => r.id === id));
+
+  const assign = async (ownerUserId: string | null) => {
+    try {
+      await apiFetch('/v1/rfqs/assign', { method: 'POST', body: JSON.stringify({ ids: selected, ownerUserId }) });
+      notify('success', selected.length === 1 ? 'Request assigned' : `${selected.length} requests assigned`);
+      setPicked([]);
+      void qc.invalidateQueries({ queryKey: ['rfqs'] });
+    } catch (err) {
+      notify('error', err instanceof ApiError ? err.message : 'The requests were not assigned. Try again.');
+    }
+  };
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadFile) return;
@@ -183,7 +173,11 @@ export function InboxPage() {
                   : undefined
               }
               action={
-                tab === 'to_review' && !search ? (
+                mine ? (
+                  <button type="button" onClick={() => setMine(false)} className="btn">
+                    Show everyone's
+                  </button>
+                ) : tab === 'to_review' && !search ? (
                   <button type="button" onClick={() => setUploadOpen(true)} className="btn">
                     Add a request
                   </button>
@@ -192,41 +186,64 @@ export function InboxPage() {
             />
           </div>
         ) : (
-          <ul className="mt-4 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
-            {items.map((row) => {
-              const step = nextStep(row);
-              return (
-                <li key={row.id}>
-                  <Link
-                    to={`/rfq/${row.id}`}
-                    className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3 hover:bg-blue-50 md:grid-cols-[1.25rem_minmax(0,1.4fr)_minmax(0,1fr)_7rem_4rem]"
+          <>
+            <div className="mt-3 flex min-h-9 flex-wrap items-center gap-3 text-sm">
+              {canAssign && (
+                <label className="flex items-center gap-2 pl-4">
+                  <input
+                    type="checkbox"
+                    checked={selected.length === items.length}
+                    onChange={(e) => setPicked(e.target.checked ? items.map((r) => r.id) : [])}
+                  />
+                  {selected.length ? `${selected.length} selected` : 'Select all'}
+                </label>
+              )}
+              {selected.length > 0 && (
+                <>
+                  <button type="button" className="btn" onClick={() => void assign(session!.user.id)}>
+                    Take {selected.length === 1 ? 'it' : 'them'}
+                  </button>
+                  <select
+                    aria-label="Give to"
+                    className="field w-auto py-1.5"
+                    value=""
+                    onChange={(e) => void assign(e.target.value === 'none' ? null : e.target.value)}
                   >
-                    {step ? <HexMark state={step.state} className="h-5 w-5" /> : <span />}
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold">{row.subject || 'No subject'}</span>
-                      <span className="block truncate text-xs text-slate-600">
-                        {row.customerName ?? row.senderAddress}
-                        {row.quoteNumber && `, ${row.quoteNumber}`}
-                      </span>
-                    </span>
-                    <span
-                      className={`col-start-2 row-start-2 truncate text-sm md:col-start-auto md:row-start-auto ${
-                        step?.state === 'open' ? 'font-semibold' : step?.state === 'manager' ? 'text-red-700' : 'text-slate-600'
-                      }`}
-                    >
-                      {step ? step.text : row.intent === 'NEW_RFQ' ? 'Reading…' : <StatusBadge value={row.intent} />}
-                    </span>
-                    <span className="col-start-3 row-start-1 text-right font-semibold tabular-nums md:col-start-auto md:row-start-auto">
-                      {row.quotationId ? formatMoney(row.total) : ''}
-                    </span>
-                    <span className="col-start-3 row-start-2 text-right text-xs text-slate-500 tabular-nums md:col-start-auto md:row-start-auto">
-                      {formatRelativeAge(row.receivedAt)}
-                    </span>
-                  </Link>
+                    <option value="" disabled>
+                      Give to…
+                    </option>
+                    {team?.items.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                    <option value="none">Nobody</option>
+                  </select>
+                </>
+              )}
+              <label className="ml-auto flex items-center gap-2">
+                <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
+                Only mine
+              </label>
+            </div>
+            <ul className="mt-2 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
+              {items.map((row) => (
+                <li key={row.id} className="flex items-stretch">
+                  {canAssign && (
+                    <label className="flex items-center pl-4">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${row.subject || 'request'}`}
+                        checked={selected.includes(row.id)}
+                        onChange={(e) => setPicked((p) => (e.target.checked ? [...p, row.id] : p.filter((id) => id !== row.id)))}
+                      />
+                    </label>
+                  )}
+                  <RequestRow row={row} />
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          </>
         )}
       </div>
 

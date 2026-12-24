@@ -16,6 +16,8 @@ const master = () => import('./routes/MasterDataPages');
 const phase2 = () => import('./routes/Phase2Pages');
 const phase3 = () => import('./routes/Phase3And4Pages');
 const AdminPage = page(admin, 'AdminPage');
+const TodayPage = page(() => import('./routes/TodayPage'), 'TodayPage');
+const CustomerPage = page(() => import('./routes/CustomerPage'), 'CustomerPage');
 const OnboardingPage = page(admin, 'OnboardingPage');
 const SettingsPage = page(admin, 'SettingsPage');
 const AliasesPage = page(master, 'AliasesPage');
@@ -64,7 +66,8 @@ export function App() {
                   </ProtectedRoute>
                 }
               >
-                <Route index element={<Navigate to="/inbox" replace />} />
+                <Route index element={<Navigate to="/today" replace />} />
+                <Route path="today" element={<TodayPage />} />
                 <Route path="inbox" element={<InboxPage />} />
                 <Route path="orders" element={<OrdersPage />} />
                 <Route path="orders/:id" element={<OrderReviewPage />} />
@@ -77,6 +80,7 @@ export function App() {
                 <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
                 <Route path="approvals" element={<ApprovalsPage />} />
                 <Route path="customers" element={<CustomersPage />} />
+                <Route path="customers/:id" element={<CustomerPage />} />
                 <Route path="catalog" element={<CatalogPage />} />
                 <Route path="aliases" element={<AliasesPage />} />
                 <Route path="price-rules" element={<PriceRulesPage />} />
