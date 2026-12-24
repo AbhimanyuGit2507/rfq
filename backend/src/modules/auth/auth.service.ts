@@ -7,6 +7,7 @@ import { getConfig } from '../../common/config.js';
 import { constantTimeEqual, decryptAesGcm, encryptAesGcm, sha256Bytes, sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
+import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
@@ -51,6 +52,7 @@ export class AuthService {
     private readonly tenancy: TenancyService,
     private readonly redis: RedisService,
     private readonly audit: AuditService,
+    private readonly mail: SystemMailService,
   ) {}
 
   async hashPassword(password: string): Promise<string> {
@@ -359,6 +361,17 @@ export class AuthService {
       throw new AppError('INVALID_TRANSITION', 'This person cannot sign in. Turn their account on first.', HttpStatus.CONFLICT);
     }
     return { url: `${getConfig().WEB_BASE_URL.replace(/\/$/, '')}/set-password#${token}`, expiresAt };
+  }
+
+  /** For someone who forgot their password. Does nothing for an address that cannot sign in. */
+  async emailPasswordLink(email: string): Promise<void> {
+    const identity = await this.platform.lookupLogin(email);
+    if (!identity || identity.disabled || !this.mail.configured) return;
+    // One mail in two minutes, so nobody's mailbox can be filled from the sign-in page.
+    const first = await this.redis.getClient().set(`cd:forgot:${identity.user_id}`, '1', 'EX', 120, 'NX');
+    if (first !== 'OK') return;
+    const link = await this.issuePasswordLink(identity.tenant_id, identity.user_id, identity.user_id);
+    await this.mail.newPassword(email, link);
   }
 
   async checkPasswordLink(token: string): Promise<{ email: string; workspace: string }> {

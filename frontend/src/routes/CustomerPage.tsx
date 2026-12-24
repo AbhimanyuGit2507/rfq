@@ -62,7 +62,7 @@ export function CustomerPage() {
             {!history.length ? (
               none('Nothing yet. Items appear here after a quote to them is sent.')
             ) : (
-              <div className="overflow-x-auto">
+              <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="text-xs text-slate-600">
                     <tr>

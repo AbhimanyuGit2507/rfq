@@ -53,11 +53,12 @@ export function PeopleSettings() {
   const add = (e: React.FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      const res = await apiFetch<{ passwordLink: PasswordLink | null }>('/v1/users', {
+      const res = await apiFetch<{ passwordLink: PasswordLink | null; emailed: boolean }>('/v1/users', {
         method: 'POST',
         body: JSON.stringify({ name, email, role }),
       });
-      if (res.passwordLink) setLink({ ...res.passwordLink, name });
+      if (res.emailed) notify('success', `An invitation is on its way to ${email}`);
+      else if (res.passwordLink) setLink({ ...res.passwordLink, name });
       setName('');
       setEmail('');
       void qc.invalidateQueries({ queryKey: ['users'] });
@@ -68,6 +69,14 @@ export function PeopleSettings() {
     void run(async () => {
       setLink({ ...(await apiFetch<PasswordLink>(`/v1/users/${p.id}/password-link`, { method: 'POST' })), name: p.name });
     }, 'The link was not made. Try again.');
+
+  const resetTwoStep = (p: Person) => {
+    if (!window.confirm(`Turn off sign-in codes for ${p.name}? Only do this when you are sure it is them asking.`)) return;
+    void run(async () => {
+      await apiFetch(`/v1/users/${p.id}/two-step`, { method: 'DELETE' });
+      notify('success', `${p.name} can sign in with the password alone`);
+    }, 'The change was not saved. Try again.');
+  };
 
   const setStatus = (p: Person, status: 'active' | 'disabled') =>
     void run(async () => {
@@ -93,7 +102,7 @@ export function PeopleSettings() {
   };
 
   return (
-    <SectionCard title="People" subtitle="Each person chooses their own password through a link you pass on.">
+    <SectionCard title="People" subtitle="Each person chooses their own password through a link.">
       <form onSubmit={add} className="grid gap-3 sm:grid-cols-[1fr_1.4fr_auto_auto] sm:items-end">
         <div>
           <label className="label" htmlFor="person-name">
@@ -163,6 +172,9 @@ export function PeopleSettings() {
               <>
                 <button type="button" disabled={busy} onClick={() => newLink(p)} className="btn">
                   New password link
+                </button>
+                <button type="button" disabled={busy} onClick={() => resetTwoStep(p)} className="btn">
+                  Lost phone
                 </button>
                 {p.id !== session?.user.id && (
                   <button type="button" disabled={busy} onClick={() => setStatus(p, 'disabled')} className="btn">

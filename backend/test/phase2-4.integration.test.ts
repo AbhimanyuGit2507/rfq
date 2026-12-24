@@ -472,7 +472,7 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     const cancelledFus = await request(server).get('/v1/followups?status=cancelled').set('Cookie', cookieA).expect(200);
     expect(cancelledFus.body.items.length).toBeGreaterThanOrEqual(1);
 
-    // 8. Copilot RAG doc ingest + chat + guarded write confirmation
+    // 8. Copilot RAG doc ingest + chat
     await request(server)
       .post('/v1/copilot/documents')
       .set('Cookie', cookieA)
@@ -486,23 +486,8 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
       .set('X-CSRF-Token', csrfA)
       .send({ question: 'Please create draft quote for 304 SS bolt' })
       .expect(201);
-    expect(chatRes.body.message.pending_action).toBeTruthy();
-
-    const confirmRes = await request(server)
-      .post(`/v1/copilot/actions/${chatRes.body.message.id}/confirm`)
-      .set('Cookie', cookieA)
-      .set('X-CSRF-Token', csrfA)
-      .expect(201);
-    expect(confirmRes.body.ok).toBe(true);
-    expect(confirmRes.body.message.action_status).toBe('confirmed');
-    expect(confirmRes.body.result.quotationId).toBeTruthy();
-
-    // Re-confirming an already confirmed action fails with 409 Conflict
-    await request(server)
-      .post(`/v1/copilot/actions/${chatRes.body.message.id}/confirm`)
-      .set('Cookie', cookieA)
-      .set('X-CSRF-Token', csrfA)
-      .expect(409);
+    // It answers. It does not change quotes, because it cannot know which quote or item is meant.
+    expect(chatRes.body.message.pending_action).toBeNull();
 
     // 9. Buyer Quote Link (public, zero internal costs/margins leaked)
     const blRes = await request(server)

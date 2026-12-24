@@ -113,13 +113,11 @@ export function AppShell() {
     { to: '/followups', label: 'Follow-ups', show: true },
     { to: '/sourcing', label: 'Supplier quotes', show: true },
     { to: '/aliases', label: 'Remembered wording', show: can('aliases:manage') || can('aliases:suggest') },
-    { to: '/copilot', label: 'Ask a question', show: true },
-    { to: '/email', label: 'Your email', show: can('quote:send') },
+    { to: '/email', label: 'Your account', show: true },
     { to: '/price-rules', label: 'Price rules', show: can('rules:manage') },
     { to: '/reports', label: 'Reports', show: can('audit:view') },
     { to: '/onboarding', label: 'Setup', show: can('admin:users') },
     { to: '/settings', label: 'Settings', show: can('thresholds:manage') || can('admin:users') },
-    { to: '/partner', label: 'Partners', show: can('audit:view') },
     { to: '/admin', label: 'System', show: can('audit:view') || can('admin:replay') },
   ];
   const screens = [...main, ...more].filter((i) => i.show).map(({ to, label }) => ({ to, label }));

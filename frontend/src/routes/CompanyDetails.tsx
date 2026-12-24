@@ -63,7 +63,7 @@ export function CompanyDetails() {
 
   return (
     <SectionCard title="Your company" subtitle="Shown to buyers on quotes, the PDF and the page they accept from.">
-      <form onSubmit={save} className="grid gap-3 text-sm md:grid-cols-2">
+      <form onSubmit={save} className="grid gap-3 text-sm md:grid-cols-2 [&>*]:min-w-0">
         {FIELDS.map(([key, label]) => (
           <label key={key}>
             <span className="label">{label}</span>
@@ -90,6 +90,7 @@ export function CompanyDetails() {
               type="file"
               accept="image/png,image/jpeg"
               aria-label="Choose a logo"
+              className="max-w-full"
               onChange={(e) => void chooseLogo(e.target.files?.[0])}
             />
             {form.logoDataUrl && (

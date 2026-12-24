@@ -198,7 +198,7 @@ export function SettingsPage() {
 
         <ErpSettingsSection />
 
-        <SectionCard title="Email addresses" subtitle="Forward buyer emails to the address shown and they become requests.">
+        <SectionCard title="Email addresses" subtitle="Have your mail server redirect buyer emails to the address shown and they become requests. Use a redirect, not a forward: a forward hides who the buyer is.">
           <form onSubmit={addMailbox} className="mb-3 flex gap-2">
             <input
               type="email"
@@ -206,7 +206,7 @@ export function SettingsPage() {
               placeholder="quotes@yourdistributor.com"
               value={mailboxEmail}
               onChange={(e) => setMailboxEmail(e.target.value)}
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
             />
             <button type="submit" className="flex items-center gap-1 rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">
               <Plus className="h-3.5 w-3.5" /> Create address

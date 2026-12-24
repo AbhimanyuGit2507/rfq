@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
@@ -70,19 +70,4 @@ export class CopilotController {
       question: body.question,
     });
   }
-
-  @Post('actions/:messageId/confirm')
-  @RequirePermission('quote:edit')
-  async confirmAction(
-    @CurrentSession() session: AuthenticatedSession,
-    @Param('messageId') messageId: string,
-  ) {
-    return this.copilot.confirmAction({
-      tenantId: session.tenantId,
-      userId: session.userId,
-      role: session.role,
-      messageId,
-    });
-  }
 }
-

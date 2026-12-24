@@ -53,6 +53,7 @@ import { QuotePricingService } from './modules/pricing/quote-pricing.service.js'
 import { WorkspaceController } from './modules/workspace/workspace.controller.js';
 import { MailController } from './modules/mail/mail.controller.js';
 import { MailService } from './modules/mail/mail.service.js';
+import { SystemMailService } from './modules/mail/system-mail.service.js';
 import { NotificationsController } from './modules/notifications/notifications.controller.js';
 import { BuyerLinksController } from './modules/quotations/buyer-links.controller.js';
 import { QuotationsController } from './modules/quotations/quotations.controller.js';
@@ -173,6 +174,7 @@ const workerProviders =
     SourcingService,
     CopilotService,
     RequeueService,
+    SystemMailService,
     ExportsService,
     ...workerProviders,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },

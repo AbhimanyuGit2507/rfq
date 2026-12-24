@@ -44,7 +44,7 @@ export function OrdersPage() {
             description="When a buyer emails a purchase order, it appears here with every difference from your quote."
           />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>

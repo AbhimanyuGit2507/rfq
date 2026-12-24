@@ -34,5 +34,8 @@ export const activityName = lookup({
 
 export const meterName = lookup({ document_units: 'Documents read', lines: 'Lines quoted' });
 
-export const specText = (key: string, value: unknown) =>
-  `${key.replaceAll('_', ' ')} ${String(value).replaceAll('_', ' ')}`;
+export const specText = (key: string, value: unknown) => {
+  const [name, text] = [key, String(value)].map((t) => t.replaceAll('_', ' '));
+  // "grade 8" already says what it is.
+  return text!.startsWith(`${name} `) ? text! : `${name} ${text}`;
+};

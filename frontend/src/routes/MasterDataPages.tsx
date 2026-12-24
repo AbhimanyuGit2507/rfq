@@ -93,7 +93,7 @@ export function CatalogPage() {
         {!data?.items.length ? (
           <EmptyState icon={Package} title="No items found" description="Paste a catalog below, or update items from QuickBooks in Settings." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
@@ -218,7 +218,7 @@ export function CustomersPage() {
         {!data?.items.length ? (
           <EmptyState icon={Users} title="No customers yet" />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
@@ -286,7 +286,7 @@ export function AliasesPage() {
         {!data?.items.length ? (
           <EmptyState icon={Tags} title="Nothing remembered yet" description="Approve a quote and its wording is remembered for that customer." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
@@ -386,7 +386,7 @@ export function PriceRulesPage() {
         {!data?.items.length ? (
           <EmptyState icon={Scale} title="No price rules" description="Quotes use the contract price from the ERP, or the list price." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>

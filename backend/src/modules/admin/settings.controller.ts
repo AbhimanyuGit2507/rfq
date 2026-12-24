@@ -1,16 +1,17 @@
 import crypto from 'node:crypto';
-import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import { CreateUserRequestSchema, UserRoleSchema } from '@cd/contracts';
 import { z } from 'zod';
-import { getConfig } from '../../common/config.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuthService } from '../auth/auth.service.js';
+import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { newIntakeAddress } from '../workspace/provision.js';
 
 const text = z.string().trim().max(2000).nullable().optional();
 /** What buyers see of the distributor, on the quote PDF and the buyer's page. */
@@ -88,6 +89,7 @@ export class SettingsController {
     private readonly platform: PlatformService,
     private readonly auth: AuthService,
     private readonly audit: AuditService,
+    private readonly mail: SystemMailService,
   ) {}
 
   @Get('settings')
@@ -261,7 +263,14 @@ export class SettingsController {
       throw err;
     }
     const passwordLink = passHash ? null : await this.auth.issuePasswordLink(session.tenantId, userId, session.userId);
-    return { ...created, passwordLink };
+    const emailed = passwordLink
+      ? await this.mail.invite(created.email, {
+          name: created.name,
+          workspace: (await this.platform.getWorkspace(session.tenantId))?.name ?? 'your company',
+          ...passwordLink,
+        })
+      : false;
+    return { ...created, passwordLink, emailed };
   }
 
   /** A new link for someone who lost theirs or forgot their password. */
@@ -285,6 +294,27 @@ export class SettingsController {
       }),
     );
     return link;
+  }
+
+  /** For someone who lost the phone with their codes. They sign in with the password and can set it up again. */
+  @Delete('users/:id/two-step')
+  @RequirePermission('admin:users')
+  async resetTwoStep(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      if (!(await tx.user.findUnique({ where: { id }, select: { id: true } }))) {
+        throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
+      }
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'user.two_step_reset',
+        entity: 'user',
+        entityId: id,
+      });
+    });
+    await this.platform.setMfaSecret(id, null);
+    return { ok: true };
   }
 
   @Patch('users/:id')
@@ -341,12 +371,9 @@ export class SettingsController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(CreateMailboxSchema)) body: z.infer<typeof CreateMailboxSchema>,
   ) {
-    const cfg = getConfig();
     const tenantRows = await this.platform.listActiveTenants();
     const t = tenantRows.find((r) => r.id === session.tenantId);
-    const slug = t?.slug ?? session.tenantId.slice(0, 8);
-    const rand6 = crypto.randomBytes(3).toString('hex');
-    const intakeAddress = `${slug}-${rand6}@${cfg.INTAKE_DOMAIN}`;
+    const intakeAddress = newIntakeAddress(t?.slug ?? session.tenantId.slice(0, 8));
     const mailboxId = crypto.randomUUID();
 
     const mb = await this.tenancy.withTenant(session.tenantId, async (tx) => {

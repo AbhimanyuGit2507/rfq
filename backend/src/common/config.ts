@@ -95,6 +95,9 @@ const BaseEnvSchema = z.object({
   ERROR_TRACKING_DSN: z.string().optional().default(''),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   FEATURE_FLAGS: z.string().optional().default(''),
+  /** The mail account Counterdesk itself writes from: invitations and password links. Empty = links are shown to the admin. */
+  SMTP_URL: z.string().optional().default(''),
+  MAIL_FROM: z.string().optional().default(''),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(''),
   INTUIT_WEBHOOK_VERIFIER_TOKEN: z.string().optional().default(''),
   META_VERIFY_TOKEN: z.string().optional().default(''),
@@ -131,6 +134,8 @@ export const EnvSchema = BaseEnvSchema.superRefine((env, ctx) => {
   if (env.ERROR_TRACKING_DSN && !/^https?:\/\/[^@/]+@[^/]+\/.*\d+$/.test(env.ERROR_TRACKING_DSN)) {
     fail('ERROR_TRACKING_DSN', 'has to look like https://<key>@<host>/<project number>');
   }
+
+  if (env.SMTP_URL && !env.MAIL_FROM) fail('MAIL_FROM', 'required when SMTP_URL is set, for example: Counterdesk <hello@your-domain>');
 
   if (env.LLM_PRIMARY_PROVIDER === 'mock') {
     if (env.NODE_ENV === 'production') {

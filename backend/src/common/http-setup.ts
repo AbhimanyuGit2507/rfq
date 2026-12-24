@@ -5,7 +5,8 @@ import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import express from 'express';
 import helmet from 'helmet';
-import type { AppConfig } from './config.js';
+import { type AppConfig, getConfig } from './config.js';
+import { constantTimeEqual } from './crypto.js';
 import { type Counter, rateLimit } from './rate-limit.js';
 import { webOrigins } from './web-origins.js';
 
@@ -67,6 +68,13 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
   app.use('/v1/buyer-links', rateLimit(counter, 'buyer', 60));
   app.use('/v1/webhooks', rateLimit(counter, 'webhooks', 600));
 
+  // Checked before the body is read, because the body can be large and anyone can send one.
+  app.use('/v1/webhooks/inbound-mail/postmark', (req: Request, _res: Response, next: NextFunction) => {
+    const password = Buffer.from((req.headers.authorization ?? '').replace(/^Basic /i, ''), 'base64').toString().split(':').slice(1).join(':');
+    if (constantTimeEqual(password, getConfig().INBOUND_MAIL_WEBHOOK_SECRET)) return next();
+    next(new HttpException('Wrong password for this webhook', 401));
+  });
+  app.use('/v1/webhooks/inbound-mail/postmark', largeJsonBody(INBOUND_MAIL_BODY_LIMIT, () => true));
   app.use(
     '/v1/webhooks/inbound-mail',
     largeJsonBody(INBOUND_MAIL_BODY_LIMIT, (req) => Boolean(req.headers['x-webhook-signature'])),

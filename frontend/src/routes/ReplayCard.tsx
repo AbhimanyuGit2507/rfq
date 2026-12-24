@@ -91,7 +91,7 @@ export function ReplayCard() {
             ))}
           </dl>
           {toCheck.length > 0 && (
-            <div className="mt-4 overflow-x-auto">
+            <div tabIndex={0} role="region" aria-label="Table" className="mt-4 overflow-x-auto">
               <h3 className="mb-1 text-sm font-semibold">Where it disagrees with what you sent</h3>
               <table className="w-full text-left text-sm">
                 <thead className="text-xs text-slate-600">

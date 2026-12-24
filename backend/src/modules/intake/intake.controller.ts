@@ -15,6 +15,8 @@ const InboundMailWebhookSchema = z.object({
   rawMimeBase64: z.string().min(1),
 });
 
+const PostmarkSchema = z.object({ OriginalRecipient: z.string().email(), RawEmail: z.string().min(1) });
+
 const UploadInitSchema = z.object({
   files: z
     .array(
@@ -73,6 +75,21 @@ export class IntakeController {
       requestId: req.requestId ?? crypto.randomUUID(),
     });
     return res;
+  }
+
+  /**
+   * Postmark's inbound webhook, with "Include raw email content" on. Its URL carries the password
+   * (https://inbound:<secret>@api…), which configureHttp checks before it reads the body.
+   */
+  @Public()
+  @Post('webhooks/inbound-mail/postmark')
+  @HttpCode(200)
+  async postmark(@Body(new ZodValidationPipe(PostmarkSchema)) body: z.infer<typeof PostmarkSchema>, @Req() req: RequestWithSession) {
+    return this.intake.handleInboundWebhook({
+      recipient: body.OriginalRecipient,
+      rawMime: Buffer.from(body.RawEmail, 'utf8'),
+      requestId: req.requestId ?? crypto.randomUUID(),
+    });
   }
 
   @Post('rfqs/upload')

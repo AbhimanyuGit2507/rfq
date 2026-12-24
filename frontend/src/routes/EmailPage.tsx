@@ -3,7 +3,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
 import { PageHeader, SectionCard, useToast } from '../components/ui';
+import { useAuth } from '../lib/auth';
 import { useMail } from '../lib/mail';
+import { TwoStepCard } from './TwoStepCard';
 
 /** Where a person connects their own mailbox, and where Google or Microsoft sends them back to. */
 export function EmailPage() {
@@ -12,6 +14,7 @@ export function EmailPage() {
   const { notify } = useToast();
   const [params] = useSearchParams();
   const { data } = useMail();
+  const canSend = useAuth().can('quote:send');
   const [busy, setBusy] = useState(false);
   const used = useRef(false);
   const code = params.get('code');
@@ -60,7 +63,7 @@ export function EmailPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Your email" subtitle="Send quotes and follow-ups from your own address, so buyers answer you." />
+      <PageHeader title="Your account" subtitle="The mailbox you send quotes from, and how you sign in." />
       <div className="mx-auto max-w-2xl space-y-4 px-4 pb-10 sm:px-6">
         {account && (
           <SectionCard title={account.status === 'connected' ? 'Connected' : 'Connect again'}>
@@ -76,14 +79,14 @@ export function EmailPage() {
           </SectionCard>
         )}
 
-        {data && available.length === 0 && (
+        {canSend && data && available.length === 0 && (
           <p className="rounded-xl border border-slate-200 bg-white px-4 py-4 text-sm text-slate-700">
             Sending from your own email is not switched on for this server. Whoever runs it has to add a Google or Microsoft sign-in first. Until
             then, use “Copy the reply” on a quote.
           </p>
         )}
 
-        {(!account || account.status === 'reconnect') && available.length > 0 && (
+        {canSend && (!account || account.status === 'reconnect') && available.length > 0 && (
           <SectionCard title="Connect your mailbox" subtitle="This app can only send. It cannot read your mail.">
             <div className="flex flex-wrap gap-2">
               {available.map((p) => (
@@ -94,6 +97,8 @@ export function EmailPage() {
             </div>
           </SectionCard>
         )}
+
+        <TwoStepCard />
       </div>
     </div>
   );
