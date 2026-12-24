@@ -130,7 +130,11 @@ export class AdminController {
     const rfq = await this.tenancy.withTenant(session.tenantId, (tx) =>
       tx.rfq.findFirst({ where: { status: 'failed', OR: [{ id: entityId }, { message_id: entityId }] } }),
     );
-    if (rfq) await this.requeue.retry(session, rfq.id);
+    if (!rfq) {
+      await job.retry('failed', { resetAttemptsMade: true });
+      return { ok: true };
+    }
+    await this.requeue.retry(session, rfq.id);
     await job.remove().catch(() => undefined);
     return { ok: true };
   }

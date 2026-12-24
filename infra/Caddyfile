@@ -1,3 +1,10 @@
+{
+	servers {
+		# The proxy in front of this one, if there is one. Only it may say who the visitor is.
+		trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}
+	}
+}
+
 # The web app and the API on one address, so the sign-in cookie needs no cross-site rules.
 # SITE_ADDRESS is a host name (Caddy then gets its certificate itself) or :80 behind another proxy.
 {$SITE_ADDRESS::80} {

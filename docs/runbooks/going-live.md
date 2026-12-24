@@ -9,7 +9,8 @@ S3 storage come from a provider, because backups and failover are their job.
 2. Redis: persistence on, `maxmemory-policy noeviction`. Jobs live there.
 3. Storage: turn on object versioning. It is the backup of the emails and attachments.
 4. DNS: `SITE_ADDRESS` points to the server. The web container gets its certificate itself, so ports 80 and 443 have to be open.
-   Behind another proxy, set `SITE_ADDRESS=:80`, and raise `TRUST_PROXY_HOPS` in the compose file by one.
+   Behind another proxy, set three values: `SITE_ADDRESS=:80`, `TRUST_PROXY_HOPS=2`, and `TRUSTED_PROXIES` to the address
+   range of that proxy (such as `10.0.0.0/8`). Without the last one every visitor counts as one, and they share one limit.
 
 ## 2. Start, and every new version
 

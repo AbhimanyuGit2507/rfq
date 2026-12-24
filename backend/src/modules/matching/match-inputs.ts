@@ -72,14 +72,30 @@ export function evidenceFor(
   const evidence: Evidence[] = compareAttributes(pack.spec, requested, itemAttributes(item, pack));
   const onItem = pack.unread(`${item.name} ${item.description ?? ''}`);
   const notOnItem = [...new Set(unread)].filter((w) => !onItem.includes(w));
-  const variants = [...new Set(pack.unread(item.name))].filter((w) => pack.spec.variant_words.includes(w) && !unread.includes(w));
+  // A word in the name that we do not know can make it a special version. Box counts and codes do not,
+  // and a description says much that is true of every item, so there only the known words count.
+  const inName = pack.unread(item.name);
+  const added = [...new Set(onItem)].filter((w) => !unread.includes(w));
+  const variants = added.filter((w) => pack.spec.variant_words.includes(w));
+  const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && /^[a-z]{3,}$/.test(w));
   if (notOnItem.length > 0) {
     evidence.push({ attribute: 'wording', state: 'buyer_adds', requested: notOnItem.join(', '), item: null, reliability: 'high' });
   }
   if (variants.length > 0) {
     evidence.push({ attribute: 'wording', state: 'item_adds', requested: null, item: variants.join(', '), reliability: 'high' });
   }
+  if (unknown.length > 0) {
+    evidence.push({ attribute: 'wording', state: 'item_adds', requested: null, item: unknown.join(', '), reliability: 'low' });
+  }
   return evidence;
+}
+
+const ASKS_FOR_OTHER = new Set(['but', 'not', 'no', 'without', 'except', 'instead', 'replacement', 'replace', 'replaces', 'alternative', 'alternate', 'substitute', 'modified', 'custom']);
+
+/** Words beside a part number that ask for something other than that part as it is. */
+export function changesTheItem(evidence: readonly Evidence[], pack: LoadedVerticalPack): string[] {
+  const added = evidence.find((e) => e.attribute === 'wording' && e.state === 'buyer_adds')?.requested?.split(', ') ?? [];
+  return added.filter((w) => ASKS_FOR_OTHER.has(w) || pack.spec.variant_words.includes(w));
 }
 
 /**

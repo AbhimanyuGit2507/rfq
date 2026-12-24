@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import * as OTPAuth from 'otpauth';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { SystemMailService } from '../src/modules/mail/system-mail.service.js';
 import { provisionWorkspace } from '../src/modules/workspace/provision.js';
 import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
-import { type Stack, startStack } from './harness.js';
+import { PASSWORD, type Stack, startStack } from './harness.js';
 
 let s: Stack;
 let smtp: net.Server;
@@ -128,8 +129,15 @@ describe('people', () => {
     expect((await http().post('/v1/auth/login').send({ email: 'rae@acme.test', password: 'A-longer-one-2' }).expect(200)).body.mfaRequired).toBe(true);
 
     // A rep cannot do it for anyone, an admin can.
-    await as(http().delete(`/v1/users/${login.body.user.id}/two-step`)).expect(403);
-    await s.api('delete', `/v1/users/${login.body.user.id}/two-step`).expect(200);
+    const reset = (id: string) => `/v1/users/${id}/two-step/reset`;
+    await as(http().post(reset(login.body.user.id))).send({ password: 'A-longer-one-2' }).expect(403);
+    // An open session is not enough, and nobody drops their own codes this way.
+    await s.api('post', reset(login.body.user.id), { password: 'not-it' }).expect(403);
+    const me = (await s.api('get', '/v1/auth/me').expect(200)).body.user.id;
+    await s.api('post', reset(me), { password: PASSWORD }).expect(400);
+    const told = vi.spyOn(s.get(SystemMailService), 'send');
+    await s.api('post', reset(login.body.user.id), { password: PASSWORD }).expect(201);
+    expect(told).toHaveBeenCalledWith('rae@acme.test', expect.stringMatching(/sign-in codes/i), expect.any(String));
     expect((await http().post('/v1/auth/login').send({ email: 'rae@acme.test', password: 'A-longer-one-2' }).expect(200)).body.mfaRequired).toBe(false);
     const logged = await s.get(TenancyService).withTenant(login.body.user.tenantId, (tx) => tx.auditEvent.count({ where: { action: 'user.two_step_reset' } }));
     expect(logged).toBe(1);

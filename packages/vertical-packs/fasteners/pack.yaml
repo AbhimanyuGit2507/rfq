@@ -303,7 +303,8 @@ variant_words:
   [jam, thin, heavy, coupling, acorn, dome, castle, slotted, square, weld, flange, flanged, serrated, serr, drilled, dowel,
    left, reverse, cone, oval, dog, knurled, half, tap, low, high, hi, hi-collar, hicollar, sae, uss, metal, stover, tee, tamper, security,
    oversize, oversized, undersize, partial, full, cad, cadmium, dacromet, geomet, magni, nickel, chrome, black, ptfe, xylan, teflon,
-   patch, rubber, neoprene, epdm, bonded, structural, dti, f436, eye, hook, u-bolt, plow, step, elevator, carriage, hanger, reducing]
+   patch, rubber, neoprene, epdm, bonded, structural, dti, f436, eye, hook, u-bolt, plow, step, elevator, carriage, hanger, reducing, external,
+   internal, tooth, thick, shoulder, double, fully, 12pt, beveled, fender, brass, bronze, titanium, monel]
 abbreviations:
   ss: stainless
   galv: galvanized

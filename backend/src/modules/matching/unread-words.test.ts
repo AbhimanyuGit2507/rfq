@@ -2,7 +2,7 @@ import { syntheticCatalogCsv } from '@cd/eval';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
 import { decideFromSearch, type DecisionCandidate } from './decision.js';
-import { evidenceFor, unreadWords, withoutQuantity } from './match-inputs.js';
+import { changesTheItem, evidenceFor, unreadWords, withoutQuantity } from './match-inputs.js';
 
 const pack = loadDefaultPack('fasteners');
 const synthetic = syntheticCatalogCsv()
@@ -28,7 +28,7 @@ function ask(rawText: string, qty: string | null, items = catalog) {
   const attrs = pack.extract(withoutQuantity(line, pack));
   const words = unreadWords(line, pack);
   return decideFromSearch(
-    items.map((i): DecisionCandidate => {
+    items.map((i: { sku: string; name: string; description?: string }): DecisionCandidate => {
       const evidence = evidenceFor(attrs, i, pack, words);
       return {
         catalogItemId: i.sku,
@@ -90,6 +90,53 @@ describe('a line that says something we cannot check', () => {
   it('asks when the only item is a variant the buyer did not mention', () => {
     const d = ask('50 ea 5/16-18 hex nut 316 ss', '50', [{ sku: 'JN-031-316', name: 'NUT HEX JAM 5/16-18 316SS' }]);
     expect(d).toMatchObject({ decision: 'needs_choice', reason: 'Item says “jam”, the buyer did not' });
+  });
+});
+
+describe('an item that is a special version', () => {
+  it.each([
+    ['3/8 lock washer zinc', 'Lock Washer 3/8 External Tooth Zinc'],
+    ['3/8 flat washer 316 ss', 'Flat Washer 3/8 316 SS Extra Thick'],
+    ['3/8-16 x 2 hex bolt grade 8', 'Hex Bolt 3/8-16 x 2 Grade 8 Shoulder'],
+    ['3/8-16 x 2 hex bolt grade 8', 'Hex Bolt 3/8-16 x 2 Grade 8 Fully Threaded'],
+    ['3/8-16 x 2 hex bolt grade 8', 'Hex Bolt 3/8-16 x 2 Grade 8 Frobnicated'],
+  ])('is not filled in for a plain request: %s', (text, name) => {
+    expect(ask(text, null, [{ sku: 'SPECIAL', name }]).chosen).toBeNull();
+  });
+
+  it('is noticed in the description too', () => {
+    const item = { sku: 'X', name: '3/8-16 Hex Nut 316 SS', description: 'Jam, thin pattern' };
+    expect(ask('3/8-16 hex nut 316 ss', null, [item])).toMatchObject({ chosen: null, reason: 'Item says “jam, thin”, the buyer did not' });
+  });
+
+  it('leaves the choice to the rep when we do not know what the extra word means', () => {
+    const plain = { sku: 'P', name: 'Hex Cap Screw 1/2-13 x 2 Grade 5 Zinc' };
+    const text = '1/2-13 x 2 gr 5 zinc hex cap screw';
+    const d = ask(text, null, [plain, { sku: 'D', name: `${plain.name} Domestic` }]);
+    expect(d).toMatchObject({ chosen: null, reason: '2 items fit everything the buyer wrote' });
+    expect(d.alternatives.map((a) => a.sku)).toEqual(['P', 'D']);
+    // A word that is known to mean another version settles it.
+    expect(ask(text, null, [plain, { sku: 'S', name: `${plain.name} Shoulder` }]).chosen?.sku).toBe('P');
+  });
+
+  it('is not suspected because of a box count or a code in the name', () => {
+    expect(ask('3/8-16 hex nut 316 ss', null, [{ sku: 'X', name: '3/8-16 Hex Nut 316 SS BX100' }]).chosen?.sku).toBe('X');
+  });
+});
+
+describe('a part number with more words around it', () => {
+  const nut = { name: '3/8-16 Hex Nut 316 SS' };
+  const changes = (raw_text: string) => {
+    const line = { raw_text, qty: '10', part_number_raw: 'HN-38' };
+    return changesTheItem(evidenceFor(pack.extract(withoutQuantity(line, pack)), nut, pack, unreadWords(line, pack)), pack);
+  };
+  it('goes to the rep when they ask for a change or something else', () => {
+    expect(changes('10 ea HN-38 but drilled')).toEqual(['but', 'drilled']);
+    expect(changes('10 ea replacement for HN-38, not the original')).toEqual(['replacement', 'not']);
+    expect(changes('10 ea HN-38 jam')).toEqual(['jam']);
+  });
+  it('is enough when they do not', () => {
+    expect(changes('10 ea HN-38 hex nut for job Miller, ship friday')).toEqual([]);
   });
 });
 

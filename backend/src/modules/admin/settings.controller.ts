@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import { CreateUserRequestSchema, UserRoleSchema } from '@cd/contracts';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
@@ -72,6 +72,7 @@ const PatchThresholdsSchema = z.object({
   ),
 });
 
+const ConfirmSchema = z.object({ password: z.string().min(1).max(200) });
 const PatchUserSchema = z.object({
   name: z.string().min(1).optional(),
   role: UserRoleSchema.optional(),
@@ -297,13 +298,20 @@ export class SettingsController {
   }
 
   /** For someone who lost the phone with their codes. They sign in with the password and can set it up again. */
-  @Delete('users/:id/two-step')
+  @Post('users/:id/two-step/reset')
   @RequirePermission('admin:users')
-  async resetTwoStep(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
-    await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      if (!(await tx.user.findUnique({ where: { id }, select: { id: true } }))) {
-        throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
-      }
+  async resetTwoStep(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(ConfirmSchema)) body: z.infer<typeof ConfirmSchema>,
+  ) {
+    if (id === session.userId) {
+      throw new AppError('VALIDATION_FAILED', 'Another admin has to do this for you', HttpStatus.BAD_REQUEST);
+    }
+    await this.auth.confirmPassword(session, body.password);
+    const email = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id }, select: { email: true } });
+      if (!user) throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
       await this.audit.log(tx, {
         tenantId: session.tenantId,
         actorType: 'user',
@@ -312,8 +320,14 @@ export class SettingsController {
         entity: 'user',
         entityId: id,
       });
+      return user.email;
     });
     await this.platform.setMfaSecret(id, null);
+    await this.mail.send(
+      email,
+      'Sign-in codes were turned off for you',
+      `An admin of your workspace turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.\n\nIf you did not ask for this, tell your admin at once.\n`,
+    );
     return { ok: true };
   }
 

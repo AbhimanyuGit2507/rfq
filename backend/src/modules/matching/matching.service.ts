@@ -11,7 +11,7 @@ import { LlmService } from '../llm/llm.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, openQuestions } from './decision.js';
-import { aliasKey, evidenceFor, unreadWords } from './match-inputs.js';
+import { aliasKey, changesTheItem, evidenceFor, unreadWords } from './match-inputs.js';
 
 type ExactItem = {
   id: string;
@@ -170,7 +170,18 @@ export class MatchingService {
                 where: { is_active: true, OR: [{ sku_norm: pnNorm }, { mpn_norm: pnNorm }, { upc: pnRaw }] },
                 take: 5,
               });
-          exact.push(...items.map((i) => toCandidate(i, attrs, pack, 'EXACT')));
+          exact.push(...items.map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
+          const changes = exact.length === 1 ? changesTheItem(exact[0]!.evidence, pack) : [];
+          if (changes.length > 0) {
+            entry.decided = {
+              decision: 'needs_choice',
+              chosen: null,
+              alternatives: exact,
+              confidence: 0.5,
+              reason: `Part number ${pnRaw} matches ${exact[0]!.sku}, but the buyer also wrote “${changes.join(', ')}”`,
+            };
+            continue;
+          }
           if (exact.length === 1) {
             entry.decided = decideKnown(exact[0]!, 0.99, `Part number ${pnRaw} matches ${exact[0]!.sku}`);
             continue;

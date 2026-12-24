@@ -99,12 +99,13 @@ export function decideFromSearch(ordered: DecisionCandidate[], rejectedByReview:
     };
   }
 
-  const proven = viable.filter(
-    (c) =>
-      openQuestions(c.evidence).length === 0 &&
-      c.evidence.filter((e) => e.state === 'match' && e.reliability === 'high').length >= MIN_HIGH_MATCHES,
+  const identified = viable.filter(
+    (c) => c.evidence.filter((e) => e.state === 'match' && e.reliability === 'high').length >= MIN_HIGH_MATCHES,
   );
-  const only = proven.length === 1 ? proven[0]! : null;
+  const proven = identified.filter((c) => openQuestions(c.evidence).length === 0);
+  // Fits just as well, apart from a word in its name that we do not know. It may be the one the buyer means.
+  const mayFit = identified.filter((c) => !proven.includes(c) && openQuestions(c.evidence).every((e) => e.state === 'item_adds' && e.reliability === 'low'));
+  const only = proven.length === 1 && mayFit.length === 0 ? proven[0]! : null;
   if (only && !rejectedByReview.has(only.catalogItemId)) {
     return {
       decision: 'matched',
@@ -115,10 +116,11 @@ export function decideFromSearch(ordered: DecisionCandidate[], rejectedByReview:
     };
   }
 
-  const offered = [...proven, ...viable.filter((c) => !proven.includes(c))].slice(0, 5);
+  const fitting = proven.length > 0 ? [...proven, ...mayFit] : [];
+  const offered = [...fitting, ...viable.filter((c) => !fitting.includes(c))].slice(0, 5);
   let reason: string;
   if (only) reason = 'The review step raised a doubt about the best fit';
-  else if (proven.length > 1) reason = `${proven.length} items fit everything the buyer wrote`;
+  else if (fitting.length > 1) reason = `${fitting.length} items fit everything the buyer wrote`;
   else {
     const open = openQuestions(offered[0]!.evidence);
     reason = open.length > 0 ? list(open.slice(0, 2).map(describeEvidence)) : 'The line does not say enough to identify one item';

@@ -20,7 +20,14 @@ const RFQ_JOBS: Record<string, string> = {
 };
 const UNREADABLE = 'The message could not be read.';
 
-type PipelineJobData = { tenantId?: string; entityId?: string; replayRfqId?: string | null; rawKey?: string };
+type PipelineJobData = {
+  tenantId?: string;
+  entityId?: string;
+  replayRfqId?: string | null;
+  rawKey?: string;
+  relatedQuoteId?: string | null;
+  presetCustomerId?: string | null;
+};
 
 /**
  * When a pipeline job has used up its retries, marks the RFQ as failed with a reason and notifies
@@ -79,7 +86,7 @@ export class PipelineFailureService implements OnApplicationBootstrap {
     await this.tenancy.withTenant(tenantId, async (tx) => {
       const rfq =
         stage === 'understand.classify'
-          ? await this.rfqForMessage(tx, tenantId, entityId, data.replayRfqId)
+          ? await this.rfqForMessage(tx, tenantId, entityId, data)
           : await tx.rfq.findUnique({ where: { id: entityId } });
       if (!rfq || rfq.status === 'closed') return;
 
@@ -108,13 +115,20 @@ export class PipelineFailureService implements OnApplicationBootstrap {
   }
 
   /** Classification creates the RFQ, so when it fails one is created here for the message to appear under. */
-  private async rfqForMessage(tx: TenantTx, tenantId: string, messageId: string, replayRfqId?: string | null) {
-    if (replayRfqId) return tx.rfq.findUnique({ where: { id: replayRfqId } });
+  private async rfqForMessage(tx: TenantTx, tenantId: string, messageId: string, data: PipelineJobData) {
+    if (data.replayRfqId) return tx.rfq.findUnique({ where: { id: data.replayRfqId } });
     if (await tx.rfq.findFirst({ where: { message_id: messageId } })) return null;
     const message = await tx.message.findUnique({ where: { id: messageId } });
     if (!message) return null;
+    const quote = data.relatedQuoteId
+      ? await tx.quotation.findUnique({ where: { id: data.relatedQuoteId }, select: { owner_user_id: true } })
+      : null;
+    // What was known about the message is kept, because reading it again starts from this request.
     return tx.rfq.create({
       data: {
+        related_quote_id: quote ? data.relatedQuoteId : null,
+        customer_id: data.presetCustomerId ?? null,
+        owner_user_id: quote?.owner_user_id ?? null,
         tenant_id: tenantId,
         message_id: messageId,
         intent: 'NEW_RFQ',

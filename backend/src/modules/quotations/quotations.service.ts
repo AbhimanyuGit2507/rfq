@@ -172,7 +172,7 @@ export class QuotationsService {
     );
 
     const matchByLine = new Map(pre.matchResults.map((m) => [m.lineNo, m]));
-    const headerJson = (pre.rfq.header ?? {}) as Partial<ExtractedHeader>;
+    const headerJson = (pre.rfq.header ?? {}) as Partial<ExtractedHeader> & { fileProblems?: string[] };
     const validityDays = pre.settings?.quote_validity_days ?? 30;
     const validUntil = new Date(Date.now() + validityDays * 86_400_000).toISOString().slice(0, 10);
     const defaultFreight = (pre.settings?.default_freight ?? null) as FreightConfig | null;
@@ -207,6 +207,7 @@ export class QuotationsService {
         header: {
           shipTo: headerJson.shipTo?.raw ?? null,
           requestedDate: headerJson.requestedDate ?? null,
+          fileProblems: headerJson.fileProblems,
         },
         freight: defaultFreight,
         live,
@@ -254,6 +255,7 @@ export class QuotationsService {
             validUntil,
             currency: pre.settings?.currency ?? 'USD',
             notes: headerJson.notes ?? null,
+            ...(headerJson.fileProblems ? { fileProblems: headerJson.fileProblems } : {}),
           },
           freight: defaultFreight as unknown as object,
           subtotal: computed.pricedQuote.subtotal,
@@ -480,7 +482,7 @@ export class QuotationsService {
       incrementRowVersion: boolean;
     },
   ) {
-    const hdr = (params.version.header ?? {}) as { shipTo?: string | null; requestedDate?: string | null };
+    const hdr = (params.version.header ?? {}) as { shipTo?: string | null; requestedDate?: string | null; fileProblems?: string[] };
     const freight = (params.version.freight ?? null) as FreightConfig | null;
     const live = params.live ?? (params.version.live_snapshot as LiveCommercialSnapshot | null);
 
@@ -507,7 +509,7 @@ export class QuotationsService {
     const computed = await this.pricing.priceAndEvaluate(tx, {
       tenantId: params.tenantId,
       customerId: params.quotation.customer_id,
-      header: { shipTo: hdr.shipTo ?? null, requestedDate: hdr.requestedDate ?? null },
+      header: { shipTo: hdr.shipTo ?? null, requestedDate: hdr.requestedDate ?? null, fileProblems: hdr.fileProblems },
       freight,
       live,
       lines: lineInputs,

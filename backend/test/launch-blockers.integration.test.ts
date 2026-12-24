@@ -1,10 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import crypto from 'node:crypto';
+import { getQueueToken } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import request from 'supertest';
 import { getConfig } from '../src/common/config.js';
 import { RedisIoAdapter } from '../src/modules/events/redis-io.adapter.js';
 import { LlmService } from '../src/modules/llm/llm.service.js';
 import { StorageService } from '../src/modules/storage/storage.service.js';
 import { FinalError } from '../src/modules/understanding/final-error.js';
+import { PipelineFailureService } from '../src/modules/understanding/pipeline-failure.service.js';
+import { QUEUES } from '../src/modules/understanding/pipeline.constants.js';
+import { SidecarClient } from '../src/modules/understanding/sidecar.client.js';
+import { QuotationsService } from '../src/modules/quotations/quotations.service.js';
+import { WorkspaceController } from '../src/modules/workspace/workspace.controller.js';
 import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
 import { type Stack, TENANT, startStack } from './harness.js';
 
@@ -133,6 +141,148 @@ describe('work that gave up', () => {
   });
 });
 
+describe('a failed job without a failed request', () => {
+  it('is run again, not thrown away', async () => {
+    const { rfq } = await s.quoteFor({ from: 'pat@harbor.test', subject: 'Notify', body: `${LINE}\nno ${Date.now()}` });
+    const rfqId = (rfq.rfq ?? rfq).id as string;
+    const queue = s.app.get<Queue>(getQueueToken(QUEUES.NOTIFY));
+    const spy = vi.spyOn(s.get(QuotationsService), 'runNotifyDraft').mockRejectedValue(new Error('no'));
+    const job = await queue.add('notify.draft', { tenantId: TENANT, entityId: rfqId, requestId: 'r' }, { attempts: 1, jobId: `again-${rfqId}` });
+    await until('the job to fail', () => job.isFailed());
+    spy.mockRestore();
+    await s.api('post', `/v1/admin/failed-jobs/${QUEUES.NOTIFY}/${encodeURIComponent(job.id!)}/retry`).expect(201);
+    await until('the job to finish', () => job.isCompleted());
+  });
+});
+
+describe('reading an email again after the model was away', () => {
+  type Classified = { requests: Array<Record<string, unknown> & { summary: string; attachmentIds: string[] }> };
+  /** The model is away for the first try, and then finds two requests in the email. */
+  const awayThenTwo = () => {
+    const llm = s.get(LlmService);
+    const run = llm.run.bind(llm);
+    let away = true;
+    llm.run = (async (task: string, input: never, opts: never) => {
+      if (task !== 'classify') return run(task as never, input, opts);
+      if (away) throw new FinalError('model away');
+      const res = (await run(task as never, input, opts)) as { output: Classified };
+      const first = res.output.requests[0]!;
+      res.output.requests = [
+        { ...first, summary: 'Job A' },
+        { ...first, summary: 'Job B', attachmentIds: [] },
+      ];
+      return res;
+    }) as never;
+    return { back: () => (away = false), restore: () => (llm.run = run as never) };
+  };
+  const rfqsOf = (subject: string) =>
+    tenancy.withTenant(TENANT, (tx) => tx.rfq.findMany({ where: { message: { subject } }, orderBy: { split_index: 'asc' } }));
+
+  it('finds every request in it, and keeps the quote it answers', async () => {
+    const { quote } = await s.quoteFor({ from: 'pat@harbor.test', subject: 'Before', body: `${LINE}\nref ${Date.now()}` });
+    const model = awayThenTwo();
+    try {
+      const subject = `Two jobs ${quote.quote_number}`;
+      await s.sendMail({ from: 'pat@harbor.test', subject, body: `Job A and Job B\n${LINE}` });
+      const failed = await until('the failed request', async () => (await rfqsOf(subject)).find((r) => r.status === 'failed'));
+      expect(failed.related_quote_id).toBe(quote.id);
+      model.back();
+      await s.api('post', `/v1/rfqs/${failed.id}/retry`).expect(201);
+      const both = await until('both requests', async () => {
+        const found = await rfqsOf(subject);
+        return found.length === 2 && found.every((r) => r.stage !== 'intake.receive') && found;
+      });
+      expect(both[0]!.id).toBe(failed.id);
+      expect(both.map((r) => r.related_quote_id)).toEqual([quote.id, quote.id]);
+      await until('both drafts', () =>
+        tenancy.withTenant(TENANT, async (tx) => (await tx.quotation.count({ where: { rfq_id: { in: both.map((r) => r.id) } } })) === 2),
+      );
+
+      // Reading one of them once more leaves the other alone.
+      await s.api('post', `/v1/admin/rfqs/${both[0]!.id}/replay`, { fromStage: 'understand.classify' }).expect(201);
+      await until('the first again', async () => {
+        const r = (await rfqsOf(subject))[0]!;
+        return !['intake.receive', 'understand.classify'].includes(r.stage);
+      });
+      expect(await rfqsOf(subject)).toHaveLength(2);
+    } finally {
+      model.restore();
+    }
+  });
+
+  it('keeps the customer a rep chose for an upload', async () => {
+    const customer = await tenancy.withTenant(TENANT, (tx) => tx.customer.findFirstOrThrow({ where: { name: 'Harbor Supply' } }));
+    const message = await tenancy.withTenant(TENANT, async (tx) => {
+      const mailbox = await tx.mailbox.findFirstOrThrow();
+      return tx.message.create({
+        data: { tenant_id: TENANT, mailbox_id: mailbox.id, channel: 'UPLOAD', sender_address: 'rep@acme.test', subject: 'Chosen', body_text: LINE, raw_key: 'none', received_at: new Date() },
+      });
+    });
+    await s.get(PipelineFailureService).handleFinalFailure(
+      { name: 'understand.classify', data: { tenantId: TENANT, entityId: message.id, presetCustomerId: customer.id }, attemptsMade: 1 },
+      new Error('away'),
+    );
+    expect((await rfqsOf('Chosen'))[0]).toMatchObject({ status: 'failed', customer_id: customer.id });
+  });
+});
+
+describe('a file that cannot be read', () => {
+  const locked = (name: string) => {
+    const sidecar = s.get(SidecarClient);
+    const parse = sidecar.parseAttachment.bind(sidecar);
+    return vi.spyOn(sidecar, 'parseAttachment').mockImplementation(async (p) => {
+      if (p.filename === name) throw new FinalError(`The attachment “${name}” is damaged, protected or too large to read.`);
+      return parse(p);
+    });
+  };
+
+  it('does not hold up what the email says, and the rep is told', async () => {
+    const spy = locked('locked.csv');
+    try {
+      const { version } = await s.quoteFor({
+        from: 'pat@harbor.test',
+        subject: 'Locked file',
+        body: '35 ea 1/2-13 hex nut 316 ss',
+        attachments: [{ name: 'locked.csv', content: 'x' }],
+      });
+      expect(version.lines).toHaveLength(1);
+      const told = version.exceptions.find((e: { code: string }) => e.code === 'FILE_NOT_READ');
+      expect(told?.message).toContain('locked.csv');
+      // Still there after a change to the quote.
+      const saved = await tenancy.withTenant(TENANT, (tx) => tx.quoteVersion.findUniqueOrThrow({ where: { id: version.id } }));
+      expect((saved.header as { fileProblems?: string[] }).fileProblems).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('fails the request when there is nothing else to read', async () => {
+    const spy = locked('only.csv');
+    try {
+      await s.sendMail({ from: 'pat@harbor.test', subject: 'Only a file', body: 'See attached', attachments: [{ name: 'only.csv', content: 'y' }] });
+      const failed = await until('the failure', async () => {
+        const r = await rfqFor('Only a file');
+        return r.status === 'failed' && r;
+      });
+      expect((await s.api('get', `/v1/rfqs/${failed.id}`).expect(200)).body.failureReason).toContain('only.csv');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('a part number and a change to it', () => {
+  it('goes to the rep', async () => {
+    const { version } = await s.quoteFor({
+      from: 'pat@harbor.test',
+      subject: 'Changed part',
+      body: 'See attached',
+      attachments: [{ name: 'c.csv', content: 'Qty,Part Number,Description\n5,HN-050-316,hex nut drilled\n6,HN-050-316,hex nut' }],
+    });
+    expect(version.lines.map((l: { catalog_item_id: string | null }) => l.catalog_item_id !== null)).toEqual([false, true]);
+  });
+});
+
 describe('limits', () => {
   it('stop guessing at the door, for the sender only', async () => {
     const server = s.app.getHttpServer();
@@ -176,6 +326,18 @@ describe('a buyer who writes while the model is down', () => {
 
     await tenancy.withTenant(TENANT, (tx) => tx.message.update({ where: { id: message.id }, data: { created_at: new Date(Date.now() - 5 * 60_000) } }));
     expect(await waiting()).toMatchObject([{ subject: 'Outage order', from: 'pat@harbor.test', text: expect.stringContaining(body) }]);
+
+    // Reps who see only their own requests do not see an answer to a quote here: it may be a colleague's.
+    const limited = { tenantId: TENANT, userId: crypto.randomUUID(), role: 'rep' } as never;
+    const list = async () => (await s.get(WorkspaceController).unreadMail(limited)).items.map((i) => i.subject);
+    await tenancy.withTenant(TENANT, (tx) => tx.tenantSettings.updateMany({ data: { rep_view_all: false } }));
+    expect(await list()).toEqual(['Outage order']);
+    await tenancy.withTenant(TENANT, (tx) => tx.message.update({ where: { id: message.id }, data: { in_reply_to: '<earlier@test>' } }));
+    expect(await list()).toEqual([]);
+    await tenancy.withTenant(TENANT, (tx) => tx.message.update({ where: { id: message.id }, data: { in_reply_to: null, body_text: `${body} as on Q-2026-000001` } }));
+    expect(await list()).toEqual([]);
+    await tenancy.withTenant(TENANT, (tx) => tx.message.update({ where: { id: message.id }, data: { body_text: body } }));
+    await tenancy.withTenant(TENANT, (tx) => tx.tenantSettings.updateMany({ data: { rep_view_all: true } }));
 
     down.mockRestore();
     await rfqFor('Outage order'); // the next attempt gets through by itself

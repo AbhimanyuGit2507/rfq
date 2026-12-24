@@ -23,7 +23,7 @@ services:
 
   api:
     <<: *backend
-    environment: { MODE: api, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', TRUST_PROXY_HOPS: '1', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
+    environment: { MODE: api, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', TRUST_PROXY_HOPS: '${TRUST_PROXY_HOPS:-1}', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
     depends_on:
       release: { condition: service_completed_successfully }
     restart: unless-stopped
@@ -62,6 +62,7 @@ services:
       dockerfile: infra/Dockerfile.web
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}
       STORAGE_ORIGIN: ${STORAGE_ORIGIN:?The address in S3_ENDPOINT, without a path}
       API_UPSTREAM: api:3001
     ports: ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443']

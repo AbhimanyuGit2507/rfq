@@ -87,7 +87,7 @@ export class QuotePricingService {
     params: {
       tenantId: string;
       customerId: string | null;
-      header: { shipTo: string | null; requestedDate: string | null };
+      header: { shipTo: string | null; requestedDate: string | null; fileProblems?: string[] };
       freight: FreightConfig | null;
       live: LiveCommercialSnapshot | null;
       lines: RecomputeLineInput[];
