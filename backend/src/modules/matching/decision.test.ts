@@ -74,3 +74,27 @@ describe('decideKnown', () => {
     });
   });
 });
+
+describe('wording that is the item\'s own', () => {
+  const c = (id: string, evidence: DecisionCandidate['evidence'] = []): DecisionCandidate => ({ catalogItemId: id, score: 1, stage: 'RETRIEVAL', conflicts: [], evidence });
+  const adds = { attribute: 'wording', state: 'item_adds' as const, requested: null, item: 'anchoring', reliability: 'low' as const };
+
+  it('matches the one item with exactly that wording', () => {
+    const d = decideFromSearch([c('b'), c('a')], new Set(), 'a');
+    expect(d).toMatchObject({ decision: 'matched', chosen: { catalogItemId: 'a' }, reason: 'The buyer wrote exactly what the item is called' });
+  });
+
+  it('asks when another item is a special version of it', () => {
+    expect(decideFromSearch([c('a'), c('b', [adds])], new Set(), 'a').decision).toBe('needs_choice');
+  });
+
+  it('asks when the review step has a doubt, or a size contradicts', () => {
+    expect(decideFromSearch([c('a')], new Set(['a']), 'a').decision).toBe('needs_choice');
+    const clash = c('a', [{ attribute: 'length', state: 'conflict', requested: '2', item: '3', reliability: 'high' }]);
+    expect(decideFromSearch([clash], new Set(), 'a').decision).toBe('no_match');
+  });
+
+  it('offers it first when it asks', () => {
+    expect(decideFromSearch([c('b', [adds]), c('a')], new Set(), 'a').alternatives[0]!.catalogItemId).toBe('a');
+  });
+});

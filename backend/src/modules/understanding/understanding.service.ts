@@ -24,6 +24,7 @@ import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { FinalError } from './final-error.js';
 import { SidecarClient } from './sidecar.client.js';
+import { groupHeading, sameRow } from './table-rows.js';
 import { splitText } from './text-chunks.js';
 
 const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
@@ -440,7 +441,12 @@ export class UnderstandingService {
 
     // 1. Extract tables deterministically after map_columns (ADR-009)
     for (const doc of state.parsedDocs) {
+      let heading = '';
+      let headingsOf: string[] = [];
       for (const tbl of doc.tables) {
+        // A list that runs on over the page stays under its last heading.
+        if (!sameRow(headingsOf, tbl.headers)) heading = '';
+        headingsOf = tbl.headers;
         const { output: colMap } = await this.llm.run<MapColumnsOutput>(
           'map_columns',
           { headers: tbl.headers, sampleRows: tbl.rows.slice(0, 8), attributeKeys },
@@ -463,6 +469,12 @@ export class UnderstandingService {
 
         for (let rIdx = 0; rIdx < tbl.rows.length; rIdx++) {
           const row = tbl.rows[rIdx]!;
+          if (sameRow(row, tbl.headers)) continue;
+          const newHeading = groupHeading(row, colMap);
+          if (newHeading !== null) {
+            heading = newHeading;
+            continue;
+          }
           const rowRef = tbl.rowRefs[rIdx] ?? tbl.ref;
           const cell = (col: number | null) => (col !== null ? (row[col] ?? '').trim() : '');
           const descRaw = cell(colMap.description);
@@ -482,6 +494,8 @@ export class UnderstandingService {
           const metric = /\bm\d/i.test([descRaw, ...Object.values(stated)].join(' '));
           const inDescription = ` ${descRaw.toLowerCase()} `;
           const description = [
+            // Under "Tees", a line that only says 8" x 6" is a tee.
+            words(descRaw).includes(words(heading)) ? '' : heading,
             descRaw,
             ...Object.entries(stated)
               .filter(([, v]) => !inDescription.includes(` ${v.toLowerCase()} `))

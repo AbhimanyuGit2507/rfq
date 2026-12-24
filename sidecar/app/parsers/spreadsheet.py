@@ -138,6 +138,9 @@ def _extract_table_from_rows(
         headers = [f"col_{i}" for i in range(max_cols)]
         data_start = 0
     else:
+        # Headings that are printed again further down score as well there. The items start at the first ones.
+        printed = [c.strip().lower() for c in norm_rows[best_idx]]
+        best_idx = next(i for i, r in enumerate(norm_rows) if [c.strip().lower() for c in r] == printed)
         header_row_index = best_idx
         headers = [c if c else f"col_{i}" for i, c in enumerate(norm_rows[best_idx])]
         data_start = best_idx + 1
