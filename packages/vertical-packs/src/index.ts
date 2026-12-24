@@ -106,6 +106,12 @@ function parseFractionOrDecimal(raw: string): Decimal | null {
   return null;
 }
 
+/** `8" x 6"` and `8 X 6` are the same two sizes. */
+function sizes(raw: string): string {
+  const parts = raw.split(/(?<=\d)\s*(?:"|in(?:ch(?:es)?)?\.?)?\s*x\s*(?=[\d.])/i);
+  return parts.length === 1 ? raw : parts.map((p, i) => (i > 0 ? p.replace(/^(\d+) +(?=\d+\/)/, '$1-') : p)).join(' x ');
+}
+
 export function normaliseLengthToBase(rawValueWithUnit: string, targetBaseUnit: string): number | string | null {
   const m = rawValueWithUnit.trim().match(/^(.+?)\s*(in|mm|cm|m|ft)$/i);
   if (!m) return rawValueWithUnit.trim();
@@ -174,7 +180,7 @@ export function loadVerticalPackFromFile(filePath: string): LoadedVerticalPack {
             // "1 1/2" inside a line is one size, written 1-1/2. At the very start it could as well be
             // a quantity of 1, so it is left as written and matches no size by itself.
             const size = m.index > 0 ? (gv ?? '').replace(/^(\d+) +(?=\d+\/)/, '$1-') : (gv ?? '');
-            val = val.replaceAll(`{${gk}}`, size);
+            val = val.replaceAll(`{${gk}}`, sizes(size));
           }
           const attrDef = parsed.attributes.find((a) => a.key === k);
           if (attrDef?.type === 'length') {

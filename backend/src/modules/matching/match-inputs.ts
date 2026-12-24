@@ -70,11 +70,15 @@ export function evidenceFor(
   unread: readonly string[] = [],
 ): Evidence[] {
   const evidence: Evidence[] = compareAttributes(pack.spec, requested, itemAttributes(item, pack));
-  const onItem = pack.unread(`${item.name} ${item.description ?? ''}`);
+  // Read apart, or a size that stands in both would be read once and left over once. Where the name gives
+  // numbers, those are the item's sizes: the same number somewhere in its description means something else.
+  const inName = pack.unread(item.name);
+  const isNumber = (w: string) => /^\d[\d./-]*$/.test(w);
+  const inDescription = pack.unread(item.description ?? '').filter((w) => !isNumber(w) || !inName.some(isNumber));
+  const onItem = [...inName, ...inDescription];
   const notOnItem = [...new Set(unread)].filter((w) => !onItem.includes(w));
   // A word in the name that we do not know can make it a special version. Box counts and codes do not,
   // and a description says much that is true of every item, so there only the known words count.
-  const inName = pack.unread(item.name);
   const added = [...new Set(onItem)].filter((w) => !unread.includes(w));
   const variants = added.filter((w) => pack.spec.variant_words.includes(w));
   const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && /^[a-z]{3,}$/.test(w));
@@ -90,7 +94,27 @@ export function evidenceFor(
   return evidence;
 }
 
-const wordsOf = (s: string) => s.normalize('NFKC').toLowerCase().split(/[\s,;]+/).filter(Boolean);
+/** The same thing written two ways: `12IN.`, `12"` and `12 inch`; `NO.42` and `#42`; `X1000` and `x 1000`. */
+const SPELLINGS: ReadonlyArray<[RegExp, string]> = [
+  [/(?:\bno\.?|\bnumber|#)\s*(?=\d)/g, ' # '],
+  [/(?<=\d)\s*(?:"|''|″|”|(?:inches|inch|in)\b\.?)/g, ' in '],
+  [/(?<=\d)\s*(?:'|′|’|(?:feet|foot|ft)\b\.?)/g, ' ft '],
+  [/(?<=\d)\s*(?:gallons?|gal)\b\.?/g, ' gal '],
+  [/(?<=\d)\s*(?:ounces?|oz)\b\.?/g, ' oz '],
+  [/(?<=\d)\s*(?:pounds?|lbs?)\b\.?/g, ' lb '],
+  [/(?<=\d)\s*(?:pieces?|pcs?)\b\.?/g, ' pc '],
+  [/(?<=\d)x(?=[\d\s])/g, ' x '],
+  [/(?<=\s)x(?=\d)/g, 'x '],
+  // 3/4" x 1/8" and 3/4 x 1/8 in
+  [/ in\s+x\s+(?=[\d./ -]*\d in )/g, ' x '],
+  [/\s*\/\s*/g, '/'],
+];
+
+function wordsOf(s: string): string[] {
+  const text = SPELLINGS.reduce((t, [from, to]) => t.replace(from, to), `${s} `.normalize('NFKC').toLowerCase());
+  // A point in front stays: .5 is not 5.
+  return text.split(/[\s,;]+/).map((w) => w.replace(/[.:]+$/, '')).filter(Boolean);
+}
 
 /** All of `some` are in `all`, a repeated word as often as it is repeated. */
 function holdsAll(all: readonly string[], some: readonly string[]): boolean {
@@ -104,17 +128,22 @@ function holdsAll(all: readonly string[], some: readonly string[]): boolean {
 
 /**
  * The item the line names word for word. None if another item has all those words too, because the buyer may
- * mean that one, or if the line is only a word or two or has no size.
+ * mean that one, or if the line is only a word or two, or gives no number although the item has one.
  */
 export function itemWithSameWording(
   line: Line,
-  items: ReadonlyArray<{ id: string; name: string; description?: string | null }>,
+  items: ReadonlyArray<{ id: string; name: string; description?: string | null; specs?: unknown; specs_overrides?: unknown }>,
 ): string | null {
-  const asked = wordsOf(line.description_raw || line.raw_text);
-  if (asked.length < 3 || !asked.some((w) => /\d/.test(w))) return null;
+  const text = line.description_raw || line.raw_text;
+  if (text.trim().split(/\s+/).length < 3) return null;
+  const asked = wordsOf(text);
   const all = items.filter((i) => holdsAll(wordsOf(i.name), asked) || holdsAll(wordsOf(i.description ?? ''), asked));
   const [only] = all;
   if (!only || all.length > 1) return null;
+  if (!/\d/.test(text)) {
+    const { _src, ...facts } = (only.specs ?? {}) as Record<string, unknown>;
+    if (/\d/.test(`${only.description ?? ''} ${Object.values({ ...facts, ...(only.specs_overrides as object) }).join(' ')}`)) return null;
+  }
   return [only.name, only.description ?? ''].some((t) => wordsOf(t).join(' ') === asked.join(' ')) ? only.id : null;
 }
 

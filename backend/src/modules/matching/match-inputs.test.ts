@@ -44,4 +44,24 @@ describe('itemWithSameWording', () => {
     expect(find('Tees 12" x 10" MJ')).toBeNull();
     expect(itemWithSameWording({ raw_text: items[0]!.name }, [items[0]!, { ...items[0]!, id: 'twin' }])).toBeNull();
   });
+
+  it('reads the same word written another way', () => {
+    const one = (name: string, asked: string) => itemWithSameWording({ raw_text: asked }, [{ id: 'x', name }, { id: 'y', name: 'Something else 4 in' }]);
+    expect(one('ROD SEWER NO.100D FLAT STL 3/4 X 1/8 IN 100 FT', 'Rod sewer # 100D flat stl 3/4" x 1/8 inch 100 feet')).toBe('x');
+    expect(one('SCREWDRIVER SET PHILLIPS AND SLOTTED, 8 PC.', 'SCREWDRIVER SET PHILLIPS AND SLOTTED 8 PC')).toBe('x');
+    expect(one('BARRIER TAPE 3 INCH X 1000 FT. 2 MIL', 'BARRIER TAPE 3 IN X1000 FT 2 MIL')).toBe('x');
+    expect(one('CHISEL COLD 1/2IN X 12 IN', 'CHISEL COLD 1/2 IN X 12IN')).toBe('x');
+    expect(one('CHISEL COLD 1/2 IN X 12 IN', 'CHISEL COLD 1/2 IN X 12 FT')).toBeNull();
+    expect(one('BUSHING BRASS 1 X 3/4 IN', 'BUSHING BRASS 3/4 X 1 IN')).toBeNull();
+    expect(one('BUSHING BRASS 1 1/2 IN', 'BUSHING BRASS 1/2 IN')).toBeNull();
+    expect(one('TUBE STEEL 1.5 IN', 'TUBE STEEL 15 IN')).toBeNull();
+  });
+
+  it('needs no number where the item has none either', () => {
+    const hats = [{ id: 'full', name: 'HAT SAFETY FULL BRIM' }, { id: 'cap', name: 'HAT SAFETY CAP STYLE' }];
+    expect(itemWithSameWording({ raw_text: 'Hat safety full brim' }, hats)).toBe('full');
+    expect(itemWithSameWording({ raw_text: 'Hat safety' }, hats)).toBeNull();
+    expect(itemWithSameWording({ raw_text: 'Hex cap screw' }, [{ id: 'x', name: 'HEX CAP SCREW', description: '3/8-16 x 1 grade 5' }])).toBeNull();
+    expect(itemWithSameWording({ raw_text: 'Hex cap screw' }, [{ id: 'x', name: 'Hex cap screw', specs: { nominal_size: '3/8', _src: {} } }])).toBeNull();
+  });
 });

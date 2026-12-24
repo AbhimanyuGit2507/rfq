@@ -47,6 +47,10 @@ function toCandidate(
   };
 }
 
+/** Lines searched in one transaction, and how many of those run side by side. */
+const SEARCH_LINES = 10;
+const SEARCHES_AT_ONCE = 4;
+
 /** Keeps one review request at a few thousand tokens. */
 const REVIEW_LINES = 4;
 const REVIEW_CANDIDATES = 10;
@@ -147,25 +151,24 @@ export class MatchingService {
       sameWording: string | null;
       unknownPartNumber: string | null;
     };
-    const pending: Pending[] = [];
+    const pending: Pending[] = rfq.lines.map((line) => ({
+      lineNo: line.line_no,
+      rawText: line.raw_text,
+      attrs: (line.attributes ?? {}) as Record<string, unknown>,
+      decided: null,
+      candidates: [],
+      rows: [],
+      tierUsed: null,
+      sameWording: null,
+      unknownPartNumber: null,
+    }));
 
-    await this.tenancy.withTenant(params.tenantId, async (tx) => {
-      for (const line of rfq.lines) {
-        const attrs = (line.attributes ?? {}) as Record<string, unknown>;
+    const findItems = async (tx: TenantTx, from: number) => {
+      for (const [k, line] of rfq.lines.slice(from, from + SEARCH_LINES).entries()) {
+        const entry = pending[from + k]!;
+        const attrs = entry.attrs;
         const unread = unreadWords(line, pack);
         const pnRaw = line.part_number_raw?.trim() ?? '';
-        const entry: Pending = {
-          lineNo: line.line_no,
-          rawText: line.raw_text,
-          attrs,
-          decided: null,
-          candidates: [],
-          rows: [],
-          tierUsed: null,
-          sameWording: null,
-          unknownPartNumber: null,
-        };
-        pending.push(entry);
 
         // Stage 1: the buyer named an item (their own part number, our SKU, the maker's number, a UPC)
         const exact: DecisionCandidate[] = [];
@@ -287,7 +290,16 @@ export class MatchingService {
           .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
       }
-    });
+    };
+    // A long list on a large catalog takes a while, so no one database transaction covers all of it.
+    const starts = Array.from({ length: Math.ceil(rfq.lines.length / SEARCH_LINES) }, (_, i) => i * SEARCH_LINES);
+    const worker = async () => {
+      for (let from = starts.shift(); from !== undefined; from = starts.shift()) {
+        const at = from;
+        await this.tenancy.withTenant(params.tenantId, (tx) => findItems(tx, at), { timeoutMs: 60_000 });
+      }
+    };
+    await Promise.all(Array.from({ length: SEARCHES_AT_ONCE }, worker));
 
     // Stage 4: the model orders the best of what search found and may raise doubts (§14.4). The best come
     // first, so an item that could be chosen is always among them.

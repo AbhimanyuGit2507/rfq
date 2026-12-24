@@ -314,3 +314,23 @@ def test_list_that_prints_its_column_headings_again_keeps_the_items_above():
     table = parse_csv(ID, text.encode())["tables"][0]
     assert table["headerRowIndex"] == 1
     assert ["1", "8 x 6 MJ", "5"] in table["rows"]
+
+
+def _csv_items(*rows: str) -> list[str]:
+    parsed = parse_csv("a", "\n".join(["Description,Qty,UOM", *rows]).encode())
+    return [r[0] for r in parsed["tables"][0]["rows"]]
+
+
+def test_an_item_that_starts_with_total_does_not_end_the_table():
+    assert _csv_items("Hex nut,4,EA", "Total station tripod,1,EA", "Flat washer,9,EA") == [
+        "Hex nut",
+        "Total station tripod",
+        "Flat washer",
+    ]
+
+
+def test_items_below_a_subtotal_are_kept():
+    assert _csv_items("Hex nut,4,EA", "Subtotal,4,", "Flat washer,9,EA", "Grand total:,13,", "Prices held for 30 days,,") == [
+        "Hex nut",
+        "Flat washer",
+    ]
