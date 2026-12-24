@@ -349,6 +349,33 @@ export function dummyDistributor(options: DistributorOptions = {}): Distributor 
   return { items, customers, priceLists, requests };
 }
 
+const UNIT_WORDS: Record<string, [one: string, many: string]> = {
+  ea: ['pc', 'pcs'], ft: ['foot', 'feet'], pr: ['pair', 'pairs'], bx: ['box', 'boxes'], roll: ['roll', 'rolls'], dz: ['dozen', 'dozen'],
+};
+
+/** The same request the way people write one: in sentences, as a numbered list, as a table, or below a forwarded email. */
+export function asEmail(r: DistributorRequest, k: number): string {
+  const [first] = r.from.split('@');
+  const name = first!.charAt(0).toUpperCase() + first!.slice(1);
+  const company = r.from.split('@')[1]!.replace('.test', '').split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  const amount = (l: RequestLine) => `${l.qty.toLocaleString('en-US')} ${UNIT_WORDS[l.unit]![l.qty === 1 ? 0 : 1]}`;
+  const signed = `\n\nThanks,\n${name}\n${company}\n1200 Industrial Pkwy, Suite 14\nPh 555-0142 ext 12`;
+  switch (k % 4) {
+    case 0: {
+      const [head, ...rest] = r.lines;
+      const last = rest.pop();
+      const middle = rest.map((l) => ` We also need ${amount(l)} of ${l.text}.`).join('');
+      return `Hi,\n\nCan you give me a price on ${amount(head!)} of ${head!.text}?${middle}${last ? ` And ${amount(last)} of ${last.text}, if you have them.` : ''} We need everything by the 15th, job 4471.${signed}`;
+    }
+    case 1:
+      return `Good morning,\n\nPlease quote price and lead time:\n\n${r.lines.map((l, i) => `${i + 1}) ${l.text} - ${amount(l)}`).join('\n')}\n\nPO will follow.${signed}`;
+    case 2:
+      return `Need pricing on the below.\n\nItem\tDescription\tQty\tUnit\n${r.lines.map((l, i) => `${i + 1}\t${l.text}\t${l.qty}\t${UNIT_WORDS[l.unit]![0]}`).join('\n')}${signed}`;
+    default:
+      return `See below, can you help us out?${signed}\n\n-----Original Message-----\nFrom: Shop floor\nSent: Monday 7:42 AM\nSubject: stock is low\n\nwe are out of these\n${r.lines.map((l) => `${l.text}  x ${amount(l)}`).join('\n')}\n`;
+  }
+}
+
 /**
  * What a customer pays for one of the item's own units: the narrowest rule for the item, then the highest quantity
  * that was reached. Worked out here on its own, to hold an ERP's and the app's answers against.

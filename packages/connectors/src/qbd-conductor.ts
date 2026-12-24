@@ -301,13 +301,8 @@ export class QbdConductorConnector implements ErpConnector {
       yield { rules, nextCursor: null };
       return;
     }
-    // This list has no pages. A `limit` would cut it off without saying so, so none is sent.
-    const res = await this.client.get<{ data?: QbPriceLevel[] }>(ctx, 'price-levels', { status: 'all' });
-    if (!Array.isArray(res.data)) {
-      throw new ErpConnectorError('RETRYABLE', 'CONDUCTOR_BAD_RESPONSE', 'QuickBooks price levels came back without data');
-    }
     const rules: PriceRulePage['rules'] = [];
-    for (const l of res.data) {
+    for (const l of await this.whole<QbPriceLevel>(ctx, 'price-levels')) {
       if (!l.isActive) continue;
       if (l.priceLevelType === 'fixed_percentage') {
         if (l.fixedPercentage !== null) rules.push(rule({ level: l.name, pct: l.fixedPercentage }));
@@ -582,12 +577,19 @@ export class QbdConductorConnector implements ErpConnector {
     }
   }
 
+  /** A list that has no pages. A `limit` would cut it off without saying so, so none is sent. */
+  private async whole<T>(ctx: ConnCtx, path: string): Promise<T[]> {
+    const res = await this.client.get<{ data?: T[] }>(ctx, path, { status: 'all' });
+    if (!Array.isArray(res.data)) throw new ErpConnectorError('RETRYABLE', 'CONDUCTOR_BAD_RESPONSE', `QuickBooks list ${path} came back without data`);
+    return res.data;
+  }
+
   /** The item's units, base unit first, or null when the item has no unit set in QuickBooks. */
   private async unitsOf(ctx: ConnCtx, it: QbItem): Promise<ErpUnit[] | null> {
     const setName = it.unitOfMeasureSet?.fullName;
     if (!setName) return null;
     if (!this.uomSets) {
-      const sets = await this.client.listAll<QbUomSet>(ctx, 'unit-of-measure-sets', { status: 'all' });
+      const sets = await this.whole<QbUomSet>(ctx, 'unit-of-measure-sets');
       this.uomSets = new Map(sets.map((s) => [s.name.toLowerCase(), toErpUnits(s)]));
     }
     const units = this.uomSets.get(setName.toLowerCase());
