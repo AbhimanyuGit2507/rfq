@@ -115,7 +115,8 @@ export class BuyerLinksController {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: route.tenant_id } });
       const branding = (settings?.branding ?? {}) as Record<string, string | undefined>;
       const rfq = q.rfq_id ? await tx.rfq.findUnique({ where: { id: q.rfq_id }, select: { owner_user_id: true } }) : null;
-      const repId = q.owner_user_id ?? rfq?.owner_user_id;
+      // With no owner, the contact is whoever finished the quote.
+      const repId = q.owner_user_id ?? rfq?.owner_user_id ?? v.submitted_by;
       const rep = repId ? await tx.user.findUnique({ where: { id: repId }, select: { name: true, email: true } }) : null;
       const tenantRow = await tx.$queryRaw<Array<{ name: string }>>`
         SELECT name FROM platform.tenants WHERE id = ${route.tenant_id}::uuid
@@ -198,7 +199,7 @@ export class BuyerLinksController {
         where: {
           tenant_id_quotation_id_version: { tenant_id: route.tenant_id, quotation_id: link.quotation_id, version: link.version },
         },
-        select: { header: true },
+        select: { header: true, submitted_by: true },
       });
       const validUntil = ((version?.header ?? {}) as Record<string, string | null>).validUntil;
       // The day named is still good, whatever the buyer's time zone.
@@ -239,7 +240,7 @@ export class BuyerLinksController {
       await tx.notification.create({
         data: {
           tenant_id: route.tenant_id,
-          user_id: q.owner_user_id ?? rfq?.owner_user_id ?? null,
+          user_id: q.owner_user_id ?? rfq?.owner_user_id ?? version?.submitted_by ?? null,
           kind: body.action === 'accept' ? 'buyer.accepted' : 'buyer.question',
           payload: {
             quotationId: link.quotation_id,

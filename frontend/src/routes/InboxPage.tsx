@@ -210,16 +210,16 @@ export function InboxPage() {
                       </span>
                     </span>
                     <span
-                      className={`col-start-2 truncate text-sm md:col-start-auto ${
+                      className={`col-start-2 row-start-2 truncate text-sm md:col-start-auto md:row-start-auto ${
                         step?.state === 'open' ? 'font-semibold' : step?.state === 'manager' ? 'text-red-700' : 'text-slate-600'
                       }`}
                     >
                       {step ? step.text : row.intent === 'NEW_RFQ' ? 'Reading…' : <StatusBadge value={row.intent} />}
                     </span>
-                    <span className="row-start-1 text-right font-semibold tabular-nums md:row-start-auto">
+                    <span className="col-start-3 row-start-1 text-right font-semibold tabular-nums md:col-start-auto md:row-start-auto">
                       {row.quotationId ? formatMoney(row.total) : ''}
                     </span>
-                    <span className="col-start-3 text-right text-xs text-slate-500 tabular-nums md:col-start-auto">
+                    <span className="col-start-3 row-start-2 text-right text-xs text-slate-500 tabular-nums md:col-start-auto md:row-start-auto">
                       {formatRelativeAge(row.receivedAt)}
                     </span>
                   </Link>

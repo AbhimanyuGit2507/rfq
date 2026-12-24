@@ -12,10 +12,30 @@ import { AuthService } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
+const text = z.string().trim().max(2000).nullable().optional();
+/** What buyers see of the distributor, on the quote PDF and the buyer's page. */
+const BrandingSchema = z.object({
+  companyName: text,
+  address: text,
+  phone: text,
+  email: text,
+  footerNote: text,
+  termsText: text,
+  primaryColor: text,
+  accentColor: text,
+  // A small picture kept with the settings; larger files do not fit a request.
+  logoDataUrl: z
+    .string()
+    .max(80_000, 'The logo is too large')
+    .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/, 'The logo has to be a PNG or JPEG picture')
+    .nullable()
+    .optional(),
+});
+
 const PatchSettingsSchema = z.object({
   verticalPack: z.string().optional(),
   regionPack: z.enum(['us', 'ca', 'uk']).optional(),
-  branding: z.record(z.string(), z.unknown()).optional(),
+  branding: BrandingSchema.optional(),
   quoteValidityDays: z.number().int().min(1).max(365).optional(),
   defaultFreight: z.record(z.string(), z.unknown()).nullable().optional(),
   repViewAll: z.boolean().optional(),
@@ -74,6 +94,36 @@ export class SettingsController {
   async getSettings(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       return tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
+    });
+  }
+
+  /** Which of the first steps are done, worked out from what is there, so nothing has to be ticked by hand. */
+  @Get('settings/setup')
+  @RequirePermission('admin:users')
+  async setupStatus(@CurrentSession() session: AuthenticatedSession) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const [settings, items, customers, mailboxes, users, requests, approved, floor] = await Promise.all([
+        tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } }),
+        tx.catalogItem.count(),
+        tx.customer.count(),
+        tx.mailbox.count(),
+        tx.user.count({ where: { status: { not: 'disabled' } } }),
+        tx.rfq.count(),
+        tx.quoteVersion.count({ where: { approved_at: { not: null } } }),
+        tx.threshold.count({ where: { key: 'margin.floor' } }),
+      ]);
+      const branding = (settings?.branding ?? {}) as Record<string, string | null>;
+      const steps = [
+        { id: 'company', label: 'Add your company name and address', to: '/settings', done: Boolean(branding.address) },
+        { id: 'catalog', label: 'Bring in your items', to: '/catalog', done: items > 0 },
+        { id: 'customers', label: 'Bring in your customers', to: '/customers', done: customers > 0 },
+        { id: 'email', label: 'Create the address buyer emails are forwarded to', to: '/settings', done: mailboxes > 0 },
+        { id: 'margin', label: 'Set the lowest margin a rep may quote', to: '/settings', done: floor > 0 },
+        { id: 'team', label: 'Invite the people who will quote', to: '/settings', done: users > 1 },
+        { id: 'request', label: 'Try one real request', to: '/inbox', done: requests > 0 },
+        { id: 'quote', label: 'Approve your first quote', to: '/inbox', done: approved > 0 },
+      ];
+      return { steps };
     });
   }
 

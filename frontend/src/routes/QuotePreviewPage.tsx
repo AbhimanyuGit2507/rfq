@@ -253,7 +253,7 @@ export function QuotePreviewPage() {
 
       <BuyerReplies quotationId={id!} />
 
-      <article className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-6 sm:p-9">
+      <article className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-9">
         <div className="mb-7 flex flex-wrap justify-between gap-6">
           <div>
             <div className="text-lg font-semibold">{version.header.customerName ?? 'Customer not chosen'}</div>
@@ -270,8 +270,8 @@ export function QuotePreviewPage() {
           <thead className="border-b-2 border-slate-800">
             <tr>
               <th className="py-2 pr-3 font-semibold">Item</th>
-              <th className="px-3 py-2 text-right font-semibold">Quantity</th>
-              <th className="px-3 py-2 text-right font-semibold">Unit price</th>
+              <th className="hidden px-3 py-2 text-right font-semibold sm:table-cell">Quantity</th>
+              <th className="hidden px-3 py-2 text-right font-semibold sm:table-cell">Unit price</th>
               <th className="py-2 pl-3 text-right font-semibold">Amount</th>
             </tr>
           </thead>
@@ -281,11 +281,14 @@ export function QuotePreviewPage() {
                 <td className="py-2.5 pr-3">
                   <div className="font-semibold">{l.sku_snapshot ?? 'Item not chosen'}</div>
                   <div className="text-slate-600">{l.description_snapshot}</div>
+                  <div className="tabular-nums sm:hidden">
+                    {formatQty(l.qty)} {l.uom.toUpperCase()} at {formatUnitPrice(l.unit_price)}
+                  </div>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell">
                   {formatQty(l.qty)} {l.uom.toUpperCase()}
                 </td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{formatUnitPrice(l.unit_price)}</td>
+                <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{formatUnitPrice(l.unit_price)}</td>
                 <td className="py-2.5 pl-3 text-right tabular-nums">{formatMoney(l.extended_price)}</td>
               </tr>
             ))}

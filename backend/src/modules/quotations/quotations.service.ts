@@ -1289,8 +1289,9 @@ export class QuotationsService {
     const rendered = await this.sidecar.renderQuotePdf({
       uploadUrl: putUrl,
       model: {
-        companyName: branding.companyName ?? data.tenantName,
+        companyName: branding.companyName || data.tenantName,
         companyAddress: branding.address ?? '',
+        logoUrl: branding.logoDataUrl ?? '',
         primaryColor: branding.primaryColor ?? '#0f172a',
         accentColor: branding.accentColor ?? '#2563eb',
         footerNote: branding.footerNote ?? 'Thank you for your business.',

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
 import { Bot, CheckCircle2, Copy, FileText, Send, Sparkles, Truck } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { EmptyState, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
