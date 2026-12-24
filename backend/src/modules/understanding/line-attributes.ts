@@ -86,7 +86,12 @@ export function mergeAttributes(
   pack: LoadedVerticalPack,
   packed: Record<string, unknown>,
   stated: Record<string, unknown>,
+  /** The line itself, when the model read these from it. */
+  text = '',
 ): Record<string, unknown> {
+  // Every word is accounted for, so a word of the line under one more name ("drive: socket") is no new fact.
+  const words = text && pack.unread(text).length === 0 ? new Set(text.toLowerCase().split(/[^a-z0-9]+/)) : null;
+  const repeats = (value: string) => words !== null && value.toLowerCase().split(/[^a-z0-9]+/).every((w) => words.has(w));
   const out: Record<string, unknown> = {};
   const ambiguous = Array.isArray(packed._ambiguous) ? packed._ambiguous : [];
   for (const [key, raw] of Object.entries(stated)) {
@@ -104,7 +109,7 @@ export function mergeAttributes(
     }
     const def = pack.spec.attributes.find((a) => a.key === key);
     if (!def) continue;
-    if (saysNothingNew(pack, def, value, packed)) continue;
+    if (saysNothingNew(pack, def, value, packed) || (def.type === 'enum' && repeats(value))) continue;
     const read = readStated(pack, def, value, { ...stated, ...packed });
     if (read !== undefined) out[key] = read;
   }

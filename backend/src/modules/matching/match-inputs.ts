@@ -27,9 +27,12 @@ type Line = {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** The place of a line in a list, "3)" or "Item 3:" or a first column, says nothing about the item. */
+const withoutListNumber = (text: string) => text.replace(/^\s*(?:(?:item|line)\s*#?\s*)?\(?\d{1,3}\s*(?:[).:](?=\s)|[|\t])\s*(?=\S)/i, '');
+
 /** The line without its quantity, so "316 ea hex nut" does not read as a 316 stainless nut. */
 export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
-  const text = line.raw_text;
+  const text = withoutListNumber(line.raw_text);
   const qty = Number(String(line.qty ?? '').replaceAll(',', ''));
   const known = line.qty != null && Number.isFinite(qty) && qty > 0;
   const units = [...Object.keys(pack.spec.uom_synonyms), 'pcs', 'pc', 'pieces', 'piece', 'ea', 'each', ...(line.uom_raw ? [line.uom_raw.trim().toLowerCase()] : [])]
@@ -40,9 +43,9 @@ export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
   const isQty = (raw: string) => Number(raw.replaceAll(',', '')) === qty;
   const NUMBER = '(\\d[\\d,]*(?:\\.\\d+)?)';
   const forms = [
-    new RegExp(`^\\W*${NUMBER}\\s*(?:${units})\\b\\.?`, 'i'),
+    new RegExp(`^\\W*${NUMBER}[\\s|]*(?:${units})\\b\\.?`, 'i'),
     new RegExp(`\\b(?:qty|quantity)\\W{0,3}${NUMBER}(?:\\s*(?:${units})\\b)?`, 'i'),
-    new RegExp(`(?<![\\w./-])${NUMBER}\\s*(?:${units})\\b\\.?`, 'i'),
+    new RegExp(`(?<![\\w./-])${NUMBER}[\\s|]*(?:${units})\\b\\.?`, 'i'),
     new RegExp(`^\\W*${NUMBER}(?=[\\s)]|$)`),
   ];
   // Without a known quantity, only a number with a unit right at the start is certain to be one.
@@ -62,6 +65,15 @@ export function typedNumbers(line: Line, pack: LoadedVerticalPack): string[] {
   const words = text.split(/[\s,;:|()[\]"“”]+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ''));
   const mixed = words.filter((w) => /[a-z]/i.test(w) && /\d/.test(w) && pack.unread(w).length > 0);
   return [...new Set([text, ...mixed])].filter((w) => /\d/.test(w) && normId(w).length >= 5).slice(0, 20);
+}
+
+const RETIRED = /\b(?:do not (?:use|sell|order)|don'?t use|dnu|obsolete|discontinued|superseded|replaced (?:by|with)|use \S+ instead)\b|\*\s*disc?\s*\*/i;
+/** "Do not use with oxygen" is a warning about using it. */
+const WARNING = /\bdo not use (?:with|near|on|in|for|above|below|if|when|after|until)\b/gi;
+
+/** Whether the company's own record says that this item is no longer to be used, though it is still switched on. */
+export function isRetired(item: { name: string }): boolean {
+  return RETIRED.test(item.name.replace(WARNING, ''));
 }
 
 /** Words of the line that say something about the item which nobody has checked. */
@@ -93,6 +105,11 @@ export function evidenceFor(
   const added = [...new Set(onItem)].filter((w) => !unread.includes(w));
   const variants = added.filter((w) => pack.spec.variant_words.includes(w));
   const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && /^[a-z]{3,}$/.test(w));
+  // The item has every word the buyer wrote, and no size or count that the buyer left out. A number alone is on many.
+  const shared = [...new Set(unread)];
+  if (shared.some((w) => /^[a-z]{3,}$/.test(w)) && notOnItem.length === 0 && inName.filter(isNumber).every((w) => shared.includes(w))) {
+    evidence.push({ attribute: 'wording', state: 'match', requested: shared.join(', '), item: shared.join(', '), reliability: 'high' });
+  }
   if (notOnItem.length > 0) {
     evidence.push({ attribute: 'wording', state: 'buyer_adds', requested: notOnItem.join(', '), item: null, reliability: 'high' });
   }
@@ -145,7 +162,7 @@ export function itemWithSameWording(
   line: Line,
   items: ReadonlyArray<{ id: string; name: string; description?: string | null; specs?: unknown; specs_overrides?: unknown }>,
 ): string | null {
-  const text = line.description_raw || line.raw_text;
+  const text = withoutListNumber(line.description_raw || line.raw_text);
   if (text.trim().split(/\s+/).length < 3) return null;
   const asked = wordsOf(text);
   const all = items.filter((i) => holdsAll(wordsOf(i.name), asked) || holdsAll(wordsOf(i.description ?? ''), asked));
@@ -189,7 +206,7 @@ export function aliasKey(
   line: { description_raw?: string | null; raw_text: string; qty?: unknown },
   pack: LoadedVerticalPack,
 ): string {
-  let text = line.description_raw?.trim() || line.raw_text;
+  let text = withoutListNumber(line.description_raw?.trim() || line.raw_text);
   const lead = text.match(/^\s*(\d[\d,]*(?:\.\d+)?)\s+(?:([a-z]{1,5})\.?\s+)?/i);
   if (lead && line.qty != null && Number(lead[1]!.replaceAll(',', '')) === Number(String(line.qty))) {
     const unit = lead[2]?.toLowerCase();

@@ -30,3 +30,16 @@ describe('attributes the model read are understood however they are written', ()
     expect(read({ colour: 'red', thread_pitch: 'UNC', length: 'long' })).toEqual({});
   });
 });
+
+describe('what the model adds to a line the pack has read in full', () => {
+  const merged = (text: string, stated: Record<string, unknown>) => mergeAttributes(pack, pack.extract(text), stated, text);
+
+  it('is no new fact when it only repeats a word of the line', () => {
+    expect(merged('M10 x 100 button head socket cap screw A2 stainless', { drive: 'socket' })).not.toHaveProperty('drive');
+  });
+
+  it('stays when the pack did not understand the word, or the line does not have it', () => {
+    expect(merged('1/4-20 x 1 pan head machine screw 316 ss quadrex', { drive: 'quadrex' })).toHaveProperty('drive', 'quadrex');
+    expect(merged('1/4-20 x 1 pan head machine screw 316 ss', { drive: 'tri-wing' })).toHaveProperty('drive', 'tri-wing');
+  });
+});

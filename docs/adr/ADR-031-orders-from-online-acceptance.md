@@ -14,6 +14,9 @@ quote cancels its unwritten acceptance order.
 
 An accepted quote is written from the quote's own lines, so it matches what the buyer saw.
 
+The buyer can give a PO number with the acceptance. It goes on the order, in its confirmation and into the ERP, so it
+is held to the 25 characters QuickBooks has room for.
+
 ## Consequences
 
 A buyer who accepts and later orders something extra against the same quote needs the extra entered in the ERP by hand.

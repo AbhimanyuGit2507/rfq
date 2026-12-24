@@ -1,13 +1,15 @@
 import fs from 'node:fs';
 import { asEmail, dummyDistributor } from '@cd/eval';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { LlmService } from '../src/modules/llm/llm.service.js';
 import { type Stack, startStack } from './harness.js';
 
 /**
  * The matching half of odoo-distributor.integration.test.ts, which needs no ERP and so runs every time.
  *
  * ACCURACY_PROVIDER=groq (and ACCURACY_API_KEY) sends the requests as people write them, in sentences and tables, for a
- * real model to read. The built-in stand-in for the model only reads plain lists.
+ * real model to read. The built-in stand-in for the model only reads plain lists. The model is not asked to review the
+ * suggestions: that takes most of the calls and cannot choose an item.
  */
 const provider = process.env.ACCURACY_PROVIDER;
 const d = dummyDistributor({ requests: 60 });
@@ -19,6 +21,14 @@ beforeAll(async () => {
   stack = await startStack(
     provider ? { LLM_PRIMARY_PROVIDER: provider, LLM_PRIMARY_API_KEY: process.env.ACCURACY_API_KEY ?? '', LLM_PRIMARY_MODEL: process.env.ACCURACY_MODEL ?? '' } : {},
   );
+  const llm = stack.get<LlmService>(LlmService);
+  const run = llm.run.bind(llm);
+  if (provider) {
+    llm.run = (async (...args: Parameters<typeof run>) => {
+      if (args[0] === 'rerank') throw new Error('Left out of this test');
+      return run(...args);
+    }) as typeof llm.run;
+  }
   await stack.importCatalog(
     [
       'sku,name,category,base_uom,uom_2,factor_2,list_price,standard_cost',
@@ -49,14 +59,16 @@ it.skipIf(provider)('finds the right one of 5,000 items, or asks', async () => {
     });
   }
   expect(wrong).toEqual([]);
-  // Of 292 lines that name one item. The rest leave out a grade, or use a word the item list does not have.
-  expect(asked.length, asked.join('\n')).toBeLessThanOrEqual(19);
+  // Of 292 lines that name one item. The rest leave out the class of a stainless screw, or share only a number or "cap".
+  expect(asked.length, asked.join('\n')).toBeLessThanOrEqual(7);
 }, 200_000);
 
 it.runIf(provider)('reads every line of an email the way people write them', async () => {
   const count = { lines: 0, right: 0, openRightly: 0, asked: 0 };
   const wrong: unknown[] = [];
-  for (const [k, r] of d.requests.slice(0, Number(process.env.ACCURACY_REQUESTS ?? 20)).entries()) {
+  const from = Number(process.env.ACCURACY_FROM ?? 0);
+  for (const k of Array.from({ length: Number(process.env.ACCURACY_REQUESTS ?? 20) }, (_, i) => from + i)) {
+    const r = d.requests[k]!;
     const { version } = await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject: `RFQ ${k}`, body: asEmail(r, k) }, 900_000);
     const before = wrong.length;
     const open: unknown[] = [];

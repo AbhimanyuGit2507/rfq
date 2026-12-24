@@ -16,7 +16,7 @@ import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, offerRemembered, openQuestions } from './decision.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, typedNumbers, withMaker, withoutQuantity } from './match-inputs.js';
+import { aliasKey, changesTheItem, evidenceFor, isRetired, itemWithSameWording, unreadWords, typedNumbers, withMaker, withoutQuantity } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
@@ -45,6 +45,7 @@ function toCandidate(
     ...(tier !== undefined ? { tier } : {}),
     sku: item.sku,
     name: item.name,
+    ...(isRetired(item) ? { retired: true } : {}),
     evidence,
     conflicts: evidence
       .filter((e) => e.state === 'conflict')
@@ -270,7 +271,8 @@ export class MatchingService {
             });
             items.push(...byMaker.filter((i) => withMaker.names(pnRaw, i)).slice(0, 5));
           }
-          exact.push(...items.map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
+          const live = items.filter((i) => !isRetired(i));
+          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
           const changes = exact.length === 1 ? changesTheItem(exact[0]!.evidence, pack) : [];
           if (changes.length > 0) {
             entry.decided = {
@@ -362,8 +364,10 @@ export class MatchingService {
         // A part number we do not know may be for something else, whatever the words say.
         const named = itemWithSameWording(line, candidates);
         entry.sameWording = entry.unknownPartNumber ? null : named;
+        const wordsProveNothing = entry.unknownPartNumber !== null;
         entry.candidates = candidates
           .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
+          .map((c) => (wordsProveNothing ? { ...c, evidence: c.evidence.filter((e) => e.attribute !== 'wording' || e.state !== 'match') } : c))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
 
         // Nearly the wording this customer confirmed before. Two items for it settle nothing.

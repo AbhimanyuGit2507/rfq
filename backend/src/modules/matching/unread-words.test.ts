@@ -2,7 +2,7 @@ import { syntheticCatalogCsv } from '@cd/eval';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
 import { decideFromSearch, type DecisionCandidate } from './decision.js';
-import { changesTheItem, evidenceFor, unreadWords, withoutQuantity } from './match-inputs.js';
+import { aliasKey, changesTheItem, evidenceFor, isRetired, unreadWords, withoutQuantity } from './match-inputs.js';
 
 const pack = loadDefaultPack('fasteners');
 const synthetic = syntheticCatalogCsv()
@@ -36,6 +36,7 @@ function ask(rawText: string, qty: string | null, items = catalog) {
         score: 1,
         stage: 'RETRIEVAL',
         evidence,
+        retired: isRetired(i),
         conflicts: evidence.filter((e) => e.state === 'conflict').map((e) => ({ attribute: e.attribute, requested: e.requested ?? '', item: e.item ?? '' })),
       };
     }),
@@ -215,3 +216,92 @@ it('does not let a size repeated in the description hide that the name has anoth
   expect(wording).toMatchObject([{ state: 'buyer_adds', requested: '7' }]);
 });
 
+
+describe('the number a line has in a list', () => {
+  it.each([
+    ['1) ', '5/16-18 hex nut gr 5 zinc - 250 pcs', '250'],
+    ['2. ', '5/16-18 hex nut gr 5 zinc - 250 pcs', '250'],
+    ['(3) ', '250 pcs 5/16-18 hex nut gr 5 zinc', '250'],
+    ['Item 4: ', '250 pcs 5/16-18 hex nut gr 5 zinc', '250'],
+    ['5\t', '5/16-18 hex nut gr 5 zinc\t250\tpc', '250'],
+    ['6 | ', '5/16-18 hex nut gr 5 zinc | 250 | pc', '250'],
+    ['5) ', '5/16-18 hex nut gr 5 zinc - 5 pcs', '5'],
+  ])('is not part of what is asked for: %s%s', (number, text, qty) => {
+    const line = { raw_text: number + text, qty };
+    expect(unreadWords(line, pack)).toEqual([]);
+    expect(aliasKey(line, pack)).toBe(aliasKey({ raw_text: text, qty }, pack));
+  });
+
+  it.each(['3/8-16 hex nut', '1.5 in flat washer', '10-32 hex nut', '6 1/2-13 hex nut', '316 ss hex nut', '1.25 hex nut'])('is not a size or an amount: %s', (text) => {
+    expect(withoutQuantity({ raw_text: text }, pack)).toBe(text);
+  });
+});
+
+describe('an item that is no longer to be used', () => {
+  const nut = { sku: 'HN', name: 'Hex Nut 5/16-18 Grade 5 Zinc' };
+  it.each(['DO NOT USE - %', 'OBSOLETE %', '% (REPLACED BY HN)', '*DISC* %', '% - DISCONTINUED', 'DNU %', '% use HN instead', '% SUPERSEDED'])('is passed over for the live one: %s', (as) => {
+    const old = { sku: 'OLD', name: as.replace('%', nut.name) };
+    expect(ask('5/16-18 hex nut gr 5 zinc', null, [old, nut]).chosen?.sku).toBe('HN');
+    const alone = ask('5/16-18 hex nut gr 5 zinc', null, [old]);
+    expect(alone).toMatchObject({ decision: 'needs_choice', chosen: null, alternatives: [{ sku: 'OLD' }] });
+    expect(alone.reason).toContain('no longer to be used');
+  });
+
+  it.each(['Brake Disc 5/16', 'Sanding Disc 5 in 80 grit', 'Shut Off Valve Do Not Use With Oxygen', 'Replacement Blade'])('is not meant by %s', (name) => {
+    expect(isRetired({ name })).toBe(false);
+  });
+});
+
+describe('a kind of product the pack has no name for', () => {
+  const fittings = [
+    { sku: 'EL45', name: '1/4" 45 Degree Elbow Black Malleable Iron 150# NPT' },
+    { sku: 'EL90', name: '1/4 90 ELL BLK MI 150#' },
+    { sku: 'CAP', name: '1/4 CAP BLK MI 150#' },
+    { sku: 'EL45-4', name: '4" 45 Degree Elbow Black Malleable Iron 150# NPT' },
+    { sku: 'TEE-3', name: '3 TEE BLK MI 150#' },
+    { sku: 'UN', name: '1/4 UNION BLK MI 150#' },
+  ];
+  const wires = [
+    { sku: '12-WHI', name: 'THHN Stranded Copper Building Wire 12 AWG White 600V' },
+    { sku: '14-WHI', name: 'THHN Stranded Copper Building Wire 14 AWG White 600V' },
+    { sku: '12-RED', name: 'THHN Stranded Copper Building Wire 12 AWG Red 600V' },
+  ];
+
+  it.each([
+    ['1/4" 45 deg elbow black malleable 150#', 'EL45'],
+    ['1/4" 90 deg elbow black malleable 150#', 'EL90'],
+    ['4" 45 deg elbow black malleable 150#', 'EL45-4'],
+    ['3" tee black malleable 150#', 'TEE-3'],
+  ])('is found when every word is on one item only: %s', (text, sku) => {
+    expect(ask(text, null, fittings).chosen?.sku).toBe(sku);
+  });
+
+  it('is found by its words alone when they are many', () => {
+    expect(ask('12 AWG THHN stranded wire white', null, wires).chosen?.sku).toBe('12-WHI');
+  });
+
+  it.each([
+    ['1/4" black malleable 150#', fittings],
+    ['1/4" elbow black malleable 150#', fittings],
+    ['45 deg elbow black malleable 150#', [fittings[3]!]],
+    ['tee black malleable 150#', [fittings[4]!]],
+    ['1/4" cross black malleable 150#', fittings],
+    ['1/4" 45 deg street elbow black malleable 150#', fittings],
+    ['THHN stranded wire white', [wires[0]!]],
+    ['12 AWG THHN stranded wire', wires],
+    ['1/4" union brass', fittings],
+    // "Cap" stands in too many fastener names to tell anything apart.
+    ['1/4" cap black malleable 150#', fittings],
+  ])('is left to a person when the line leaves something out or adds to it: %s', (text, items) => {
+    expect(ask(text, null, items).chosen).toBeNull();
+  });
+
+  it('is not found by a number alone', () => {
+    const washers = [
+      { sku: 'ALLOY-6', name: 'Alloy Lock Washers, Plated Lock Washer, 6' },
+      { sku: 'REG-6', name: 'Lock Washers, Regular Lock Washer,6' },
+    ];
+    expect(ask('Lock Washer, 6', null, washers).chosen).toBeNull();
+    expect(ask('Lock Washer, 6', null, [washers[1]!]).chosen).toBeNull();
+  });
+});

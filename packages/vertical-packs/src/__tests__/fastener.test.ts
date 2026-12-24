@@ -32,6 +32,9 @@ const CASES: Array<[string, Record<string, unknown>]> = [
   ['3/4-10 heavy hex nut 2H', { diameter: 0.75, product: 'heavy_hex_nut', grade: 'grade_2h' }],
   ['grade 5 1/4-20 x 1 hex cap screw', { diameter: 0.25, length: 1, grade: 'grade_5', material: 'steel' }],
   ['A325 3/4-10 x 2-1/4 structural bolt HDG', { grade: 'a325', length: 2.25, finish: 'hot_dip_galvanized' }],
+  ['NIPPLE 2 X 6 BLK TBE', { diameter: 2, length: 6, finish: 'black' }],
+  ['NIPPLE 4 X 2-3/4 GALV TBE', { diameter: 4, length: 2.75 }],
+  ['4 X 2-3/4 GASKET', { diameter: undefined }],
   ['HB-050-13-200-304', { diameter: undefined, length: undefined }],
   ['SHCS-M12-175-50-316', { diameter: undefined, length: undefined }],
 ];

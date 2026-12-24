@@ -23,6 +23,12 @@ A finish the buyer left out does not hold up a match, unless the same thing also
 a "3/8 x 5 pipe nipple" is black, brass or stainless. An item with a word we do not know that may be short for one the
 buyer wrote ("nppl") counts as another that may fit.
 
+Words that no attribute covers ("45 degree elbow") count as one more fact when the item has every one of them and its
+name gives no number the buyer left out. A number alone is no such word: "lock washer, 6" stands under many headings. Four such words with a number among them are enough by themselves.
+
+An item whose name says that it is no longer to be used ("DO NOT USE", "OBSOLETE", "REPLACED BY") is never chosen, not
+even by its number, and does not hold up the item that replaced it. It is shown when nothing else fits.
+
 A part number counts wherever it stands in the line, also when the model did not mark it as one, as long as the catalog
 or the customer's list has it. It, or wording confirmed before, matches directly unless it contradicts the description. Then it goes to
 a person with both facts shown.

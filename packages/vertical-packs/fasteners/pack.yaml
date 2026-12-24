@@ -342,11 +342,12 @@ abbreviations:
   nip: nipple
   blk: black
   mall: malleable
+  mi: malleable
   cplg: coupling
   wht: white
 implied_words:
   nipple: [npt, pipe, both, ends, tbe]
-  elbow: [npt]
+  elbow: [npt, degree]
   tee: [npt]
   coupling: [npt]
   union: [npt]
