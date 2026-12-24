@@ -8,8 +8,8 @@ import { StatusBadge, useToast } from '../components/ui';
 import { formatMoney, formatPct } from '../lib/format';
 import { CustomerPicker } from './workbench/CustomerPicker';
 import {
-  BuyerQuestionDialog,
   CatalogDialog,
+  EmailTextDialog,
   HeaderDialog,
   ShortcutsDialog,
   SubstitutesDialog,
@@ -414,7 +414,7 @@ export function WorkbenchPage() {
                 <div className="text-xs text-slate-600 tabular-nums">
                   {open.length > 0 && 'so far, '}
                   {Number(version.freight_amount) > 0 && `with ${formatMoney(version.freight_amount)} freight, `}
-                  {formatPct(version.blended_margin)} margin
+                  {version.blended_margin == null ? 'margin not known' : `${formatPct(version.blended_margin)} margin`}
                 </div>
               </div>
               <div className="text-xs text-slate-600">
@@ -496,8 +496,9 @@ export function WorkbenchPage() {
         />
       )}
       {dialog?.kind === 'buyer' && (
-        <BuyerQuestionDialog
-          draft={dialog.draft}
+        <EmailTextDialog
+          title="Question for the buyer"
+          draft={{ to: rfq.message.sender_address, ...dialog.draft }}
           onClose={() => setDialog(null)}
           onCopy={() => {
             void navigator.clipboard.writeText(`${dialog.draft.subject}\n\n${dialog.draft.body}`);

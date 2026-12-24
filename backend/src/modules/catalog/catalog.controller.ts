@@ -52,6 +52,11 @@ export class CatalogController {
     return { items };
   }
 
+  @Get('check')
+  async check(@CurrentSession() session: AuthenticatedSession) {
+    return this.tenancy.withTenant(session.tenantId, (tx) => this.catalog.check(tx), { timeoutMs: 60_000 });
+  }
+
   @Get('items/:id')
   async getItem(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {

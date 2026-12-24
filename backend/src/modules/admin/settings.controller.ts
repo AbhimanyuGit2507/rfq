@@ -42,6 +42,7 @@ const PatchSettingsSchema = z.object({
   repViewAll: z.boolean().optional(),
   requireShipTo: z.boolean().optional(),
   requireDueDate: z.boolean().optional(),
+  weeklyEmail: z.boolean().optional(),
   featureFlags: z.record(z.string(), z.boolean()).optional(),
 });
 
@@ -148,6 +149,7 @@ export class SettingsController {
           ...(body.repViewAll !== undefined ? { rep_view_all: body.repViewAll } : {}),
           ...(body.requireShipTo !== undefined ? { require_ship_to: body.requireShipTo } : {}),
           ...(body.requireDueDate !== undefined ? { require_due_date: body.requireDueDate } : {}),
+          ...(body.weeklyEmail !== undefined ? { weekly_email: body.weeklyEmail } : {}),
           ...(body.featureFlags !== undefined ? { feature_flags: body.featureFlags as object } : {}),
           updated_at: new Date(),
         },

@@ -216,7 +216,7 @@ export function SettingsPage() {
             {mailboxes?.items.map((m) => (
               <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span>
-                  <strong>{m.display_address}</strong> → <code className="font-mono text-blue-700">{m.intake_address}</code>
+                  <strong>{m.display_address}</strong> goes to <code className="font-mono text-blue-700">{m.intake_address}</code>
                 </span>
                 <StatusBadge value={m.status} />
               </div>
@@ -230,6 +230,8 @@ export function SettingsPage() {
     </div>
   );
 }
+
+const running = (state: string | undefined) => (state === undefined ? '…' : state === 'ok' ? 'Running' : 'Not running');
 
 export function AdminPage() {
   const qc = useQueryClient();
@@ -267,9 +269,9 @@ export function AdminPage() {
 
       <div className="mx-auto max-w-6xl space-y-5 p-6 text-xs">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <StatCard label="Database" value={health?.db ?? '…'} tone={health?.db === 'ok' ? 'success' : 'default'} />
-          <StatCard label="Work queue" value={health?.redis ?? '…'} tone={health?.redis === 'ok' ? 'success' : 'default'} />
-          <StatCard label="Document reader" value={health?.sidecar ?? '…'} tone={health?.sidecar === 'ok' ? 'success' : 'default'} />
+          <StatCard label="Database" value={running(health?.db)} tone={health?.db === 'ok' ? 'success' : 'default'} />
+          <StatCard label="Work queue" value={running(health?.redis)} tone={health?.redis === 'ok' ? 'success' : 'default'} />
+          <StatCard label="Document reader" value={running(health?.sidecar)} tone={health?.sidecar === 'ok' ? 'success' : 'default'} />
         </div>
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">

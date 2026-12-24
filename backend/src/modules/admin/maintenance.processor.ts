@@ -4,6 +4,7 @@ import type { Queue } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
 import { PlatformService } from '../platform/platform.service.js';
+import { WeeklyService } from '../reports/weekly.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { ExportsService } from './exports.service.js';
@@ -16,6 +17,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly platform: PlatformService,
     private readonly storage: StorageService,
     private readonly exportsSvc: ExportsService,
+    private readonly weekly: WeeklyService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -33,6 +35,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     await this.deleteDueWorkspaces();
     for (const t of await this.platform.listActiveTenants()) {
       await this.attempt('export clean-up', t.id, () => this.exportsSvc.cleanUp(t.id));
+      await this.attempt('weekly results', t.id, () => this.weekly.runFor(t.id));
     }
   }
 

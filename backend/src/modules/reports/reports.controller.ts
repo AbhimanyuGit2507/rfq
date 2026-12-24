@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query, Res } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { ResultsService } from './results.service.js';
 import { ReplayService } from './replay.service.js';
 import type { Response } from 'express';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
@@ -39,6 +40,7 @@ export class ReportsController {
   constructor(
     private readonly tenancy: TenancyService,
     private readonly replays: ReplayService,
+    private readonly results: ResultsService,
   ) {}
 
   @Post('replay')
@@ -59,75 +61,23 @@ export class ReportsController {
     @CurrentSession() session: AuthenticatedSession,
     @Param('name') name: string,
     @Query('format') format?: string,
+    @Query('days') period?: string,
     @Res({ passthrough: true }) res?: Response,
   ) {
     const data = await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const [rfqs, quotations, versions, exceptions, meters, llmAgg] = await Promise.all([
-        tx.rfq.findMany({ select: { id: true, received_at: true, drafted_at: true, status: true } }),
-        tx.quotation.findMany({ select: { id: true, status: true, outcome: true, owner_user_id: true } }),
-        tx.quoteVersion.findMany({
-          where: { status: { in: ['approved', 'sent'] } },
-          select: {
-            total: true,
-            blended_margin: true,
-            sent_at: true,
-            approved_at: true,
-            created_at: true,
-            lines: { select: { match_stage: true } },
-          },
-        }),
-        tx.quoteException.findMany({ select: { code: true, severity: true } }),
-        tx.usageMeter.findMany({ orderBy: { period: 'desc' } }),
-        tx.$queryRaw<Array<{ calls: string; cost: string | null }>>`
+      const days = Number(period);
+      const from = Number.isInteger(days) && days > 0 && days <= 3650 ? new Date(Date.now() - days * 86_400_000) : null;
+      const [exceptions, meters, llmAgg] = [
+        await tx.quoteException.groupBy({ by: ['code'], _count: { _all: true }, ...(from ? { where: { created_at: { gte: from } } } : {}) }),
+        await tx.usageMeter.findMany({ orderBy: { period: 'desc' }, take: 120 }),
+        await tx.$queryRaw<Array<{ calls: string; cost: string | null }>>`
           SELECT count(*)::text AS calls, coalesce(sum(cost_usd), 0)::text AS cost FROM public.llm_calls
-        `,
-      ]);
-
-      const timeToDraftMins = rfqs
-        .filter((r) => r.drafted_at)
-        .map((r) => (r.drafted_at!.getTime() - r.received_at.getTime()) / 60_000)
-        .sort((a, b) => a - b);
-      const medianDraftMins =
-        timeToDraftMins.length > 0 ? timeToDraftMins[Math.floor(timeToDraftMins.length / 2)]! : 0;
-
-      const decided = quotations.filter((q) => q.outcome !== null);
-      const wonCount = decided.filter((q) => q.outcome === 'won').length;
-      const winRate = decided.length > 0 ? Number((wonCount / decided.length).toFixed(4)) : null;
-
-      const totalSentValue = versions.reduce((acc, v) => acc + Number(v.total ?? 0), 0);
-      const avgMargin =
-        versions.length > 0
-          ? Number(
-              (
-                versions.reduce((acc, v) => acc + Number(v.blended_margin ?? 0), 0) / versions.length
-              ).toFixed(4),
-            )
-          : 0;
-
-      const totalLines = versions.reduce((acc, v) => acc + v.lines.length, 0);
-      const nonManualLines = versions.reduce(
-        (acc, v) => acc + v.lines.filter((l) => l.match_stage !== 'MANUAL').length,
-        0,
-      );
-      // The share of lines the rep left as drafted. It is not accuracy: a wrong line nobody noticed counts too.
-      const untouchedLineShare = totalLines > 0 ? Number((nonManualLines / totalLines).toFixed(4)) : null;
-
-      const exceptionCounts: Record<string, number> = {};
-      for (const e of exceptions) {
-        exceptionCounts[e.code] = (exceptionCounts[e.code] ?? 0) + 1;
-      }
-
+          WHERE created_at >= ${from ?? new Date(0)}`,
+      ];
       return {
         report: name,
-        rfqCount: rfqs.length,
-        quoteCount: quotations.length,
-        approvedOrSentCount: versions.length,
-        medianTimeToDraftMins: Number(medianDraftMins.toFixed(2)),
-        winRate,
-        untouchedLineShare,
-        totalSentValue: totalSentValue.toFixed(2),
-        avgBlendedMargin: avgMargin,
-        exceptionCounts,
+        ...(await this.results.between(tx, from)),
+        exceptionCounts: Object.fromEntries(exceptions.map((e) => [e.code, e._count._all])),
         usageMeters: meters.map((m) => ({ period: m.period, metric: m.metric, value: m.value.toString() })),
         llmCalls: llmAgg[0]?.calls ?? '0',
         llmCostUsd: llmAgg[0]?.cost ?? '0',

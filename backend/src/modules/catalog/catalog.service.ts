@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { loadDefaultPack } from '@cd/vertical-packs';
+import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { sha256Hex } from '../../common/crypto.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -111,11 +112,11 @@ export class CatalogService {
     proposedMapping.erp_item_id = find(/erp.*id|item.*id/) ?? proposedMapping.sku;
     proposedMapping.mpn = find(/mpn|mfr.*part/);
     proposedMapping.upc = find(/upc|barcode/);
-    proposedMapping.name = find(/^name$|title|item.*name|desc/);
+    proposedMapping.name = find(/^(name|title|desc|description)$|item.*name/) ?? find(/title|desc/);
     proposedMapping.description = find(/description|long.*desc/) ?? proposedMapping.name;
     proposedMapping.category = find(/category|cat/);
     proposedMapping.brand = find(/brand|mfr|manufacturer/);
-    proposedMapping.base_uom = find(/base.*uom|uom|unit/);
+    proposedMapping.base_uom = find(/^(base.*uom|uom|u\/?m|units?( of measure)?)$/) ?? find(/uom|unit(?!.*(price|cost))/);
     proposedMapping.list_price = find(/list.*price|price/);
     proposedMapping.standard_cost = find(/cost|std.*cost/);
     proposedMapping.qty_available = find(/avail|qty.*avail|stock/);
@@ -142,6 +143,36 @@ export class CatalogService {
       headers,
       previewRows: rows.slice(1, 21),
       proposedMapping,
+    };
+  }
+
+  /** What in the item list would make matching or pricing worse, so it can be put right in the ERP. */
+  async check(tx: TenantTx) {
+    const [{ n: items }] = await tx.$queryRaw<[{ n: number }]>`SELECT count(*)::int AS n FROM public.catalog_items WHERE is_active`;
+    const twins = (key: 'mpn_norm' | 'name') => tx.$queryRaw<Array<{ total: number; text: string; skus: string[] }>>`
+      SELECT count(*) OVER ()::int AS total, min(${key === 'mpn_norm' ? Prisma.sql`mpn` : Prisma.sql`name`}) AS text,
+             (array_agg(sku ORDER BY sku))[1:5] AS skus
+      FROM public.catalog_items
+      WHERE is_active AND ${key === 'mpn_norm' ? Prisma.sql`mpn_norm <> ''` : Prisma.sql`name <> ''`}
+      GROUP BY ${key === 'mpn_norm' ? Prisma.sql`mpn_norm` : Prisma.sql`lower(name), base_uom`}
+      HAVING count(*) > 1 ORDER BY count(*) DESC, 2 LIMIT 10`;
+    const lacking = (where: Prisma.Sql) => tx.$queryRaw<Array<{ total: number; text: string; skus: string[] }>>`
+      SELECT count(*) OVER ()::int AS total, name AS text, ARRAY[sku] AS skus
+      FROM public.catalog_items WHERE is_active AND ${where} ORDER BY sku LIMIT 10`;
+    const found = {
+      same_part_number: await twins('mpn_norm'),
+      same_name: await twins('name'),
+      no_price: await lacking(Prisma.sql`coalesce(list_price, 0) <= 0`),
+      no_cost: await lacking(Prisma.sql`coalesce(standard_cost, 0) <= 0`),
+      nothing_read: await lacking(Prisma.sql`(specs - '_src') = '{}'::jsonb AND (specs_overrides) = '{}'::jsonb`),
+    };
+    return {
+      items,
+      checks: Object.entries(found).map(([kind, rows]) => ({
+        kind,
+        count: rows[0]?.total ?? 0,
+        examples: rows.map(({ text, skus }) => ({ text, skus })),
+      })),
     };
   }
 

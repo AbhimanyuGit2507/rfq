@@ -98,7 +98,7 @@ export class MockLlmProvider implements LlmProviderAdapter {
       out = { lines };
     } else if (sys.includes('TASK:extract_header')) {
       const body = String(payload.body ?? '');
-      const refMatch = body.match(/(?:RFQ|PO|Ref(?:erence)?)\s*#?\s*[:-]?\s*([A-Z0-9-]{3,20})/i);
+      const refMatch = body.match(/\b((?:RFQ|PO)-[A-Z0-9-]{1,20}|(?<=\b(?:RFQ|PO|Ref|Reference)\s*#?\s*:?\s*)(?!-)[A-Z0-9-]{3,20})/i);
       const quoteMatch = body.match(/\b(Q-\d{4}-\d{6})\b/);
       const shipMatch = body.match(/ship\s*to\s*:\s*(.+)/i);
       out = {

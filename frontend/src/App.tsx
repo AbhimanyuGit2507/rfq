@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppShell } from './components/AppShell';
 import { ToastProvider } from './components/ui';
@@ -40,10 +40,33 @@ const queryClient = new QueryClient({
 });
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { session, loading } = useAuth();
+  const { session, loading, unreachable, refetch } = useAuth();
   if (loading) return null;
+  if (unreachable) {
+    return (
+      <main className="mx-auto max-w-md p-8 text-center">
+        <h1 className="text-xl font-semibold">Counterdesk can’t be reached</h1>
+        <p className="mt-2 text-slate-600">Your work is saved. Check your connection, then try again.</p>
+        <button type="button" className="btn btn-primary mt-4" onClick={() => void refetch()}>
+          Try again
+        </button>
+      </main>
+    );
+  }
   if (!session) return <Navigate to="/login" replace />;
   return <>{children}</>;
+}
+
+function NotFound() {
+  return (
+    <div className="p-8">
+      <h1 className="text-xl font-semibold">There is no page at this address</h1>
+      <p className="mt-2 text-slate-600">The link may be old, or cut off when it was copied.</p>
+      <Link to="/today" className="btn btn-primary mt-4">
+        Go to Today
+      </Link>
+    </div>
+  );
 }
 
 export function App() {
@@ -86,6 +109,7 @@ export function App() {
                 <Route path="onboarding" element={<OnboardingPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="admin" element={<AdminPage />} />
+                <Route path="*" element={<NotFound />} />
               </Route>
             </Routes>
             </Suspense>

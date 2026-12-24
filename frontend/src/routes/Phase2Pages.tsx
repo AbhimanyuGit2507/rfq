@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { ClipboardCheck, Clock, Copy, Download, RefreshCw } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { EmptyState, PageHeader, SectionCard, StatCard, StatusBadge, useToast } from '../components/ui';
 import { formatMoney } from '../lib/format';
 import { useMail } from '../lib/mail';
-import { ReplayCard } from './ReplayCard';
+import { PastQuotesCard, ReplayCard } from './ReplayCard';
 
 export function OrdersPage() {
   const { data, isLoading } = useQuery({
@@ -18,6 +18,7 @@ export function OrdersPage() {
           buyer_po_number: string | null;
           header?: { source?: string; acceptedBy?: string | null };
           status: string;
+          customer: { name: string } | null;
           created_at: string;
           differences: Array<{ id: string; resolved_at: string | null; severity: string }>;
         }>;
@@ -49,6 +50,7 @@ export function OrdersPage() {
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
                   <th className="px-4 py-2.5">Order number</th>
+                  <th className="px-4 py-2.5">Customer</th>
                   <th className="px-4 py-2.5">Status</th>
                   <th className="px-4 py-2.5">Differences to settle</th>
                   <th className="px-4 py-2.5">Received</th>
@@ -60,9 +62,10 @@ export function OrdersPage() {
                   const openDiffs = o.differences.filter((d) => !d.resolved_at).length;
                   return (
                     <tr key={o.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-mono font-semibold text-slate-900">
-                        {o.header?.source === 'buyer_acceptance' ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}` : (o.buyer_po_number ?? o.id.slice(0, 8))}
+                      <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">
+                        {o.header?.source === 'buyer_acceptance' ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}` : (o.buyer_po_number ?? 'No PO number')}
                       </td>
+                      <td className="px-4 py-3">{o.customer?.name ?? 'Not chosen yet'}</td>
                       <td className="px-4 py-3">
                         <StatusBadge value={o.status} />
                       </td>
@@ -185,7 +188,7 @@ export function FollowupsPage() {
           {[
             ['', 'All'],
             ['scheduled', 'Scheduled'],
-            ['drafted', 'Drafted Ready'],
+            ['drafted', 'Ready to send'],
             ['sent', 'Sent'],
             ['cancelled', 'Cancelled'],
           ].map(([id, label]) => (
@@ -228,7 +231,7 @@ export function FollowupsPage() {
                       <span className="text-slate-600">{STOPPED[f.cancelled_reason] ?? 'Stopped'}</span>
                     )}
                     <Link to={`/quote/${f.quotation_id}/preview`} className="font-medium text-blue-600 hover:underline">
-                      Open Quote →
+                      Open the quote
                     </Link>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -297,8 +300,10 @@ export function FollowupsPage() {
 }
 
 export function ReportsPage() {
+  const [days, setDays] = useState('30');
   const { data } = useQuery({
-    queryKey: ['reports', 'executive'],
+    queryKey: ['reports', 'executive', days],
+    placeholderData: keepPreviousData,
     queryFn: () =>
       apiFetch<{
         rfqCount: number;
@@ -308,10 +313,10 @@ export function ReportsPage() {
         winRate: number | null;
         untouchedLineShare: number | null;
         totalSentValue: string;
-        avgBlendedMargin: number;
+        avgBlendedMargin: number | null;
         llmCalls: string;
         llmCostUsd: string;
-      }>('/v1/reports/executive'),
+      }>(`/v1/reports/executive?days=${days}`),
   });
 
   const { data: billing } = useQuery({
@@ -338,28 +343,35 @@ export function ReportsPage() {
     <div className="min-h-full">
       <PageHeader
         title="Reports"
-        
-        actions={
+        actions={<>
+          <select aria-label="Period" className="field w-auto" value={days} onChange={(e) => setDays(e.target.value)}>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 90 days</option>
+            <option value="365">Last 12 months</option>
+            <option value="0">Since the start</option>
+          </select>
           <a
-            href="/v1/reports/executive?format=csv"
+            href={`/v1/reports/executive?format=csv&days=${days}`}
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <Download className="h-3.5 w-3.5" /> Download CSV
           </a>
-        }
+        </>}
       />
 
       <div className="mx-auto max-w-6xl space-y-5 p-6">
         {data && (
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard label="Requests and quotes" value={`${data.rfqCount} in, ${data.quoteCount} quoted`} hint={`${data.approvedOrSentCount} approved or sent`} tone="accent" />
-            <StatCard label="Usual time to a draft" value={`${data.medianTimeToDraftMins} min`} hint="From email to drafted quote" />
+            <StatCard label="Usual time to a draft" value={Number(data.medianTimeToDraftMins) < 1 ? 'Under a minute' : `${data.medianTimeToDraftMins} min`} hint="From email to drafted quote" />
             <StatCard label="Lines nobody had to change" value={data.untouchedLineShare === null ? 'No lines yet' : `${Math.round(data.untouchedLineShare * 100)}%`} hint={data.winRate === null ? 'No quotes won or lost yet' : `${Math.round(data.winRate * 100)}% of decided quotes won`} />
-            <StatCard label="Approved and sent" value={formatMoney(data.totalSentValue)} hint={`Avg margin ${(data.avgBlendedMargin * 100).toFixed(1)}%`} />
+            <StatCard label="Approved and sent" value={formatMoney(data.totalSentValue)} hint={data.avgBlendedMargin === null ? 'Margin not known' : `${(data.avgBlendedMargin * 100).toFixed(1)}% margin on average`} />
           </div>
         )}
 
         <ReplayCard />
+        <PastQuotesCard />
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <SectionCard title="Plan">
@@ -378,9 +390,9 @@ export function ReportsPage() {
               </div>
               <div className="flex justify-between text-slate-500 tabular-nums">
                 <span>
-                  {billing?.usedUnitsThisMonth ?? 0} / {billing?.includedUnits ?? 300} units ({usagePct}%)
+                  {billing?.usedUnitsThisMonth ?? 0} of {billing?.includedUnits ?? 300} documents this month
                 </span>
-                <span>Overage: {billing?.overageUnits ?? 0}</span>
+                {Boolean(billing?.overageUnits) && <span>{billing!.overageUnits} over the plan</span>}
               </div>
               {data && (
                 <div className="border-t border-slate-100 pt-2 text-xs text-slate-500 tabular-nums">
@@ -395,7 +407,7 @@ export function ReportsPage() {
             title="ERP connection"
             action={
               <Link to="/settings" className="text-xs font-medium text-blue-600 hover:underline">
-                Configure →
+                Change
               </Link>
             }
           >
@@ -406,7 +418,7 @@ export function ReportsPage() {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-600">Status</span>
-                <span>{erpHealth?.ok ? 'Working' : 'Not reachable'}</span>
+                <span>{!erpHealth?.provider || erpHealth.provider === 'CSV' ? 'Files only' : erpHealth.ok ? 'Working' : 'Not reachable'}</span>
               </div>
               <div className="rounded-lg bg-slate-50 p-2.5 text-slate-600">{erpHealth?.message ?? 'Connected'}</div>
             </div>

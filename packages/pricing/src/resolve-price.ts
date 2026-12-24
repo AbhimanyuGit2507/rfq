@@ -198,7 +198,7 @@ export function resolvePrice(
       severity: 'warning',
       lineId: lineMeta.lineId,
       lineNo: lineMeta.lineNo,
-      message: `No unit cost available for SKU ${item.sku ?? item.catalogItemId}; margin unavailable`,
+      message: `No cost on file for ${item.sku ?? 'this item'}, so the margin is not known`,
     });
   }
 

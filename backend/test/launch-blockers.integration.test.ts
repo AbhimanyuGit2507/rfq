@@ -296,6 +296,10 @@ describe('limits', () => {
     await s.api('get', '/v1/rfqs').expect(200);
   });
 
+  it('do not sign out an office that opens many pages from one address', async () => {
+    for (let i = 0; i < 80; i++) await s.api('get', '/v1/auth/me').expect(200);
+  });
+
   it('stop the model once the workspace has used its calls for the day', async () => {
     await tenancy.withTenant(TENANT, (tx) =>
       tx.llmCall.createMany({

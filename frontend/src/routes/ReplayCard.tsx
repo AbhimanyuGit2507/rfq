@@ -1,24 +1,97 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
+import { ListImport } from '../components/ListImport';
 import { SectionCard, useToast } from '../components/ui';
 import { formatUnitPrice } from '../lib/format';
+
+interface Compared {
+  asked: string;
+  sentSku: string | null;
+  replaySku: string | null;
+  result: 'same' | 'different' | 'offered' | 'blank' | 'not_in_catalog';
+  sentPrice: string | null;
+  replayPrice: string | null;
+  priceDiffers: boolean;
+}
 
 interface ReplayQuote {
   quotationId: string;
   quoteNumber: string;
-  lines: Array<{
-    asked: string;
-    sentSku: string | null;
-    replaySku: string | null;
-    result: 'same' | 'different' | 'offered' | 'blank';
-    sentPrice: string;
-    replayPrice: string | null;
-    priceDiffers: boolean;
-  }>;
+  lines: Compared[];
 }
 
 const MOST = 50;
+const AT_ONCE = 50;
+
+/** How the answers compare with what was sent, and every line to look at. */
+function Comparison({ lines }: { lines: Array<Compared & { source: React.ReactNode }> }) {
+  const missing = lines.filter((l) => l.result === 'not_in_catalog').length;
+  const scored = lines.length - missing;
+  const count = (r: Compared['result']) => lines.filter((l) => l.result === r).length;
+  const toCheck = lines.filter((l) => l.result === 'different' || (l.result === 'same' && l.priceDiffers));
+  const percent = (n: number) => (scored ? `${Math.round((n / scored) * 100)}%` : '0%');
+  return (
+    <>
+      <dl className="mt-4 grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+        {(
+          [
+            ['Same item, by itself', count('same')],
+            ['Left to you, item suggested', count('offered')],
+            ['Left to you', count('blank')],
+            ['A different item', count('different')],
+          ] as const
+        ).map(([label, n]) => (
+          <div key={label} className="rounded-lg border border-slate-200 p-3">
+            <dt className="text-slate-600">{label}</dt>
+            <dd className="text-xl font-semibold tabular-nums">{percent(n)}</dd>
+            <dd className="text-xs text-slate-500">
+              {n} of {scored} lines
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {missing > 0 && (
+        <p className="mt-3 text-sm text-slate-600">
+          {missing === 1 ? 'One more line is' : `${missing} more lines are`} not counted: the item you quoted is not in the catalog here.
+        </p>
+      )}
+      {toCheck.length > 0 && (
+        <div tabIndex={0} role="region" aria-label="Lines that disagree" className="mt-4 overflow-x-auto">
+          <h3 className="mb-1 text-sm font-semibold">Where it disagrees with what you sent</h3>
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-slate-600">
+              <tr>
+                <th className="py-1 pr-3 font-medium">Buyer asked</th>
+                <th className="py-1 pr-3 font-medium">You sent</th>
+                <th className="py-1 font-medium">Counterdesk now</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {toCheck.slice(0, 100).map((l, i) => (
+                <tr key={i} className="align-top">
+                  <td className="py-1.5 pr-3">
+                    {l.asked}
+                    {l.source}
+                  </td>
+                  <td className="py-1.5 pr-3 tabular-nums">
+                    {l.sentSku}
+                    {l.sentPrice && <span className="block text-slate-600">{formatUnitPrice(l.sentPrice)}</span>}
+                  </td>
+                  <td className="py-1.5 tabular-nums">
+                    {l.replaySku}
+                    {l.replayPrice && <span className="block text-slate-600">{formatUnitPrice(l.replayPrice)}</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {toCheck.length > 100 && <p className="mt-2 text-sm text-slate-600">The first 100 of {toCheck.length} are shown.</p>}
+        </div>
+      )}
+    </>
+  );
+}
 
 /** Quotes past requests again and sets the answer beside what was sent. */
 export function ReplayCard() {
@@ -50,10 +123,17 @@ export function ReplayCard() {
     }
   };
 
-  const lines = quotes?.flatMap((q) => q.lines.map((l) => ({ ...l, quote: q }))) ?? [];
-  const count = (r: ReplayQuote['lines'][number]['result']) => lines.filter((l) => l.result === r).length;
-  const toCheck = lines.filter((l) => l.result === 'different' || l.priceDiffers);
-  const percent = (n: number) => (lines.length ? `${Math.round((n / lines.length) * 100)}%` : '0%');
+  const lines =
+    quotes?.flatMap((q) =>
+      q.lines.map((l) => ({
+        ...l,
+        source: (
+          <Link to={`/quote/${q.quotationId}/preview`} className="block text-xs text-blue-700 hover:underline">
+            {q.quoteNumber}
+          </Link>
+        ),
+      })),
+    ) ?? [];
 
   return (
     <SectionCard title="Replay" subtitle="Quote your last 50 sent requests again, with today’s items and prices, and compare. Nothing is changed.">
@@ -69,62 +149,50 @@ export function ReplayCard() {
           {progress}
         </span>
       </div>
-
       {quotes && !running && lines.length === 0 && <p className="mt-3 text-sm text-slate-600">No sent quotes to replay yet.</p>}
+      {lines.length > 0 && <Comparison lines={lines} />}
+    </SectionCard>
+  );
+}
 
+/** Scores Counterdesk on quotes sent before it was here, from a spreadsheet of them. */
+export function PastQuotesCard() {
+  const { notify } = useToast();
+  const [lines, setLines] = useState<Array<Compared & { quote: string | null }>>([]);
+  const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
+  const running = progress !== null && progress.done < progress.of;
+
+  const score = async (records: unknown[]) => {
+    setLines([]);
+    setProgress({ done: 0, of: records.length });
+    try {
+      for (let at = 0; at < records.length; at += AT_ONCE) {
+        const page = await apiFetch<{ lines: Array<Compared & { quote: string | null }> }>('/v1/reports/past-quotes', {
+          method: 'POST',
+          body: JSON.stringify({ lines: records.slice(at, at + AT_ONCE) }),
+        });
+        setLines((all) => [...all, ...page.lines]);
+        setProgress({ done: Math.min(at + AT_ONCE, records.length), of: records.length });
+      }
+    } catch (err) {
+      setProgress(null);
+      notify('error', err instanceof ApiError ? err.message : 'The check stopped. The lines done so far are shown.');
+    }
+  };
+
+  return (
+    <SectionCard
+      title="Try it on quotes you sent before"
+      subtitle="A spreadsheet with what the buyer wrote and the item you quoted, one line each. Each is matched again and compared. Nothing is saved."
+    >
+      {!running && <ListImport<unknown> kind="past_quotes" what={['line', 'lines']} action="Check" onDone={(r) => void score(r.records ?? [])} />}
+      {progress && (
+        <p className="mt-3 text-sm text-slate-600" aria-live="polite">
+          {progress.done.toLocaleString()} of {progress.of.toLocaleString()} lines checked
+        </p>
+      )}
       {lines.length > 0 && (
-        <>
-          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
-            {[
-              ['Same item, by itself', count('same')],
-              ['Left to you, item suggested', count('offered')],
-              ['Left to you', count('blank')],
-              ['A different item', count('different')],
-            ].map(([label, n]) => (
-              <div key={label} className="rounded-lg border border-slate-200 p-3">
-                <dt className="text-slate-600">{label}</dt>
-                <dd className="text-xl font-semibold tabular-nums">{percent(n as number)}</dd>
-                <dd className="text-xs text-slate-500">
-                  {n} of {lines.length} lines
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {toCheck.length > 0 && (
-            <div tabIndex={0} role="region" aria-label="Table" className="mt-4 overflow-x-auto">
-              <h3 className="mb-1 text-sm font-semibold">Where it disagrees with what you sent</h3>
-              <table className="w-full text-left text-sm">
-                <thead className="text-xs text-slate-600">
-                  <tr>
-                    <th className="py-1 pr-3 font-medium">Buyer asked</th>
-                    <th className="py-1 pr-3 font-medium">You sent</th>
-                    <th className="py-1 font-medium">Replay</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {toCheck.slice(0, 100).map((l, i) => (
-                    <tr key={i} className="align-top">
-                      <td className="py-1.5 pr-3">
-                        {l.asked}
-                        <Link to={`/quote/${l.quote.quotationId}/preview`} className="block text-xs text-blue-700 hover:underline">
-                          {l.quote.quoteNumber}
-                        </Link>
-                      </td>
-                      <td className="py-1.5 pr-3 tabular-nums">
-                        {l.sentSku}
-                        <span className="block text-slate-600">{formatUnitPrice(l.sentPrice)}</span>
-                      </td>
-                      <td className="py-1.5 tabular-nums">
-                        {l.replaySku}
-                        {l.replayPrice && <span className="block text-slate-600">{formatUnitPrice(l.replayPrice)}</span>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
+        <Comparison lines={lines.map((l) => ({ ...l, source: l.quote ? <span className="block text-xs text-slate-500">{l.quote}</span> : null }))} />
       )}
     </SectionCard>
   );

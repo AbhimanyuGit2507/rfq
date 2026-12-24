@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { ExtractedHeader, FreightConfig, ItemPricingData, MatchResult, UomConversion } from '@cd/contracts';
-import { compareOrder, dec, OrderDiffItem } from '@cd/pricing';
+import { compareOrder, dec, OrderDiffItem, roundHalfUp } from '@cd/pricing';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
@@ -504,16 +504,56 @@ export class OrdersService {
     return res;
   }
 
+  /** An email telling the buyer what their order was taken as, from the same lines the sales order gets. */
+  async confirmation(tenantId: string, orderId: string): Promise<{ to: string | null; subject: string; body: string }> {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const { doc } = await this.buildSalesOrder(tx, tenantId, orderId, { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false }, true);
+      const order = await tx.inboundOrder.findUniqueOrThrow({ where: { id: orderId } });
+      const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, include: { message: true } });
+      const items = await tx.catalogItem.findMany({ where: { erp_item_id: { in: doc.lines.map((l) => l.erpItemId) } }, select: { erp_item_id: true, sku: true } });
+      const sku = new Map(items.map((i) => [i.erp_item_id, i.sku]));
+      const money = (v: ReturnType<typeof dec>, places = 2) => `$${v.toNumber().toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: places })}`;
+      let total = dec(doc.freight?.amount ?? 0);
+      const lines = doc.lines.map((l) => {
+        const extended = dec(roundHalfUp(dec(l.qty).mul(l.unitPrice), 2));
+        total = total.add(extended);
+        return `- ${[`${dec(l.qty).toFixed()} ${l.uom}`, sku.get(l.erpItemId), l.description].filter(Boolean).join('  ')} at ${money(dec(l.unitPrice), 6)}, ${money(extended)}`;
+      });
+      const name = rfq?.message.sender_name?.trim().split(/\s+/)[0];
+      const number = order.buyer_po_number;
+      return {
+        to: rfq?.message.sender_address ?? null,
+        subject: number ? `Your order ${number} is confirmed` : 'Your order is confirmed',
+        body: [
+          `Hello${name ? ` ${name}` : ''},`,
+          '',
+          `Thank you for your order${number ? ` ${number}` : ''}. This is what we have:`,
+          '',
+          ...lines,
+          '',
+          ...(doc.freight ? [`Freight: ${money(dec(doc.freight.amount))}`] : []),
+          `Total before tax: ${money(total)}`,
+          ...(doc.shipToRef ? [`Ship to: ${doc.shipToRef}`] : []),
+          '',
+          'If anything is not right, please reply to this email.',
+          '',
+        ].join('\n'),
+      };
+    });
+  }
+
   private async buildSalesOrder(
     tx: TenantTx,
     tenantId: string,
     orderId: string,
     target: DocumentTarget,
+    /** To tell the buyer about it, not to write it. */
+    toRead = false,
   ): Promise<DocumentSource & { idempotencyKey: string }> {
     const order = await tx.inboundOrder.findUnique({ where: { id: orderId }, include: { differences: true } });
     if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
-    if (order.status !== 'approved') {
-      throw new AppError('INVALID_TRANSITION', 'Approve order before ERP write-back', HttpStatus.CONFLICT);
+    if (order.status !== 'approved' && !(toRead && order.status === 'written')) {
+      throw new AppError('INVALID_TRANSITION', 'Approve the order first', HttpStatus.CONFLICT);
     }
     const { quote, lines, uomSynonyms } = await this.loadOrder(tx, order);
     if (!order.quote_id || !quote) {
@@ -535,7 +575,7 @@ export class OrdersService {
     if (!LINKABLE.includes(quote.status) && quote.status !== 'superseded') {
       throw new AppError('INVALID_TRANSITION', 'The linked quote was never approved', HttpStatus.CONFLICT);
     }
-    await assertNotAlreadyWritten(tx, tenantId, order);
+    if (!toRead) await assertNotAlreadyWritten(tx, tenantId, order);
     const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id } }) : null;
     if (!customer) {
       throw new AppError('VALIDATION_FAILED', 'Customer is required for ERP write-back', HttpStatus.BAD_REQUEST);

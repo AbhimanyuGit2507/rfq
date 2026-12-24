@@ -1055,7 +1055,7 @@ export class QuotationsService {
       this.events.emitToTenant(params.tenantId, 'quote.updated', { id: params.quotationId });
       const money = (v: unknown) => Number(v ?? 0).toFixed(2);
       throw new AppError(
-        'VERSION_CONFLICT',
+        'INVALID_TRANSITION',
         `Prices have changed since you opened this quote: the total was ${money(res.from)} and is now ${money(res.to)}. Check it, then submit again.`,
         HttpStatus.CONFLICT,
       );

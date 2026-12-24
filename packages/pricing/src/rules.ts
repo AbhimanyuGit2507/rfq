@@ -64,6 +64,8 @@ function daysBetweenIso(earlierIso: string, laterIso: string): number {
   return Math.floor((t2 - t1) / 86_400_000);
 }
 
+const roundQty = (v: string) => dec(v).toDecimalPlaces(0).toFixed();
+
 export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
   const out: RuleException[] = [];
   const { quote, lineContexts, customer, header, live, thresholds, todayIso } = input;
@@ -294,13 +296,14 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       const factor = getUomFactor(item, line.uom) ?? dec(1);
       const baseQty = dec(line.qty).mul(factor);
       const thresholdQty = dec(ctx.customerAvgQty).mul(dec(thresholds.qtyAnomalyMultiplier));
-      if (baseQty.gt(thresholdQty)) {
+      const farUnder = baseQty.gt(0) && baseQty.mul(dec(thresholds.qtyAnomalyMultiplier)).lt(ctx.customerAvgQty);
+      if (baseQty.gt(thresholdQty) || farUnder) {
         out.push({
           code: 'QTY_ANOMALY',
           severity: 'warning',
           lineId: line.lineId,
           lineNo: line.lineNo,
-          message: `Requested base qty ${baseQty.toFixed()} exceeds ${thresholds.qtyAnomalyMultiplier}x customer avg (${ctx.customerAvgQty})`,
+          message: `They usually order about ${roundQty(ctx.customerAvgQty)}. This asks for ${baseQty.toFixed()}.`,
           data: { requestedBaseQty: baseQty.toFixed(), avgQty: ctx.customerAvgQty },
         });
       }
@@ -315,7 +318,7 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
           severity: 'warning',
           lineId: line.lineId,
           lineNo: line.lineNo,
-          message: `Available stock ${liveItem.qtyAvailable} is less than requested ${baseQty.toFixed()}`,
+          message: `${dec(liveItem.qtyAvailable).toFixed()} in stock, ${baseQty.toFixed()} asked for`,
           data: { available: liveItem.qtyAvailable, needed: baseQty.toFixed() },
         });
       }

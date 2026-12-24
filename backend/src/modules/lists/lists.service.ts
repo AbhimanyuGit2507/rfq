@@ -117,6 +117,11 @@ export class ListsService {
     };
   }
 
+  async asCsv(tenantId: string, name: string, content: string): Promise<string> {
+    const cell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+    return (await this.rowsOf(tenantId, name, Buffer.from(content, 'base64'))).map((r) => r.map((c) => cell(c ?? '')).join(',')).join('\n');
+  }
+
   private async rowsOf(tenantId: string, name: string, data: Buffer): Promise<string[][]> {
     const type = /\.([a-z]+)$/i.exec(name)?.[1]?.toLowerCase();
     if (type === 'csv' || type === 'txt') return parseCsvLines(data.toString('utf8').replace(/^\uFEFF/, ''));

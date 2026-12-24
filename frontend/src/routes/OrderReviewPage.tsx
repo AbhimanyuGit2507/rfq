@@ -6,7 +6,7 @@ import { HexMark } from '../components/HexMark';
 import { PageHeader, StatusBadge, useToast } from '../components/ui';
 import { type ErpWriteResult, finishErpWrite } from '../lib/erp';
 import { formatQty, formatUnitPrice } from '../lib/format';
-import { CatalogDialog } from './workbench/dialogs';
+import { CatalogDialog, EmailTextDialog } from './workbench/dialogs';
 import type { Suggestion } from './workbench/types';
 
 interface Difference {
@@ -25,6 +25,7 @@ interface Order {
   header: { source?: string; acceptedBy?: string | null };
   status: string;
   customer_id: string | null;
+  customer: { name: string } | null;
   linkedQuote: { id: string; quote_number: string; rfq_id: string | null } | null;
   lines: Array<{ id: string; line_no: number; raw_text: string; qty: string | null; uom: string | null; unit_price: string | null }>;
   differences: Difference[];
@@ -36,6 +37,7 @@ const RESOLVED: Record<string, string> = {
   remove_line: 'Line removed',
   choose_item: 'Item chosen',
   waive: 'Ignored',
+  second_order: 'A second order',
 };
 
 /** The answers that make sense for each kind of difference. */
@@ -60,6 +62,7 @@ function answersFor(d: Difference): Array<{ resolution: string; label: string }>
       { resolution: 'keep_quote', label: 'Keep the quoted address' },
     ];
   }
+  if (d.kind === 'DUPLICATE_PO') return [{ resolution: 'second_order', label: 'It is a second order' }];
   if (d.kind === 'QUOTE_EXPIRED') return [{ resolution: 'accept_po', label: 'Honor the quote anyway' }];
   return [{ resolution: 'accept_po', label: 'Go with the order' }];
 }
@@ -70,6 +73,7 @@ export function OrderReviewPage() {
   const { notify } = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [letter, setLetter] = useState<{ to: string | null; subject: string; body: string } | null>(null);
   const [searching, setSearching] = useState<string | null>(null);
 
   const { data } = useQuery({ queryKey: ['order', id], queryFn: () => apiFetch<Order>(`/v1/orders/${id}`) });
@@ -103,6 +107,15 @@ export function OrderReviewPage() {
     }
   };
 
+  const confirmToBuyer = async () => {
+    setError(null);
+    try {
+      setLetter(await apiFetch(`/v1/orders/${id}/confirmation`));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not reach the server. Try again.');
+    }
+  };
+
   const open = data.differences.filter((d) => !d.resolved_at);
   const mustSettle = open.filter((d) => d.severity === 'critical').length;
   const done = data.differences.filter((d) => d.resolved_at);
@@ -115,6 +128,7 @@ export function OrderReviewPage() {
             ? `Accepted online${data.header.acceptedBy ? ` by ${data.header.acceptedBy}` : ''}`
             : `Purchase order ${data.buyer_po_number ?? 'without a number'}`
         }
+        subtitle={data.customer?.name}
         actions={
           <>
             <StatusBadge value={data.status} />
@@ -131,6 +145,11 @@ export function OrderReviewPage() {
                 className="btn btn-primary"
               >
                 {mustSettle > 0 ? `Settle ${mustSettle} to approve` : 'Approve order'}
+              </button>
+            )}
+            {['approved', 'written'].includes(data.status) && !unlinked && (
+              <button type="button" className="btn" onClick={() => void confirmToBuyer()}>
+                Confirm to the buyer
               </button>
             )}
             {data.status === 'approved' && (
@@ -293,6 +312,18 @@ export function OrderReviewPage() {
         )}
       </div>
 
+      {letter && (
+        <EmailTextDialog
+          title="Order confirmation"
+          draft={letter}
+          onClose={() => setLetter(null)}
+          onCopy={() => {
+            void navigator.clipboard.writeText(`${letter.subject}\n\n${letter.body}`);
+            notify('success', 'Copied');
+            setLetter(null);
+          }}
+        />
+      )}
       {searching && (
         <CatalogDialog
           line={null}
