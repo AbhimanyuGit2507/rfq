@@ -53,8 +53,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t cd-backend -f infra/Dockerfile.backend .
-      # Loads every prompt the way the service does, from the files in the image.
-      - run: docker run --rm cd-backend sh -c 'test "$(ls backend/dist/modules/llm/prompts | wc -l)" -eq 11'
+      # Every prompt in the source has to be in the image, unchanged.
+      - run: diff <(cd backend/src/modules/llm/prompts && find . -type f -exec sha256sum {} + | sort) <(docker run --rm -w /app/backend/dist/modules/llm/prompts cd-backend find . -type f -exec sha256sum {} + | sort)
       # The release step migrates with the engine in the image, which has to fit its openssl.
       - run: docker run --rm cd-backend node node_modules/prisma/build/index.js version
       - run: docker build -t cd-web -f infra/Dockerfile.web .
