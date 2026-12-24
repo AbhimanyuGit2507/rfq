@@ -24,7 +24,7 @@ import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { FinalError } from './final-error.js';
 import { SidecarClient } from './sidecar.client.js';
-import { groupHeading, sameRow } from './table-rows.js';
+import { groupHeading, isRequirement, sameRow, sideHeading } from './table-rows.js';
 import { splitText } from './text-chunks.js';
 
 const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
@@ -470,7 +470,7 @@ export class UnderstandingService {
         for (let rIdx = 0; rIdx < tbl.rows.length; rIdx++) {
           const row = tbl.rows[rIdx]!;
           if (sameRow(row, tbl.headers)) continue;
-          const newHeading = groupHeading(row, colMap);
+          const newHeading = groupHeading(row, colMap, tbl.rows[rIdx + 1]);
           if (newHeading !== null) {
             heading = newHeading;
             continue;
@@ -491,11 +491,12 @@ export class UnderstandingService {
               .map(([key, col]) => [key, cell(col)] as const)
               .filter(([, value]) => value !== ''),
           );
+          const under = sideHeading(row, tbl.headers, colMap) || heading;
           const metric = /\bm\d/i.test([descRaw, ...Object.values(stated)].join(' '));
           const inDescription = ` ${descRaw.toLowerCase()} `;
           const description = [
             // Under "Tees", a line that only says 8" x 6" is a tee.
-            words(descRaw).includes(words(heading)) ? '' : heading,
+            words(descRaw).includes(words(under)) ? '' : under,
             descRaw,
             ...Object.entries(stated)
               .filter(([, v]) => !inDescription.includes(` ${v.toLowerCase()} `))
@@ -621,6 +622,17 @@ export class UnderstandingService {
     extractedHeader.contact.name ??= state.rfq.message.sender_name;
     extractedHeader.contact.email ??= state.rfq.message.sender_address;
 
+    // A tender describes its goods over many pages. Beside lines with quantities, those are rules and not items.
+    const requirements: string[] = [];
+    if (extractedLines.some((l) => l.qty !== null)) {
+      const items = extractedLines.filter((l) => {
+        if (l.source.via === 'table' || !isRequirement(l)) return true;
+        requirements.push(l.rawText.replace(/\s+/g, ' ').trim().slice(0, 300));
+        return false;
+      });
+      extractedLines.splice(0, extractedLines.length, ...items.map((l, i) => ({ ...l, lineNo: i + 1 })));
+    }
+
     const fileProblems = state.parsedDocs.flatMap((d) => d.warnings);
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (const l of extractedLines) {
@@ -658,7 +670,7 @@ export class UnderstandingService {
         data: {
           status: 'extracted',
           stage: 'understand.extract',
-          header: { ...extractedHeader, ...(fileProblems.length > 0 ? { fileProblems } : {}) },
+          header: { ...extractedHeader, ...(fileProblems.length > 0 ? { fileProblems } : {}), ...(requirements.length > 0 ? { requirements } : {}) },
         },
       });
     });

@@ -43,6 +43,23 @@ def _split_title(rows: list[list[str]]) -> tuple[list[list[str]], list[list[str]
     return [], rows, 0
 
 
+def _cells(table: Any) -> list[list[str]]:
+    """The rows of a table. A heading that spans several rows, as in a side column, is given to each of them."""
+    out: list[list[str]] = []
+    boxes: list[Any] = []
+    for row, text in zip(table.rows, table.extract()):
+        cells = [(c or "").strip() for c in text]
+        kept = list(row.cells)
+        for i, box in enumerate(row.cells):
+            above = boxes[i] if i < len(boxes) else None
+            # Words only: a total or a price drawn over several rows belongs to all of them together.
+            if box is None and above is not None and above[3] >= row.bbox[3] - 1 and re.search(r"[^\W\d_]{3}", out[-1][i]):
+                cells[i], kept[i] = out[-1][i], above
+        out.append(cells)
+        boxes = kept
+    return out
+
+
 def _text_outside(page: Any, boxes: list[tuple[float, float, float, float]]) -> str:
     """The words that are not in a table, one line per printed row, wide gaps kept as three spaces."""
 
@@ -142,7 +159,7 @@ def parse_pdf(attachment_id: str, data: bytes) -> dict[str, Any]:
                 table_boxes = []
                 titles: list[str] = []
                 for found in p.find_tables(RULED):
-                    rows = [[(cell or "").strip() for cell in row] for row in found.extract()]
+                    rows = _cells(found)
                     rows = [row for row in rows if any(row)]
                     if len(rows) < 2:
                         continue

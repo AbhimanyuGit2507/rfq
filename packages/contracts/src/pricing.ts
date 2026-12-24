@@ -132,6 +132,7 @@ export const ExceptionCodeSchema = z.enum([
   'MISSING_REQUIRED_FIELDS',
   'SCAN_SOURCE',
   'FILE_NOT_READ',
+  'BUYER_REQUIREMENTS',
   'DUPLICATE_LINE',
   'QUOTE_EXPIRED',
   'PRICE_BELOW_QUOTE',

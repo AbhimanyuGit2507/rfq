@@ -334,3 +334,24 @@ def test_items_below_a_subtotal_are_kept():
         "Hex nut",
         "Flat washer",
     ]
+
+
+def test_pdf_heading_in_a_side_column_that_spans_its_items_is_given_to_each_of_them():
+    doc = fitz.open()
+    page = doc.new_page()
+    xs, ys = [40, 160, 420, 540], [60, 90, 120, 150, 180]
+    cells = [
+        ["Group", "Item description", "Qty"],
+        ["Zinc nuts", "M8", "10"],
+        [None, "M10", "20"],
+        ["Washers", "M8", "30"],
+    ]
+    for r, row in enumerate(cells):
+        for c, text in enumerate(row):
+            if text is not None:
+                tall = 2 if r + 1 < len(cells) and cells[r + 1][c] is None else 1
+                page.draw_rect(fitz.Rect(xs[c], ys[r], xs[c + 1], ys[r + tall]))
+                page.insert_text((xs[c] + 4, ys[r] + 18), text, fontsize=10)
+    page.insert_textbox(fitz.Rect(40, 220, 540, 400), "Please quote the items above for delivery to our yard. " * 6, fontsize=10)
+    table = parse_pdf(ID, doc.tobytes())["tables"][0]
+    assert table["rows"] == [["Zinc nuts", "M8", "10"], ["Zinc nuts", "M10", "20"], ["Washers", "M8", "30"]]

@@ -600,7 +600,7 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
         },
       ],
       customer: null,
-      header: { shipTo: null, requestedDate: null, fileProblems: ['“list.pdf” is protected'] },
+      header: { shipTo: null, requestedDate: null, fileProblems: ['“list.pdf” is protected'], requirements: ['Pipe shall have end caps', 'b', 'c', 'd', 'e'] },
       live: {
         at: '2026-12-16T00:00:00Z',
         live: true,
@@ -616,6 +616,9 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
     expect(codes.has('CUSTOMER_UNKNOWN')).toBe(true);
     expect(codes.has('MISSING_REQUIRED_FIELDS')).toBe(true);
     expect(allEx.find((e) => e.code === 'FILE_NOT_READ')?.message).toContain('“list.pdf” is protected');
+    const rulesForGoods = allEx.find((e) => e.code === 'BUYER_REQUIREMENTS');
+    expect(rulesForGoods).toMatchObject({ severity: 'warning' });
+    expect(rulesForGoods?.message).toMatch(/Pipe shall have end caps.*and 2 more/);
     expect(codes.has('SCAN_SOURCE')).toBe(true);
     expect(codes.has('MISSING_QTY')).toBe(true);
     expect(codes.has('UNMATCHED_LINE')).toBe(true);

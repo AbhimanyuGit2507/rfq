@@ -49,6 +49,8 @@ export interface EvaluateRulesInput {
     requestedDate: string | null;
     /** Files, or parts of files, that could not be read. Items may be missing. */
     fileProblems?: string[];
+    /** Rules about the goods found in the request, such as "pipe shall have end caps". They are not items. */
+    requirements?: string[];
   };
   live: LiveCommercialSnapshot | null;
   thresholds: ThresholdConfig;
@@ -99,6 +101,15 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       code: 'FILE_NOT_READ',
       severity: 'critical',
       message: `Items may be missing. ${header.fileProblems.join(' ')}`,
+    });
+  }
+
+  if (header.requirements?.length) {
+    const more = header.requirements.length - 3;
+    out.push({
+      code: 'BUYER_REQUIREMENTS',
+      severity: 'warning',
+      message: `The request sets rules for the goods: ${header.requirements.slice(0, 3).join(' | ')}${more > 0 ? ` | and ${more} more, see the request` : ''}`,
     });
   }
 

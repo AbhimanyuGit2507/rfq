@@ -172,7 +172,7 @@ export class QuotationsService {
     );
 
     const matchByLine = new Map(pre.matchResults.map((m) => [m.lineNo, m]));
-    const headerJson = (pre.rfq.header ?? {}) as Partial<ExtractedHeader> & { fileProblems?: string[] };
+    const headerJson = (pre.rfq.header ?? {}) as Partial<ExtractedHeader> & { fileProblems?: string[]; requirements?: string[] };
     const validityDays = pre.settings?.quote_validity_days ?? 30;
     const validUntil = new Date(Date.now() + validityDays * 86_400_000).toISOString().slice(0, 10);
     const defaultFreight = (pre.settings?.default_freight ?? null) as FreightConfig | null;
@@ -208,6 +208,7 @@ export class QuotationsService {
           shipTo: headerJson.shipTo?.raw ?? null,
           requestedDate: headerJson.requestedDate ?? null,
           fileProblems: headerJson.fileProblems,
+          requirements: headerJson.requirements,
         },
         freight: defaultFreight,
         live,
@@ -256,6 +257,7 @@ export class QuotationsService {
             currency: pre.settings?.currency ?? 'USD',
             notes: headerJson.notes ?? null,
             ...(headerJson.fileProblems ? { fileProblems: headerJson.fileProblems } : {}),
+            ...(headerJson.requirements ? { requirements: headerJson.requirements } : {}),
           },
           freight: defaultFreight as unknown as object,
           subtotal: computed.pricedQuote.subtotal,
@@ -482,7 +484,7 @@ export class QuotationsService {
       incrementRowVersion: boolean;
     },
   ) {
-    const hdr = (params.version.header ?? {}) as { shipTo?: string | null; requestedDate?: string | null; fileProblems?: string[] };
+    const hdr = (params.version.header ?? {}) as { shipTo?: string | null; requestedDate?: string | null; fileProblems?: string[]; requirements?: string[] };
     const freight = (params.version.freight ?? null) as FreightConfig | null;
     const live = params.live ?? (params.version.live_snapshot as LiveCommercialSnapshot | null);
 
@@ -509,7 +511,7 @@ export class QuotationsService {
     const computed = await this.pricing.priceAndEvaluate(tx, {
       tenantId: params.tenantId,
       customerId: params.quotation.customer_id,
-      header: { shipTo: hdr.shipTo ?? null, requestedDate: hdr.requestedDate ?? null, fileProblems: hdr.fileProblems },
+      header: { shipTo: hdr.shipTo ?? null, requestedDate: hdr.requestedDate ?? null, fileProblems: hdr.fileProblems, requirements: hdr.requirements },
       freight,
       live,
       lines: lineInputs,

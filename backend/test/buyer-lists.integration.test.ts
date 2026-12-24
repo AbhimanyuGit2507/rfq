@@ -52,3 +52,20 @@ it('fills in a line that is word for word an item, but not beside a part number 
   expect(lines[0]).toMatchObject({ sku: 'T-88', reason: 'The buyer wrote exactly what the item is called' });
   expect(lines[1]).toMatchObject({ sku: null, first: 'T-88' });
 });
+
+it('reads headings beside the items and numbered headings above them', async () => {
+  const side = await quote('RFQ side headings', ['Group,Description,Qty', 'GROUP 1 TEES,"8"" x 6"" MJ 3B",5', 'GROUP 2 SLEEVES,"8"" x 6"" MJ 3B",7'].join('\n'));
+  expect(side.map((l: any) => [l.sku ?? l.first, l.qty])).toEqual([['T-86', 5], ['S-86', 7]]);
+  const numbered = await quote('RFQ numbered headings', ['Item,Description,Qty', '1,Tees,', '1a,"8"" x 6"" MJ 3B",5', '2,Sleeves,', '2a,"8"" x 6"" MJ 3B",7'].join('\n'));
+  expect(numbered.map((l: any) => [l.sku ?? l.first, l.qty])).toEqual([['T-86', 5], ['S-86', 7]]);
+});
+
+it('keeps rules about the goods apart from the items, and shows them to the rep', async () => {
+  const ask = async (subject: string, body: string) => (await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject, body })).version;
+  const v = await ask('RFQ with rules', '5 EA Tees 8" x 8" MJ 3B\nAll 8" tees shall be shipped with glands');
+  expect(v.lines).toHaveLength(1);
+  expect(v.exceptions.find((e: any) => e.code === 'BUYER_REQUIREMENTS')?.message).toContain('shall be shipped with glands');
+  // Where nothing has a quantity, such a line may be all the buyer asked for.
+  const only = await ask('RFQ only rules', 'Tees 8" x 8" MJ 3B, glands must be included');
+  expect(only.lines).toHaveLength(1);
+});
