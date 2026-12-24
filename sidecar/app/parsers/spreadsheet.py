@@ -4,15 +4,22 @@ import csv
 import datetime
 import io
 import re
+import zipfile
 from decimal import Decimal
 from typing import Any
 
 import openpyxl
 import xlrd
 from charset_normalizer import from_bytes
+from openpyxl.utils import range_boundaries
 
 MAX_SHEETS = 50
 MAX_ROWS_PER_SHEET = 20_000
+MAX_COLS = 256
+# A real workbook of 40 MB unpacks to a few hundred MB at most; one made to exhaust memory goes far beyond.
+MAX_UNPACKED_BYTES = 250 * 1024 * 1024
+MAX_CELLS = 4_000_000
+MAX_MERGED = 5_000
 
 HEADER_LEXICON = {
     "qty",
@@ -174,11 +181,40 @@ def _extract_table_from_rows(
     }
 
 
+def _refuse_bomb(data: bytes) -> None:
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        if sum(i.file_size for i in z.infolist()) > MAX_UNPACKED_BYTES:
+            raise ValueError("Workbook unpacks to more than can be read")
+
+
+def _merged_ranges(archive: zipfile.ZipFile, sheet_path: str) -> list[tuple[int, int, int, int]]:
+    """Read from the file itself: openpyxl builds every cell of a range, and a range can be the whole sheet."""
+    xml = archive.read(sheet_path)
+    refs = re.findall(rb'<(?:\w+:)?mergeCell\s[^>]*?ref="([A-Z]+\d+:[A-Z]+\d+)"', xml)
+    return [range_boundaries(ref.decode()) for ref in refs[:MAX_MERGED]]
+
+
+def _fill_merged(rows: list[list[str]], merged: list[tuple[int, int, int, int]]) -> None:
+    """The value of a merged range stands in its first cell; give it to the others (§12.2), where there is a table."""
+    width = max((len(r) for r in rows), default=0)
+    for r in rows:
+        r.extend([""] * (width - len(r)))
+    for min_col, min_row, max_col, max_row in merged:
+        if min_row > len(rows) or min_col > width or not rows[min_row - 1][min_col - 1]:
+            continue
+        value = rows[min_row - 1][min_col - 1]
+        for r in range(min_row, min(max_row, len(rows)) + 1):
+            for c in range(min_col, min(max_col, width) + 1):
+                rows[r - 1][c - 1] = value
+
+
 def parse_xlsx(attachment_id: str, data: bytes) -> dict[str, Any]:
     warnings: list[str] = []
     tables: list[dict[str, Any]] = []
+    _refuse_bomb(data)
+    cells_left = MAX_CELLS
 
-    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=False)
+    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     try:
         all_sheets = wb.worksheets
         visible_sheets = [s for s in all_sheets if s.sheet_state == "visible"]
@@ -189,20 +225,14 @@ def parse_xlsx(attachment_id: str, data: bytes) -> dict[str, Any]:
             target_sheets = target_sheets[:MAX_SHEETS]
 
         for sheet in target_sheets:
-            # Propagate merged top-left cell across merged range (§12.2)
-            merged_ranges = list(sheet.merged_cells.ranges)
-            for m_range in merged_ranges:
-                top_left_val = sheet.cell(m_range.min_row, m_range.min_col).value
-                sheet.unmerge_cells(str(m_range))
-                for r in range(m_range.min_row, m_range.max_row + 1):
-                    for c in range(m_range.min_col, m_range.max_col + 1):
-                        sheet.cell(r, c).value = top_left_val
-
             raw_rows: list[list[str]] = []
-            for row in sheet.iter_rows(values_only=True):
-                raw_rows.append([_normalise_cell(v) for v in row])
-                if len(raw_rows) >= MAX_ROWS_PER_SHEET + 35:
-                    break
+            sheet.reset_dimensions()
+            for row in sheet.iter_rows(max_row=MAX_ROWS_PER_SHEET + 35, values_only=True):
+                raw_rows.append([_normalise_cell(v) for v in row[:MAX_COLS]])
+                cells_left -= len(raw_rows[-1])
+                if cells_left < 0:
+                    raise ValueError("Workbook has more cells than can be read")
+            _fill_merged(raw_rows, _merged_ranges(wb._archive, sheet._worksheet_path))
 
             tbl = _extract_table_from_rows(attachment_id, sheet.title, raw_rows, warnings)
             if tbl:

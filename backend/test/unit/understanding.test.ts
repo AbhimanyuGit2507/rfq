@@ -236,28 +236,31 @@ describe('table columns', () => {
 });
 
 describe('attributes from the model', () => {
-  const spec = {
+  const pack = {
+    spec: {
     attributes: [
       { key: 'length', type: 'length', base_unit: 'in', tolerance: '0', reliability: 'high' },
       { key: 'material', type: 'enum', values: ['304', '316'], synonyms: { a4: '316' }, reliability: 'high' },
       { key: 'thread', type: 'text', reliability: 'high' },
     ],
+    },
+    extract: () => ({}),
   };
 
   it('never overrides or resolves what the pack read, and passes the pack result through', () => {
     const packed = { length: 2, _ambiguous: ['material'] };
-    expect(mergeAttributes(spec as never, packed, { length: '3 in', material: '316', thread: 'UNC' })).toEqual({
+    expect(mergeAttributes(pack as never, packed, { length: '3 in', material: '316', thread: 'UNC' })).toEqual({
       length: 2,
       _ambiguous: ['material'],
       thread: 'unc',
     });
   });
 
-  it('drops keys and values the pack does not know, but keeps a stated price', () => {
+  it('drops keys the pack does not know, keeps a value it cannot place, and keeps a stated price', () => {
     expect(
-      mergeAttributes(spec as never, {}, { colour: 'red', material: 'steel', length: 'long', unitPrice: '1.20' }),
-    ).toEqual({ unitPrice: '1.20' });
-    expect(mergeAttributes(spec as never, {}, { material: 'A4', length: '2 in', unitPrice: 'call' })).toEqual({
+      mergeAttributes(pack as never, {}, { colour: 'red', material: 'steel', length: 'long', unitPrice: '1.20' }),
+    ).toEqual({ material: 'steel', unitPrice: '1.20' });
+    expect(mergeAttributes(pack as never, {}, { material: 'A4', length: '2 in', unitPrice: 'call' })).toEqual({
       material: '316',
       length: 2,
     });

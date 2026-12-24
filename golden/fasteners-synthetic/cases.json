@@ -197,5 +197,56 @@
         "expect": "none"
       }
     ]
+  },
+  {
+    "id": "words-nobody-read",
+    "via": "body",
+    "content": "Hi, please quote:\n100 ea 5/16-18 jam nut 316 ss\n100 ea 5/16-18 x 1 gr 5 zinc hex flange bolt\n316 ea 1/2-13 hex nut\n50 ea 3/8-16 x 1-1/2 hex cap screw gr 5 cad plated\n50 ea 3/8-16 x 1-1/2 hex cap screw gr 5 zinc reverse thread\n25 ea 5/16-18 castle nut 304 ss\n40 ea 1/2-13 acorn nut 304 ss\n60 ea 3/8-16 x 2 gr 5 zinc nickel hex cap screw\n30 ea 1/2-13 x 2 to 3 inch gr 8 yellow zinc hhcs\n20 ea 5/16-18 x 1 316 ss hex bolt drilled head\n75 ea 1/2-13 hex nut 316 ss\n\nThanks",
+    "lines": [
+      {
+        "text": "100 ea 5/16-18 jam nut 316 ss",
+        "expect": "choose"
+      },
+      {
+        "text": "100 ea 5/16-18 x 1 gr 5 zinc hex flange bolt",
+        "expect": "choose"
+      },
+      {
+        "text": "316 ea 1/2-13 hex nut",
+        "expect": "choose"
+      },
+      {
+        "text": "50 ea 3/8-16 x 1-1/2 hex cap screw gr 5 cad plated",
+        "expect": "choose"
+      },
+      {
+        "text": "50 ea 3/8-16 x 1-1/2 hex cap screw gr 5 zinc reverse thread",
+        "expect": "none"
+      },
+      {
+        "text": "25 ea 5/16-18 castle nut 304 ss",
+        "expect": "choose"
+      },
+      {
+        "text": "40 ea 1/2-13 acorn nut 304 ss",
+        "expect": "choose"
+      },
+      {
+        "text": "60 ea 3/8-16 x 2 gr 5 zinc nickel hex cap screw",
+        "expect": "choose"
+      },
+      {
+        "text": "30 ea 1/2-13 x 2 to 3 inch gr 8 yellow zinc hhcs",
+        "expect": "choose"
+      },
+      {
+        "text": "20 ea 5/16-18 x 1 316 ss hex bolt drilled head",
+        "expect": "choose"
+      },
+      {
+        "text": "75 ea 1/2-13 hex nut 316 ss",
+        "expect": "HN-050-316"
+      }
+    ]
   }
 ]

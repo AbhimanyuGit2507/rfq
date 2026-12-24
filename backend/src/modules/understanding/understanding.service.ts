@@ -18,8 +18,11 @@ import {
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { withoutQuantity } from '../matching/match-inputs.js';
 import { mergeAttributes } from './line-attributes.js';
+import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
+import { FinalError } from './final-error.js';
 import { SidecarClient } from './sidecar.client.js';
 import { splitText } from './text-chunks.js';
 
@@ -66,18 +69,7 @@ function fillHeader(into: ExtractedHeader, from: ExtractedHeader): ExtractedHead
   };
 }
 
-function stripQuotedAndSig(body: string): string {
-  const lines = body.split(/\r?\n/);
-  const kept: string[] = [];
-  for (const line of lines) {
-    if (/^On .+ wrote:$/i.test(line.trim())) break;
-    if (/^-{4,}\s*Original Message\s*-{4,}$/i.test(line.trim())) break;
-    if (/^--\s*$/.test(line)) break;
-    if (line.trim().startsWith('>')) continue;
-    kept.push(line);
-  }
-  return kept.join('\n').trim();
-}
+const LOGO_BYTES = 20_000n;
 
 function parseQtyAndUom(rawQty: string | undefined, rawUom: string | undefined): {
   qty: string | null;
@@ -150,7 +142,7 @@ export class UnderstandingService {
     }
     const relatedQuoteId = params.relatedQuoteId ?? target?.related_quote_id ?? null;
 
-    const cleanedBody = bodyForClassify(stripQuotedAndSig(msg.body_text));
+    const cleanedBody = bodyForClassify(newText(msg.subject, msg.body_text));
     const { output } = await this.llm.run<ClassifyOutput>(
       'classify',
       {
@@ -166,10 +158,19 @@ export class UnderstandingService {
       { tenantId: params.tenantId },
     );
 
+    // A file the model did not mention is opened with the first request, not left out in silence.
+    // Small pictures are the logos under a signature.
+    const mentioned = new Set(output.requests.flatMap((r) => r.attachmentIds));
+    const missed = msg.attachments.filter(
+      (a) => !mentioned.has(a.id) && !(a.mime_type.startsWith('image/') && a.size_bytes < LOGO_BYTES),
+    );
+    output.requests[0]?.attachmentIds.push(...missed.map((a) => a.id));
+
     const createdRfqIds: string[] = [];
     const toParse: string[] = [];
     // A replayed request takes its own part of the answer; the others from the same email are untouched.
-    const requests = target
+    // When it is the only one so far, the rest of the email has no request yet and gets them now.
+    const requests = target && loaded.existing.length > 1
       ? [{ idx: target.split_index, req: output.requests[target.split_index] ?? output.requests[0]! }]
       : output.requests.map((req, idx) => ({ idx, req }));
 
@@ -183,7 +184,8 @@ export class UnderstandingService {
         const lowConf = req.confidence < 0.6;
         const intent = lowConf ? 'NEW_RFQ' : req.intent;
         const status = intent === 'NOISE' ? 'closed' : lowConf ? 'needs_attention' : 'received';
-        const rfqId = target?.id ?? crypto.randomUUID();
+        const own = target && (loaded.existing.length > 1 || idx === target.split_index);
+        const rfqId = own ? target.id : crypto.randomUUID();
         const fields = {
           intent,
           status,
@@ -195,7 +197,7 @@ export class UnderstandingService {
           },
         };
 
-        if (target) {
+        if (own) {
           await tx.rfq.update({ where: { id: rfqId }, data: fields });
         } else {
           await tx.rfq.create({
@@ -205,9 +207,9 @@ export class UnderstandingService {
               tenant_id: params.tenantId,
               message_id: msg.id,
               split_index: idx,
-              customer_id: params.presetCustomerId ?? null,
+              customer_id: params.presetCustomerId ?? target?.customer_id ?? null,
               related_quote_id: relatedQuoteId,
-              owner_user_id: owner,
+              owner_user_id: owner ?? target?.owner_user_id ?? null,
               received_at: msg.received_at,
             },
           });
@@ -292,15 +294,26 @@ export class UnderstandingService {
 
     const parsedDocs: ParsedDocument[] = [];
     const startedAt = new Date();
+    let unread: FinalError | null = null;
 
     for (const att of attachments) {
       const getUrl = await this.storage.getPresignedGetUrl(att.storage_key, 600);
-      const parsed = await this.sidecar.parseAttachment({
-        attachmentId: att.id,
-        url: getUrl,
-        filename: att.filename,
-        mimeType: att.mime_type,
-      });
+      let parsed: ParsedDocument;
+      try {
+        parsed = await this.sidecar.parseAttachment({
+          attachmentId: att.id,
+          url: getUrl,
+          filename: att.filename,
+          mimeType: att.mime_type,
+        });
+        parsed.warnings = parsed.warnings.map((w) => `“${att.filename}”: ${w}.`);
+      } catch (err) {
+        // One bad file does not hold up the rest. An order has to be read whole, so it stops there.
+        if (!(err instanceof FinalError) || data.intent === 'PURCHASE_ORDER') throw err;
+        unread = err;
+        parsedDocs.push({ attachmentId: att.id, kind: 'other', tables: [], textBlocks: [], scanPages: [], warnings: [err.message] });
+        continue;
+      }
 
       if (parsed.scanPages.length > 0) {
         const uploadUrls: Record<string, string> = {};
@@ -330,6 +343,10 @@ export class UnderstandingService {
 
       parsedDocs.push(parsed);
     }
+    const nothingElse =
+      parsedDocs.every((d) => d.tables.length + d.textBlocks.length + d.scanPages.length === 0) &&
+      !/\d/.test(newText(data.message.subject, data.message.body_text));
+    if (unread && nothingElse) throw unread;
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       await tx.stageRun.create({
@@ -404,7 +421,7 @@ export class UnderstandingService {
         uomRaw: l.uomRaw,
         partNumberRaw: l.partNumberRaw,
         descriptionRaw: l.descriptionRaw,
-        attributes: mergeAttributes(pack.spec, pack.extract(l.rawText), l.attributes),
+        attributes: mergeAttributes(pack, pack.extract(withoutQuantity({ raw_text: l.rawText, qty: l.qty, uom_raw: l.uomRaw }, pack)), l.attributes),
         source,
       });
     };
@@ -474,7 +491,7 @@ export class UnderstandingService {
             uomRaw,
             partNumberRaw: pnRaw || custPnRaw || null,
             descriptionRaw: description || null,
-            attributes: mergeAttributes(pack.spec, pack.extract(`${pnRaw} ${description}`), {
+            attributes: mergeAttributes(pack, pack.extract(`${pnRaw} ${description}`), {
               ...stated,
               customerPartNumber: custPnRaw,
               unitPrice: cell(colMap.unitPrice),
@@ -550,7 +567,7 @@ export class UnderstandingService {
     }
 
     // 4. Email body: header details, and any items written there as well as on an attachment
-    const cleanedBody = stripQuotedAndSig(state.rfq.message.body_text);
+    const cleanedBody = newText(state.rfq.message.subject, state.rfq.message.body_text);
     let extractedHeader: ExtractedHeader = {
       customerHints: { companyName: null, accountNumber: null },
       contact: { name: null, email: null, phone: null },
@@ -582,6 +599,7 @@ export class UnderstandingService {
     extractedHeader.contact.name ??= state.rfq.message.sender_name;
     extractedHeader.contact.email ??= state.rfq.message.sender_address;
 
+    const fileProblems = state.parsedDocs.flatMap((d) => d.warnings);
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (const l of extractedLines) {
         await tx.rfqLine.create({
@@ -618,7 +636,7 @@ export class UnderstandingService {
         data: {
           status: 'extracted',
           stage: 'understand.extract',
-          header: extractedHeader as unknown as object,
+          header: { ...extractedHeader, ...(fileProblems.length > 0 ? { fileProblems } : {}) },
         },
       });
     });

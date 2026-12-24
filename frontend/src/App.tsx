@@ -30,8 +30,6 @@ const OrderReviewPage = page(() => import('./routes/OrderReviewPage'), 'OrderRev
 const OrdersPage = page(phase2, 'OrdersPage');
 const ReportsPage = page(phase2, 'ReportsPage');
 const BuyerQuoteLinkPage = page(() => import('./routes/BuyerPage'), 'BuyerQuoteLinkPage');
-const CopilotPage = page(phase3, 'CopilotPage');
-const PartnerPage = page(phase3, 'PartnerPage');
 const SourcingPage = page(phase3, 'SourcingPage');
 const ApprovalsPage = page(() => import('./routes/ApprovalsPage'), 'ApprovalsPage');
 const SetPasswordPage = page(() => import('./routes/SetPasswordPage'), 'SetPasswordPage');
@@ -75,8 +73,6 @@ export function App() {
                 <Route path="followups" element={<FollowupsPage />} />
                 <Route path="sourcing" element={<SourcingPage />} />
                 <Route path="reports" element={<ReportsPage />} />
-                <Route path="copilot" element={<CopilotPage />} />
-                <Route path="partner" element={<PartnerPage />} />
                 <Route path="rfq/:id" element={<WorkbenchPage />} />
                 <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
                 <Route path="approvals" element={<ApprovalsPage />} />

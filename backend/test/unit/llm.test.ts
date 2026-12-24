@@ -9,10 +9,15 @@ import { testEnv } from './env.js';
 
 type Json = Record<string, unknown>;
 
+/** What the workspace used in the last 24 hours. */
+let used = { calls: 0, usd: 0 };
 const rows: Json[] = [];
 const tenancy = {
   withTenant: async (_t: string, fn: (tx: unknown) => Promise<unknown>) =>
-    fn({ llmCall: { create: async ({ data }: { data: Json }) => rows.push(data) } }),
+    fn({
+      $queryRaw: async () => [used],
+      llmCall: { create: async ({ data }: { data: Json }) => rows.push(data) },
+    }),
 };
 const storage = { putObject: async () => undefined };
 
@@ -68,6 +73,18 @@ afterEach(() => vi.unstubAllGlobals());
 
 const run = (svc: LlmService, task: TaskName, input: unknown = {}, images?: string[]) =>
   svc.run<Json>(task, input, { tenantId: 't', rfqId: 'r', imagesBase64: images });
+
+describe('the daily limit of a workspace', () => {
+  afterEach(() => {
+    used = { calls: 0, usd: 0 };
+  });
+
+  it.each([{ calls: 5_000, usd: 0 }, { calls: 1, usd: 50 }])('stops at %j before anything is sent', async (reached) => {
+    used = reached;
+    await expect(run(service(ANTHROPIC), 'classify')).rejects.toThrow(/limit for today/);
+    expect(calls).toHaveLength(0);
+  });
+});
 
 describe('prompts and wire schemas', () => {
   it.each(TASK_NAMES)('%s has a versioned prompt that states its output fields', (task) => {

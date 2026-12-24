@@ -93,7 +93,7 @@ export function CatalogPage() {
         {!data?.items.length ? (
           <EmptyState icon={Package} title="No items found" description="Paste a catalog below, or update items from QuickBooks in Settings." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
@@ -147,20 +147,20 @@ export function CatalogPage() {
               className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:border-blue-500 focus:outline-none"
             />
             <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">
-              Preview Column Mapping
+              Check the columns
             </button>
           </form>
           {importPreview && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs">
               <span className="font-medium text-blue-900">
-                Mapping proposed ({Object.keys(importPreview.proposedMapping).length} columns detected).
+                Found {Object.values(importPreview.proposedMapping).filter(Boolean).length} columns that belong to an item.
               </span>
               <button
                 type="button"
                 onClick={() => void confirmImport()}
                 className="rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
               >
-                Confirm &amp; Enrich
+                Add these items
               </button>
             </div>
           )}
@@ -218,7 +218,7 @@ export function CustomersPage() {
         {!data?.items.length ? (
           <EmptyState icon={Users} title="No customers yet" />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
@@ -286,7 +286,7 @@ export function AliasesPage() {
         {!data?.items.length ? (
           <EmptyState icon={Tags} title="Nothing remembered yet" description="Approve a quote and its wording is remembered for that customer." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
@@ -386,7 +386,7 @@ export function PriceRulesPage() {
         {!data?.items.length ? (
           <EmptyState icon={Scale} title="No price rules" description="Quotes use the contract price from the ERP, or the list price." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>

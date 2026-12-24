@@ -15,7 +15,7 @@ export const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const WEBHOOK_SECRET = 'test-webhook-secret';
 const INTERNAL_KEY = 'test-internal-api-key-123456';
 export const TENANT = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-const PASSWORD = 'PassA12345!';
+export const PASSWORD = 'PassA12345!';
 const APP_DB_PASSWORD = 'integration-app-password';
 const MIGRATOR_DB_PASSWORD = 'integration-migrator-password';
 
@@ -141,9 +141,11 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
   const { TenancyService } = await import('../src/modules/tenancy/tenancy.service.js');
 
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const { redisCounter } = await import('../src/common/rate-limit.js');
+  const { RedisService } = await import('../src/modules/redis/redis.service.js');
   const { HTTP_APP_OPTIONS, configureHttp } = await import('../src/common/http-setup.js');
   const app = mod.createNestApplication<NestExpressApplication>({ ...HTTP_APP_OPTIONS, bufferLogs: false, logger: ['error'] });
-  configureHttp(app, loadConfig());
+  configureHttp(app, loadConfig(), redisCounter(mod.get(RedisService).getClient()));
   await app.init();
   const server = app.getHttpServer();
   const platform = mod.get(PlatformService);

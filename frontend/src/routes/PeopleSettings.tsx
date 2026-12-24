@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { SectionCard, StatusBadge, useToast } from '../components/ui';
+import { Modal } from '../components/Modal';
 import { useAuth } from '../lib/auth';
 
 type Role = 'rep' | 'manager' | 'admin' | 'readonly';
@@ -30,6 +31,9 @@ export function PeopleSettings() {
   const [role, setRole] = useState<Role>('rep');
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<(PasswordLink & { name: string }) | null>(null);
+  const [lostPhone, setLostPhone] = useState<Person | null>(null);
+  const [password, setPassword] = useState('');
+  const [refused, setRefused] = useState<string | null>(null);
   const { data: people } = useQuery({
     queryKey: ['users'],
     queryFn: () => apiFetch<{ items: Person[] }>('/v1/users'),
@@ -53,11 +57,12 @@ export function PeopleSettings() {
   const add = (e: React.FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      const res = await apiFetch<{ passwordLink: PasswordLink | null }>('/v1/users', {
+      const res = await apiFetch<{ passwordLink: PasswordLink | null; emailed: boolean }>('/v1/users', {
         method: 'POST',
         body: JSON.stringify({ name, email, role }),
       });
-      if (res.passwordLink) setLink({ ...res.passwordLink, name });
+      if (res.emailed) notify('success', `An invitation is on its way to ${email}`);
+      else if (res.passwordLink) setLink({ ...res.passwordLink, name });
       setName('');
       setEmail('');
       void qc.invalidateQueries({ queryKey: ['users'] });
@@ -68,6 +73,26 @@ export function PeopleSettings() {
     void run(async () => {
       setLink({ ...(await apiFetch<PasswordLink>(`/v1/users/${p.id}/password-link`, { method: 'POST' })), name: p.name });
     }, 'The link was not made. Try again.');
+
+  const closeLostPhone = () => {
+    setLostPhone(null);
+    setPassword('');
+    setRefused(null);
+  };
+  const resetTwoStep = (e: React.FormEvent) => {
+    e.preventDefault();
+    const p = lostPhone!;
+    setRefused(null);
+    void run(async () => {
+      try {
+        await apiFetch(`/v1/users/${p.id}/two-step/reset`, { method: 'POST', body: JSON.stringify({ password }) });
+      } catch (err) {
+        return setRefused(err instanceof ApiError ? err.message : 'The change was not saved. Try again.');
+      }
+      notify('success', `${p.name} can sign in with the password alone`);
+      closeLostPhone();
+    }, 'The change was not saved. Try again.');
+  };
 
   const setStatus = (p: Person, status: 'active' | 'disabled') =>
     void run(async () => {
@@ -93,7 +118,7 @@ export function PeopleSettings() {
   };
 
   return (
-    <SectionCard title="People" subtitle="Each person chooses their own password through a link you pass on.">
+    <SectionCard title="People" subtitle="Each person chooses their own password through a link.">
       <form onSubmit={add} className="grid gap-3 sm:grid-cols-[1fr_1.4fr_auto_auto] sm:items-end">
         <div>
           <label className="label" htmlFor="person-name">
@@ -165,9 +190,14 @@ export function PeopleSettings() {
                   New password link
                 </button>
                 {p.id !== session?.user.id && (
-                  <button type="button" disabled={busy} onClick={() => setStatus(p, 'disabled')} className="btn">
-                    Block sign-in
-                  </button>
+                  <>
+                    <button type="button" disabled={busy} onClick={() => setLostPhone(p)} className="btn">
+                      Lost phone
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => setStatus(p, 'disabled')} className="btn">
+                      Block sign-in
+                    </button>
+                  </>
                 )}
               </>
             )}
@@ -190,6 +220,41 @@ export function PeopleSettings() {
           </span>
         </label>
       )}
+
+      <Modal open={lostPhone !== null} onClose={closeLostPhone} title={`Turn off sign-in codes for ${lostPhone?.name ?? ''}?`}>
+        <form onSubmit={resetTwoStep} className="space-y-4 text-sm">
+          <p className="text-slate-700">
+            Only do this when you are sure it is them asking. They then sign in with the password alone, and get an email about it.
+          </p>
+          <div>
+            <label className="label" htmlFor="lost-phone-password">
+              Your own password
+            </label>
+            <input
+              id="lost-phone-password"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="field"
+            />
+          </div>
+          {refused && (
+            <p role="alert" className="text-red-700">
+              {refused}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={closeLostPhone} className="btn">
+              Keep the codes
+            </button>
+            <button type="submit" disabled={busy} className="btn btn-primary">
+              Turn off codes
+            </button>
+          </div>
+        </form>
+      </Modal>
     </SectionCard>
   );
 }

@@ -82,7 +82,7 @@ export class CatalogController {
       });
       const items = candidates
         .flatMap((c) => {
-          const differences = substituteDifferences(pack, original, itemAttributes(c, pack));
+          const differences = substituteDifferences(pack, original, itemAttributes(c, pack), [target.name, c.name]);
           return differences ? [{ item: c, differences, inStock: Number(c.qty_available_cache ?? 0) > 0 }] : [];
         })
         .sort((a, b) => Number(b.inStock) - Number(a.inStock) || a.differences.length - b.differences.length)

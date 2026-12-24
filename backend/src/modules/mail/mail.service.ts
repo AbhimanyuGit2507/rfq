@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
+import { FREE_MAIL_DOMAINS } from '../customers/free-mail.js';
 import { mintBuyerLink } from '../quotations/buyer-link.js';
 import { QuotationsService } from '../quotations/quotations.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -37,6 +38,16 @@ export interface SendRequest {
 }
 
 const conflict = (message: string) => new AppError('INVALID_TRANSITION', message, HttpStatus.CONFLICT);
+
+/**
+ * Prices go back to whoever asked. An address written in the message is only used when it is at the
+ * same company, or when a colleague passed the request on and the sender is not the buyer.
+ */
+export function replyTo(sender: string, written: string | null, senderIsColleague: boolean): string {
+  const domain = (a: string) => a.split('@')[1]?.toLowerCase();
+  if (!sender || senderIsColleague) return written ?? '';
+  return written && domain(written) === domain(sender) && !FREE_MAIL_DOMAINS.has(domain(sender)!) ? written : sender;
+}
 
 @Injectable()
 export class MailService {
@@ -125,13 +136,17 @@ export class MailService {
       this.quotes.buildReplyText(session.tenantId, quotationId),
     ]);
     const header = (version.header ?? {}) as Record<string, string | null>;
-    let to = header.contactEmail ?? '';
-    if (!to && quotation.rfq_id) {
-      const rfq = await this.tenancy.withTenant(session.tenantId, (tx) =>
-        tx.rfq.findUnique({ where: { id: quotation.rfq_id! }, select: { message: { select: { sender_address: true } } } }),
-      );
-      to = rfq?.message.sender_address.includes('@') ? rfq.message.sender_address : '';
-    }
+    const { sender, isColleague } = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const rfq = quotation.rfq_id
+        ? await tx.rfq.findUnique({ where: { id: quotation.rfq_id }, select: { message: { select: { sender_address: true } } } })
+        : null;
+      const address = rfq?.message.sender_address.includes('@') ? rfq.message.sender_address : '';
+      const same = { equals: address, mode: 'insensitive' as const };
+      const colleague =
+        address && ((await tx.user.findFirst({ where: { email: same } })) ?? (await tx.mailbox.findFirst({ where: { display_address: same } })));
+      return { sender: address, isColleague: Boolean(colleague) };
+    });
+    const to = replyTo(sender, header.contactEmail ?? null, isColleague);
     return { to, subject: reply.subject, body: `${reply.text}\n\nSee and accept it online: ${LINK_PLACEHOLDER}` };
   }
 

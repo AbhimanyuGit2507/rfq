@@ -22,6 +22,7 @@ export function LoginPage() {
   const [pendingToken, setPendingToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Leaving only once the session has loaded: going earlier bounced people straight back here.
@@ -30,6 +31,7 @@ export function LoginPage() {
   const run = async (e: React.FormEvent, fn: () => Promise<void>) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setSubmitting(true);
     try {
       await fn();
@@ -52,6 +54,23 @@ export function LoginPage() {
       }
       if (res.csrfToken) setCsrfToken(res.csrfToken);
       await refetch();
+    });
+
+  const forgot = (e: React.FormEvent) =>
+    run(e, async () => {
+      if (!email.includes('@')) {
+        setError('Type your work email first, then press “I forgot my password”.');
+        return;
+      }
+      const { emailed } = await apiFetch<{ emailed: boolean }>('/v1/auth/password-link/request', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      setNotice(
+        emailed
+          ? `If ${email.trim()} can sign in here, a link to choose a new password is on its way.`
+          : 'Ask your administrator for a new password link.',
+      );
     });
 
   const verify = (e: React.FormEvent) =>
@@ -82,6 +101,12 @@ export function LoginPage() {
             </p>
           )}
 
+          {notice && (
+            <p role="status" className="mt-4 rounded-lg bg-white px-3 py-2 text-sm">
+              {notice}
+            </p>
+          )}
+
           {error && (
             <div role="alert" className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
               {error}
@@ -104,6 +129,7 @@ export function LoginPage() {
               <button type="submit" disabled={submitting} className="btn btn-primary w-full py-2.5 text-sm">
                 {submitting ? 'Checking…' : 'Continue'}
               </button>
+              <p className="text-sm text-slate-600">Lost your phone? An admin at your company can turn the codes off for you.</p>
             </form>
           ) : (
             <form onSubmit={signIn} className="mt-5 space-y-4">
@@ -138,7 +164,9 @@ export function LoginPage() {
               <button type="submit" disabled={submitting} className="btn btn-primary w-full py-2.5 text-sm">
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
-              <p className="text-sm text-slate-600">Forgot your password? Ask your administrator for a new password link.</p>
+              <button type="button" className="text-sm text-blue-700 underline" disabled={submitting} onClick={(e) => void forgot(e)}>
+                I forgot my password
+              </button>
             </form>
           )}
 

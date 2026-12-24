@@ -101,8 +101,25 @@ export interface FastenerSize {
 }
 
 export function parseFastenerSize(raw: string): FastenerSize {
-  const text = foldSizeText(raw);
+  return readFastenerSize(foldSizeText(raw)).size;
+}
+
+/** "2 1/2 washer" opens with either a size of 2-1/2 or two of 1/2. */
+const isAmbiguousStart = (index: number, dia: string) => index === 0 && /^[1-9]\s+\d+\//.test(dia);
+
+/**
+ * The size in folded text, and the text with the size blanked out (same length), so that what was
+ * not read can be told from what was.
+ */
+export function readFastenerSize(text: string): { size: FastenerSize; rest: string } {
   const out: FastenerSize = {};
+  let rest = text;
+  // A thread class other than the usual 2A/2B is part of the size as written, but nothing checks it.
+  const read = (m: RegExpMatchArray) => {
+    const kept = m[0].replace(/\b[13][ab]\b/gi, (c) => '\u0001'.repeat(c.length));
+    const blank = [...kept].map((c, i) => (c === '\u0001' ? m[0][i]! : ' ')).join('');
+    rest = rest.slice(0, m.index) + blank + rest.slice(m.index! + m[0].length);
+  };
 
   for (const m of text.matchAll(RE_INCH_THREAD)) {
     const g = m.groups!;
@@ -112,6 +129,7 @@ export function parseFastenerSize(raw: string): FastenerSize {
     out.diameter = dia;
     out.thread_pitch = `${tpi} tpi`;
     out.length = readLength(g.len, g.unit);
+    read(m);
     break;
   }
 
@@ -127,6 +145,7 @@ export function parseFastenerSize(raw: string): FastenerSize {
       out.diameter = `${Number(g.dia)} mm`;
       out.thread_pitch = `${aIsPitch ? a : pitches[0]} mm`;
       if (len !== undefined) out.length = `${len} mm`;
+      read(m);
       break;
     }
   }
@@ -140,26 +159,33 @@ export function parseFastenerSize(raw: string): FastenerSize {
           ? numberedDiameter(Number(num[1]))
           : null
         : (parseInches(g.dia!.replace(/^\d{2,}[ ]+/, ''))?.toNumber() ?? null);
-      if (dia === null || dia > 4 || (!num && !g.dia!.includes('/') && !/["']/.test(m[0]))) continue;
+      if (dia === null || dia > 4 || isAmbiguousStart(m.index, g.dia!) || (!num && !g.dia!.includes('/') && !/["']/.test(m[0]))) continue;
       out.diameter = dia;
       out.length = readLength(g.len, g.unit);
+      read(m);
       break;
     }
   }
 
   if (out.diameter === undefined) {
     const lone = [...text.matchAll(RE_LONE_DIA)];
-    if (lone.length === 1) {
+    if (lone.length === 1 && !isAmbiguousStart(lone[0]!.index, lone[0]!.groups!.dia!)) {
       const raw1 = lone[0]!.groups!.dia!;
       const num = raw1.match(/^#\s?(\d+)$/);
       const dia = num ? numberedDiameter(Number(num[1])) : parseInches(raw1)?.toNumber();
-      if (dia !== undefined && dia <= 4) out.diameter = dia;
+      if (dia !== undefined && dia <= 4) {
+        out.diameter = dia;
+        read(lone[0]!);
+      }
     }
   }
 
   if (out.length === undefined) {
     const stated = RE_STATED_LEN.exec(text);
-    if (stated) out.length = readLength(stated.groups!.len, stated.groups!.unit);
+    if (stated) {
+      out.length = readLength(stated.groups!.len, stated.groups!.unit);
+      read(stated);
+    }
   }
-  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
+  return { size: Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined)), rest };
 }

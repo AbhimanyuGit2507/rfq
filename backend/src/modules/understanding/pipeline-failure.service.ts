@@ -5,6 +5,7 @@ import type { Job } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
+import { FinalError } from './final-error.js';
 
 /** Pipeline jobs whose entityId is an RFQ, with what a rep should be told. */
 const RFQ_JOBS: Record<string, string> = {
@@ -19,7 +20,14 @@ const RFQ_JOBS: Record<string, string> = {
 };
 const UNREADABLE = 'The message could not be read.';
 
-type PipelineJobData = { tenantId?: string; entityId?: string; replayRfqId?: string | null; rawKey?: string };
+type PipelineJobData = {
+  tenantId?: string;
+  entityId?: string;
+  replayRfqId?: string | null;
+  rawKey?: string;
+  relatedQuoteId?: string | null;
+  presetCustomerId?: string | null;
+};
 
 /**
  * When a pipeline job has used up its retries, marks the RFQ as failed with a reason and notifies
@@ -37,7 +45,15 @@ export class PipelineFailureService implements OnApplicationBootstrap {
       if (!(instance instanceof WorkerHost)) continue;
       instance.worker.on('failed', (job: Job | undefined, error: Error) => {
         // finishedOn is set only once BullMQ will not retry the job again.
-        if (!job?.finishedOn) return;
+        if (!job?.finishedOn) {
+          logJson('warn', 'A job failed and will run again', {
+            jobId: job?.id,
+            stage: job?.name,
+            attempt: job?.attemptsMade,
+            err: error.message.slice(0, 300),
+          });
+          return;
+        }
         void reportError(error, { where: `job ${job.name}`, tenantId: (job.data as PipelineJobData | undefined)?.tenantId });
         this.handleFinalFailure(job, error).catch((err: unknown) =>
           logJson('error', 'Could not record a failed pipeline job', {
@@ -65,12 +81,12 @@ export class PipelineFailureService implements OnApplicationBootstrap {
     }
     if (!data.entityId || !(stage in RFQ_JOBS || stage === 'understand.classify')) return;
     const { entityId } = data;
-    const reason = RFQ_JOBS[stage] ?? UNREADABLE;
+    const reason = error instanceof FinalError ? error.message : (RFQ_JOBS[stage] ?? UNREADABLE);
 
     await this.tenancy.withTenant(tenantId, async (tx) => {
       const rfq =
         stage === 'understand.classify'
-          ? await this.rfqForMessage(tx, tenantId, entityId, data.replayRfqId)
+          ? await this.rfqForMessage(tx, tenantId, entityId, data)
           : await tx.rfq.findUnique({ where: { id: entityId } });
       if (!rfq || rfq.status === 'closed') return;
 
@@ -99,13 +115,20 @@ export class PipelineFailureService implements OnApplicationBootstrap {
   }
 
   /** Classification creates the RFQ, so when it fails one is created here for the message to appear under. */
-  private async rfqForMessage(tx: TenantTx, tenantId: string, messageId: string, replayRfqId?: string | null) {
-    if (replayRfqId) return tx.rfq.findUnique({ where: { id: replayRfqId } });
+  private async rfqForMessage(tx: TenantTx, tenantId: string, messageId: string, data: PipelineJobData) {
+    if (data.replayRfqId) return tx.rfq.findUnique({ where: { id: data.replayRfqId } });
     if (await tx.rfq.findFirst({ where: { message_id: messageId } })) return null;
     const message = await tx.message.findUnique({ where: { id: messageId } });
     if (!message) return null;
+    const quote = data.relatedQuoteId
+      ? await tx.quotation.findUnique({ where: { id: data.relatedQuoteId }, select: { owner_user_id: true } })
+      : null;
+    // What was known about the message is kept, because reading it again starts from this request.
     return tx.rfq.create({
       data: {
+        related_quote_id: quote ? data.relatedQuoteId : null,
+        customer_id: data.presetCustomerId ?? null,
+        owner_user_id: quote?.owner_user_id ?? null,
         tenant_id: tenantId,
         message_id: messageId,
         intent: 'NEW_RFQ',

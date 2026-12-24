@@ -47,6 +47,8 @@ export interface EvaluateRulesInput {
   header: {
     shipTo: string | null;
     requestedDate: string | null;
+    /** Files, or parts of files, that could not be read. Items may be missing. */
+    fileProblems?: string[];
   };
   live: LiveCommercialSnapshot | null;
   thresholds: ThresholdConfig;
@@ -89,6 +91,14 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       severity: 'warning',
       message: `Missing required header fields: ${missing.join(', ')}`,
       data: { missing },
+    });
+  }
+
+  if (header.fileProblems?.length) {
+    out.push({
+      code: 'FILE_NOT_READ',
+      severity: 'critical',
+      message: `Items may be missing. ${header.fileProblems.join(' ')}`,
     });
   }
 

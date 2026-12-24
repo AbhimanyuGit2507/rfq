@@ -16,3 +16,4 @@ packages/*/dist/
 golden/real/
 *.tsbuildinfo
 
+infra/production.env

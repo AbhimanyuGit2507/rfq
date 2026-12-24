@@ -89,6 +89,7 @@ export DATABASE_URL="postgresql://cd_app:cd_app_dev_password@localhost:${PG_PORT
 export DATABASE_MIGRATE_URL="postgresql://postgres:postgres_dev_password@localhost:${PG_PORT}/cd_db?schema=public"
 export REDIS_URL="redis://localhost:${REDIS_PORT}"
 export S3_ENDPOINT="http://localhost:${S3_PORT}"
+export SMTP_URL="smtp://localhost:${SMTP_PORT}"
 export SIDECAR_URL="http://localhost:${SIDECAR_PORT}"
 export APP_BASE_URL="http://localhost:${PORT}"
 export WEB_BASE_URL="http://localhost:${FRONTEND_PORT}"
@@ -125,20 +126,7 @@ for i in $(seq 1 45); do
 done
 
 echo "[counterdesk] Ensuring S3 bucket '${S3_BUCKET}' exists..."
-node --input-type=module -e "
-  import { CreateBucketCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
-  const s3 = new S3Client({
-    endpoint: process.env.S3_ENDPOINT,
-    region: process.env.S3_REGION || 'us-east-1',
-    forcePathStyle: true,
-    credentials: { accessKeyId: process.env.S3_ACCESS_KEY, secretAccessKey: process.env.S3_SECRET_KEY },
-  });
-  try {
-    await s3.send(new HeadBucketCommand({ Bucket: process.env.S3_BUCKET }));
-  } catch {
-    await s3.send(new CreateBucketCommand({ Bucket: process.env.S3_BUCKET }));
-  }
-"
+node "$ROOT_DIR/scripts/ensure-bucket.mjs"
 
 echo "[counterdesk] Running database migrations and demo seed..."
 npx prisma migrate deploy --schema "$ROOT_DIR/prisma/schema.prisma"

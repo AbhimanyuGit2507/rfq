@@ -16,6 +16,7 @@ export interface AuthMeResponse {
     name: string;
     role: UserRole;
     permissions: Permission[];
+    twoStep: boolean;
   };
   settings: {
     currency: string;

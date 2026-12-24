@@ -1,0 +1,76 @@
+# Production on one server. PostgreSQL 16 with pgvector, Redis and S3 storage are yours to provide.
+#   cp infra/production.env.example infra/production.env   (fill it in, keep it out of git)
+#   docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --build
+# See docs/runbooks/going-live.md.
+name: counterdesk
+
+x-backend: &backend
+  image: counterdesk-backend:${VERSION:-latest}
+  build:
+    context: ..
+    dockerfile: infra/Dockerfile.backend
+  env_file: [production.env]
+  logging: &logging
+    driver: json-file
+    options: { max-size: 20m, max-file: '5' }
+
+services:
+  release:
+    <<: *backend
+    command: ['sh', 'scripts/release.sh']
+    healthcheck: { disable: true }
+    restart: 'no'
+
+  api:
+    <<: *backend
+    environment: { MODE: api, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', TRUST_PROXY_HOPS: '${TRUST_PROXY_HOPS:-1}', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
+    depends_on:
+      release: { condition: service_completed_successfully }
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  worker:
+    <<: *backend
+    environment: { MODE: worker, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
+    depends_on:
+      release: { condition: service_completed_successfully }
+      sidecar: { condition: service_healthy }
+    restart: unless-stopped
+    # Long enough to finish the request it is reading.
+    stop_grace_period: 2m
+
+  sidecar:
+    image: counterdesk-sidecar:${VERSION:-latest}
+    build:
+      context: ../sidecar
+      dockerfile: ../infra/Dockerfile.sidecar
+    environment:
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Start with --env-file infra/production.env}
+    mem_limit: 1536m
+    restart: unless-stopped
+    logging: *logging
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    image: counterdesk-web:${VERSION:-latest}
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.web
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}
+      STORAGE_ORIGIN: ${STORAGE_ORIGIN:?The address in S3_ENDPOINT, without a path}
+      API_UPSTREAM: api:3001
+    ports: ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443']
+    volumes: ['caddy_data:/data']
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  caddy_data:

@@ -2,15 +2,16 @@ import crypto from 'node:crypto';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import { CreateUserRequestSchema, UserRoleSchema } from '@cd/contracts';
 import { z } from 'zod';
-import { getConfig } from '../../common/config.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuthService } from '../auth/auth.service.js';
+import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { newIntakeAddress } from '../workspace/provision.js';
 
 const text = z.string().trim().max(2000).nullable().optional();
 /** What buyers see of the distributor, on the quote PDF and the buyer's page. */
@@ -71,6 +72,7 @@ const PatchThresholdsSchema = z.object({
   ),
 });
 
+const ConfirmSchema = z.object({ password: z.string().min(1).max(200) });
 const PatchUserSchema = z.object({
   name: z.string().min(1).optional(),
   role: UserRoleSchema.optional(),
@@ -88,6 +90,7 @@ export class SettingsController {
     private readonly platform: PlatformService,
     private readonly auth: AuthService,
     private readonly audit: AuditService,
+    private readonly mail: SystemMailService,
   ) {}
 
   @Get('settings')
@@ -117,7 +120,7 @@ export class SettingsController {
         { id: 'company', label: 'Add your company name and address', to: '/settings', done: Boolean(branding.address) },
         { id: 'catalog', label: 'Bring in your items', to: '/catalog', done: items > 0 },
         { id: 'customers', label: 'Bring in your customers', to: '/customers', done: customers > 0 },
-        { id: 'email', label: 'Create the address buyer emails are forwarded to', to: '/settings', done: mailboxes > 0 },
+        { id: 'email', label: 'Create the address buyer emails are redirected to', to: '/settings', done: mailboxes > 0 },
         { id: 'margin', label: 'Set the lowest margin a rep may quote', to: '/settings', done: floor > 0 },
         { id: 'team', label: 'Invite the people who will quote', to: '/settings', done: users > 1 },
         { id: 'request', label: 'Try one real request', to: '/inbox', done: requests > 0 },
@@ -261,7 +264,14 @@ export class SettingsController {
       throw err;
     }
     const passwordLink = passHash ? null : await this.auth.issuePasswordLink(session.tenantId, userId, session.userId);
-    return { ...created, passwordLink };
+    const emailed = passwordLink
+      ? await this.mail.invite(created.email, {
+          name: created.name,
+          workspace: (await this.platform.getWorkspace(session.tenantId))?.name ?? 'your company',
+          ...passwordLink,
+        })
+      : false;
+    return { ...created, passwordLink, emailed };
   }
 
   /** A new link for someone who lost theirs or forgot their password. */
@@ -285,6 +295,40 @@ export class SettingsController {
       }),
     );
     return link;
+  }
+
+  /** For someone who lost the phone with their codes. They sign in with the password and can set it up again. */
+  @Post('users/:id/two-step/reset')
+  @RequirePermission('admin:users')
+  async resetTwoStep(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(ConfirmSchema)) body: z.infer<typeof ConfirmSchema>,
+  ) {
+    if (id === session.userId) {
+      throw new AppError('VALIDATION_FAILED', 'Another admin has to do this for you', HttpStatus.BAD_REQUEST);
+    }
+    await this.auth.confirmPassword(session, body.password);
+    const email = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id }, select: { email: true } });
+      if (!user) throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'user.two_step_reset',
+        entity: 'user',
+        entityId: id,
+      });
+      return user.email;
+    });
+    await this.platform.setMfaSecret(id, null);
+    await this.mail.send(
+      email,
+      'Sign-in codes were turned off for you',
+      `An admin of your workspace turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.\n\nIf you did not ask for this, tell your admin at once.\n`,
+    );
+    return { ok: true };
   }
 
   @Patch('users/:id')
@@ -341,12 +385,9 @@ export class SettingsController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(CreateMailboxSchema)) body: z.infer<typeof CreateMailboxSchema>,
   ) {
-    const cfg = getConfig();
     const tenantRows = await this.platform.listActiveTenants();
     const t = tenantRows.find((r) => r.id === session.tenantId);
-    const slug = t?.slug ?? session.tenantId.slice(0, 8);
-    const rand6 = crypto.randomBytes(3).toString('hex');
-    const intakeAddress = `${slug}-${rand6}@${cfg.INTAKE_DOMAIN}`;
+    const intakeAddress = newIntakeAddress(t?.slug ?? session.tenantId.slice(0, 8));
     const mailboxId = crypto.randomUUID();
 
     const mb = await this.tenancy.withTenant(session.tenantId, async (tx) => {

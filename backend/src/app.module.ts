@@ -9,6 +9,7 @@ import { AdminController } from './modules/admin/admin.controller.js';
 import { ExportsProcessor } from './modules/admin/exports.processor.js';
 import { MaintenanceProcessor } from './modules/admin/maintenance.processor.js';
 import { ExportsService } from './modules/admin/exports.service.js';
+import { RequeueService } from './modules/admin/requeue.service.js';
 import { PartnersController } from './modules/admin/partners.controller.js';
 import { SettingsController } from './modules/admin/settings.controller.js';
 import { AuditService } from './modules/audit/audit.service.js';
@@ -34,6 +35,7 @@ import { FollowupsController } from './modules/followups/followups.controller.js
 import { FollowupsProcessor } from './modules/followups/followups.processor.js';
 import { FollowupsService } from './modules/followups/followups.service.js';
 import { HealthController } from './modules/health/health.controller.js';
+import { HealthService } from './modules/health/health.service.js';
 import { SingletonGuardService } from './modules/health/singleton.guard.js';
 import { ChannelsController } from './modules/intake/channels.controller.js';
 import { IntakeController } from './modules/intake/intake.controller.js';
@@ -52,6 +54,7 @@ import { QuotePricingService } from './modules/pricing/quote-pricing.service.js'
 import { WorkspaceController } from './modules/workspace/workspace.controller.js';
 import { MailController } from './modules/mail/mail.controller.js';
 import { MailService } from './modules/mail/mail.service.js';
+import { SystemMailService } from './modules/mail/system-mail.service.js';
 import { NotificationsController } from './modules/notifications/notifications.controller.js';
 import { BuyerLinksController } from './modules/quotations/buyer-links.controller.js';
 import { QuotationsController } from './modules/quotations/quotations.controller.js';
@@ -171,6 +174,9 @@ const workerProviders =
     OrdersService,
     SourcingService,
     CopilotService,
+    RequeueService,
+    SystemMailService,
+    HealthService,
     ExportsService,
     ...workerProviders,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },

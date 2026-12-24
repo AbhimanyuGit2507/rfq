@@ -172,7 +172,7 @@ export class QuotationsService {
     );
 
     const matchByLine = new Map(pre.matchResults.map((m) => [m.lineNo, m]));
-    const headerJson = (pre.rfq.header ?? {}) as Partial<ExtractedHeader>;
+    const headerJson = (pre.rfq.header ?? {}) as Partial<ExtractedHeader> & { fileProblems?: string[] };
     const validityDays = pre.settings?.quote_validity_days ?? 30;
     const validUntil = new Date(Date.now() + validityDays * 86_400_000).toISOString().slice(0, 10);
     const defaultFreight = (pre.settings?.default_freight ?? null) as FreightConfig | null;
@@ -207,6 +207,7 @@ export class QuotationsService {
         header: {
           shipTo: headerJson.shipTo?.raw ?? null,
           requestedDate: headerJson.requestedDate ?? null,
+          fileProblems: headerJson.fileProblems,
         },
         freight: defaultFreight,
         live,
@@ -254,6 +255,7 @@ export class QuotationsService {
             validUntil,
             currency: pre.settings?.currency ?? 'USD',
             notes: headerJson.notes ?? null,
+            ...(headerJson.fileProblems ? { fileProblems: headerJson.fileProblems } : {}),
           },
           freight: defaultFreight as unknown as object,
           subtotal: computed.pricedQuote.subtotal,
@@ -480,7 +482,7 @@ export class QuotationsService {
       incrementRowVersion: boolean;
     },
   ) {
-    const hdr = (params.version.header ?? {}) as { shipTo?: string | null; requestedDate?: string | null };
+    const hdr = (params.version.header ?? {}) as { shipTo?: string | null; requestedDate?: string | null; fileProblems?: string[] };
     const freight = (params.version.freight ?? null) as FreightConfig | null;
     const live = params.live ?? (params.version.live_snapshot as LiveCommercialSnapshot | null);
 
@@ -507,7 +509,7 @@ export class QuotationsService {
     const computed = await this.pricing.priceAndEvaluate(tx, {
       tenantId: params.tenantId,
       customerId: params.quotation.customer_id,
-      header: { shipTo: hdr.shipTo ?? null, requestedDate: hdr.requestedDate ?? null },
+      header: { shipTo: hdr.shipTo ?? null, requestedDate: hdr.requestedDate ?? null, fileProblems: hdr.fileProblems },
       freight,
       live,
       lines: lineInputs,
@@ -1395,15 +1397,23 @@ export class QuotationsService {
                 version: q.current_version,
               },
             },
-            include: { exceptions: true },
+            include: { exceptions: true, lines: { select: { id: true, raw_buyer_text: true } } },
           })
         : null;
       return { rfq, q, v };
     });
 
-    const missingFields = (data.v?.exceptions ?? [])
-      .filter((e) => e.severity === 'critical' || e.code === 'MISSING_REQUIRED_FIELDS')
-      .map((e) => e.message);
+    // The buyer reads this. Only what they can answer goes in, never why we stopped (margin, credit, stock).
+    const written = (lineId: string | null) => data.v?.lines.find((l) => l.id === lineId)?.raw_buyer_text ?? 'one of the items';
+    const missingFields = (data.v?.exceptions ?? []).flatMap((e) => {
+      if (e.code === 'MISSING_REQUIRED_FIELDS') return (e.data as { missing?: string[] } | null)?.missing ?? [];
+      if (e.code === 'MISSING_QTY') return [`quantity of: ${written(e.line_id)}`];
+      if (e.code === 'UNMATCHED_LINE') return [`exact size, grade, material and finish of: ${written(e.line_id)}`];
+      return [];
+    });
+    if (missingFields.length === 0) {
+      throw new AppError('VALIDATION_FAILED', 'There is nothing on this quote that the buyer needs to answer', HttpStatus.BAD_REQUEST);
+    }
 
     const { output } = await this.llm.run<DraftClarificationOutput>(
       'draft_clarification',

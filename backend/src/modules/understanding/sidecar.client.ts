@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ParsedDocument, ParsedDocumentSchema } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
+import { FinalError } from './final-error.js';
 
 @Injectable()
 export class SidecarClient {
@@ -44,6 +45,9 @@ export class SidecarClient {
         signal: controller.signal,
       });
       if (!res.ok) {
+        if (res.status === 413 || res.status === 422) {
+          throw new FinalError(`The attachment “${params.filename}” is damaged, protected or too large to read.`);
+        }
         throw new Error(`Sidecar /v1/parse failed: HTTP ${res.status}`);
       }
       const json = await res.json();

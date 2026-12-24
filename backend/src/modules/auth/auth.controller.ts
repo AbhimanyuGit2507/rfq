@@ -2,7 +2,9 @@ import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common'
 import { LoginRequestSchema, MfaVerifyRequestSchema, PRODUCT_NAME } from '@cd/contracts';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { logJson } from '../../common/logger.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { CurrentSession, Public } from './auth.guard.js';
@@ -19,6 +21,7 @@ const MfaConfirmSchema = z.object({
 });
 
 const LinkTokenSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
+const ForgottenSchema = z.object({ email: z.string().email() });
 const SetPasswordSchema = LinkTokenSchema.extend({ password: z.string().min(10).max(128) });
 
 @Controller('v1/auth')
@@ -27,6 +30,7 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
+    private readonly mail: SystemMailService,
   ) {}
 
   @Public()
@@ -94,6 +98,17 @@ export class AuthController {
     };
   }
 
+  /** Says the same whether or not the address signs in here, so it cannot be used to find out who does. */
+  @Public()
+  @Post('password-link/request')
+  @HttpCode(200)
+  requestPasswordLink(@Body(new ZodValidationPipe(ForgottenSchema)) body: z.infer<typeof ForgottenSchema>) {
+    void this.auth.emailPasswordLink(body.email).catch((err: unknown) =>
+      logJson('error', 'A password link was not made', { err: err instanceof Error ? err.message : String(err) }),
+    );
+    return { emailed: this.mail.configured };
+  }
+
   @Public()
   @Post('password-link/check')
   @HttpCode(200)
@@ -134,6 +149,7 @@ export class AuthController {
         name: session.name,
         role: session.role,
         permissions: session.permissions,
+        twoStep: (await this.platform.lookupLogin(session.email))?.mfa_enabled ?? false,
       },
       settings: settings
         ? {

@@ -40,6 +40,10 @@ extractors:
     emits:
       nominal_size: "DN {dn}"
 noise_words: [please, need, asap, qty, the, for]
+filler_words:
+  [a, an, the, of, for, and, or, to, with, w, in, at, x, by, is, are, me, my, us, our, we, i, you, your, can, could,
+   please, pls, plz, need, needs, want, quote, price, pricing, rfq, asap, urgent, usual, thanks, thank, hi, hello, qty, quantity,
+   pieces, piece, pcs, pc, item, items, line, approx, about, new, inch, inches, long, size, standard, std, regular]
 abbreviations:
   ss: stainless
   bv: ball valve

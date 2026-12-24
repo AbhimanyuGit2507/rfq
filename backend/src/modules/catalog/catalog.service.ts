@@ -267,7 +267,7 @@ export class CatalogService {
       await this.storage.putObject(rejectKey, rejects.join('\n'), 'text/csv');
     }
 
-    const embeddings = await this.embeddings.embedBatch(validRows.map((v) => v.embedText));
+    const embeddings = this.embeddings.embedBatch(validRows.map((v) => v.embedText));
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (let i = 0; i < validRows.length; i++) {

@@ -52,3 +52,9 @@ describe('packages/vertical-packs — fasteners', () => {
   });
 });
 
+
+describe('polite words', () => {
+  it.each(['fasteners', 'pvf', 'electrical'])('are not questions about the item in %s', (id) => {
+    expect(loadDefaultPack(id).unread('please quote for our plant, thanks')).toEqual(['plant']);
+  });
+});

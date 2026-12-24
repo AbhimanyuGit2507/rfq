@@ -199,6 +199,9 @@ export const EvidenceSchema = z.object({
     'buyer_less_specific',
     'buyer_ambiguous',
     'not_stated',
+    // Words, not attributes: something was written that nothing else here accounts for.
+    'buyer_adds',
+    'item_adds',
   ]),
   requested: z.string().nullable(),
   item: z.string().nullable(),

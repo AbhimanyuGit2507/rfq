@@ -257,7 +257,7 @@ export function OrderReviewPage() {
           <h2 id="order-lines" className="mb-2 text-lg font-semibold">
             What they ordered
           </h2>
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-sm">
               <tbody className="divide-y divide-slate-200">
                 {data.lines.map((l) => (

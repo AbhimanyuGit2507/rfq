@@ -6,6 +6,7 @@ import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
 import { StatusBadge, useToast } from '../components/ui';
 import { formatMoney, formatPct } from '../lib/format';
+import { CustomerPicker } from './workbench/CustomerPicker';
 import {
   BuyerQuestionDialog,
   CatalogDialog,
@@ -46,14 +47,11 @@ export function WorkbenchPage() {
   const [undo, setUndo] = useState<UndoStep[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pickingCustomer, setPickingCustomer] = useState(false);
 
   const { data, isLoading, error: loadError } = useQuery({
     queryKey: ['rfq', id],
     queryFn: () => apiFetch<RfqDetail>(`/v1/rfqs/${id}`),
-  });
-  const { data: customers } = useQuery({
-    queryKey: ['customers', 'all'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string; name: string }> }>('/v1/customers?limit=100'),
   });
 
   const quote = data?.quote ?? null;
@@ -124,6 +122,14 @@ export function WorkbenchPage() {
       method,
       body: JSON.stringify({ rowVersion: version!.row_version, ...body }),
     });
+
+  const pickCustomer = (customerId: string) => {
+    setPickingCustomer(false);
+    void change(() => send('/header', 'PATCH', { customerId }));
+  };
+
+  const readAgain = () =>
+    void change(() => apiFetch(`/v1/rfqs/${id}/retry`, { method: 'POST' }), 'Reading it again. The quote appears here when it is done.');
 
   const patchLine = async (line: QuoteLine, patch: UndoStep['patch'], back: UndoStep['patch']) => {
     const ok = await change(() => send(`/lines/${line.id}`, 'PATCH', patch));
@@ -241,6 +247,7 @@ export function WorkbenchPage() {
   }
 
   const { rfq } = data;
+  const guess = rfq.header?.customerGuess;
   const lineById = (lineId: string | null) => ordered.find((l) => l.id === lineId) ?? null;
   const rowProps = (line: QuoteLine) => ({
     line,
@@ -268,9 +275,11 @@ export function WorkbenchPage() {
           <button type="button" className="btn btn-quiet hidden lg:inline-flex" onClick={() => setDialog({ kind: 'shortcuts' })}>
             Shortcuts
           </button>
-          <button type="button" className="btn" onClick={() => void askBuyer()}>
-            Ask the buyer
-          </button>
+          {quote && (
+            <button type="button" className="btn" onClick={() => void askBuyer()}>
+              Ask the buyer
+            </button>
+          )}
           {quote && (
             <Link to={`/quote/${quote.quotation.id}/preview`} className={`btn ${frozen ? 'btn-primary' : ''}`}>
               {frozen ? 'Open the quote' : 'Preview'}
@@ -301,21 +310,19 @@ export function WorkbenchPage() {
         <div className="flex min-h-0 min-w-0 flex-col">
           <div className="min-h-0 flex-1 bg-slate-50 px-4 py-4 lg:overflow-auto">
             {!quote || !version ? (
-              <p className="text-slate-600">
-                {rfq.status === 'failed'
-                  ? 'This request could not be read. An admin can see why and run it again under System.'
-                  : 'Reading the request. The quote appears here in a few seconds.'}
-              </p>
+              <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={readAgain} />
             ) : (
               <>
                 <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-sm">
                   {!customerUnknown && (
-                    <CustomerSelect
-                      value={rfq.customer_id}
-                      customers={customers?.items ?? []}
-                      disabled={frozen || busy}
-                      onChange={(customerId) => void change(() => send('/header', 'PATCH', { customerId }))}
-                    />
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold">{data.customerName ?? 'No customer'}</span>
+                      {!frozen && (
+                        <button type="button" className="text-blue-700 underline" onClick={() => setPickingCustomer((p) => !p)}>
+                          {pickingCustomer ? 'Keep this customer' : 'Change'}
+                        </button>
+                      )}
+                    </span>
                   )}
                   <span className="text-slate-600">
                     Ship to <span className="text-slate-900">{version.header.shipTo ?? 'not given'}</span>
@@ -329,6 +336,11 @@ export function WorkbenchPage() {
                     </button>
                   )}
                 </div>
+                {pickingCustomer && !customerUnknown && (
+                  <div className="mb-4 px-1">
+                    <CustomerPicker disabled={frozen || busy} onPick={pickCustomer} />
+                  </div>
+                )}
 
                 {blockers > 0 && (
                   <section aria-labelledby="open-heading" className="mb-5 rounded-2xl bg-amber-200 p-2">
@@ -345,12 +357,15 @@ export function WorkbenchPage() {
                               <p className="mb-2 text-sm text-slate-600">
                                 {rfq.message.sender_address} is not on file. Prices depend on the customer.
                               </p>
-                              <CustomerSelect
-                                value={null}
-                                customers={customers?.items ?? []}
-                                disabled={frozen || busy}
-                                onChange={(customerId) => void change(() => send('/header', 'PATCH', { customerId }))}
-                              />
+                              {guess && (
+                                <p className="mb-3 text-sm">
+                                  It may be <strong>{guess.name}</strong>, because {guess.reason}.{' '}
+                                  <button type="button" className="btn ml-1" disabled={frozen || busy} onClick={() => pickCustomer(guess.id)}>
+                                    Use {guess.name}
+                                  </button>
+                                </p>
+                              )}
+                              <CustomerPicker disabled={frozen || busy} onPick={pickCustomer} />
                             </div>
                           </div>
                         </li>
@@ -496,33 +511,41 @@ export function WorkbenchPage() {
   );
 }
 
-function CustomerSelect({
-  value,
-  customers,
-  disabled,
-  onChange,
+/** What stands in the place of the quote: it is being read, it failed, or it was put away. */
+function NoQuoteYet({
+  rfq,
+  reason,
+  busy,
+  onReadAgain,
 }: {
-  value: string | null;
-  customers: Array<{ id: string; name: string }>;
-  disabled: boolean;
-  onChange: (id: string) => void;
+  rfq: RfqDetail['rfq'];
+  reason: string | null;
+  busy: boolean;
+  onReadAgain: () => void;
 }) {
-  return (
-    <select
-      aria-label="Customer"
-      value={value ?? ''}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value)}
-      className="max-w-72 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-semibold"
-    >
-      <option value="" disabled>
-        Choose a customer
-      </option>
-      {customers.map((c) => (
-        <option key={c.id} value={c.id}>
-          {c.name}
-        </option>
-      ))}
-    </select>
+  const again = (label: string) => (
+    <button type="button" className="btn btn-primary mt-3" disabled={busy} onClick={onReadAgain}>
+      {label}
+    </button>
   );
+  if (rfq.status === 'failed') {
+    return (
+      <div>
+        <h2 className="font-semibold">This request could not be read</h2>
+        <p className="text-slate-600">{reason ?? 'Something went wrong while reading it.'} The original is still here.</p>
+        {again('Read it again')}
+      </div>
+    );
+  }
+  if (rfq.failure_code === 'duplicate' && rfq.status === 'closed') {
+    return (
+      <div>
+        <h2 className="font-semibold">The same message came in less than a day before</h2>
+        <p className="text-slate-600">So it was put away as a copy. If the buyer wants the items again, quote it.</p>
+        {again('Quote this one too')}
+      </div>
+    );
+  }
+  if (rfq.status === 'closed') return <p className="text-slate-600">This request is closed and has no quote.</p>;
+  return <p className="text-slate-600">Reading the request. The quote appears here when it is done, usually within a minute.</p>;
 }

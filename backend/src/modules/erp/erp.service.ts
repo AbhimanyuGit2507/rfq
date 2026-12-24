@@ -516,7 +516,7 @@ export class ErpService {
         const attrs = Object.entries(specs).map(([k, v]) => `${k}=${String(v)}`);
         return { it, specs, embedText: `${it.sku} | ${it.mpn ?? ''} | ${text} | ${attrs.join(' ')}` };
       });
-      const embeds = await this.embeddings.embedBatch(prepared.map((p) => p.embedText));
+      const embeds = this.embeddings.embedBatch(prepared.map((p) => p.embedText));
 
       await this.tenancy.withTenant(
         tenantId,

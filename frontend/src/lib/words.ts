@@ -24,6 +24,10 @@ export const ruleName = lookup({
 export const activityName = lookup({
   'auth.login': 'Signed in',
   'auth.logout': 'Signed out',
+  'auth.password_set': 'New password chosen',
+  'user.create': 'Person added',
+  'user.password_link': 'Password link made',
+  'user.two_step_reset': 'Sign-in codes turned off for someone',
   'quote.approved': 'Quote approved',
   'quote.sent': 'Quote marked as sent',
   'quote.submitted': 'Quote sent to a manager',
@@ -34,5 +38,8 @@ export const activityName = lookup({
 
 export const meterName = lookup({ document_units: 'Documents read', lines: 'Lines quoted' });
 
-export const specText = (key: string, value: unknown) =>
-  `${key.replaceAll('_', ' ')} ${String(value).replaceAll('_', ' ')}`;
+export const specText = (key: string, value: unknown) => {
+  const [name, text] = [key, String(value)].map((t) => t.replaceAll('_', ' '));
+  // "grade 8" already says what it is.
+  return text!.startsWith(`${name} `) ? text! : `${name} ${text}`;
+};

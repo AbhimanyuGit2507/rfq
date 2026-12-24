@@ -20,6 +20,7 @@ match decision, not how well a model reads a messy email.
 | --- | --- | --- | --- |
 | First, before any tuning | 12 of 17 | 0 | 11 of 12 |
 | After teaching the parser noun-first ERP names | 16 of 17 | 0 | 8 of 8 |
+| After adding 11 lines with words the parser does not know, and asking about them | 17 of 18 | 0 | all |
 
-The second row was tuned on these lines, so it is a regression check and not a measure of accuracy on unseen ones.
+The later rows were tuned on these lines, so they are a regression check and not a measure of accuracy on unseen ones.
 The remaining miss is deliberate: the buyer asked for 316, the item is A4-80, and the strength class was never stated.

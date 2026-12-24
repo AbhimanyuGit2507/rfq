@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Plus, Shield, CheckCircle2, Circle } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
@@ -198,7 +198,7 @@ export function SettingsPage() {
 
         <ErpSettingsSection />
 
-        <SectionCard title="Email addresses" subtitle="Forward buyer emails to the address shown and they become requests.">
+        <SectionCard title="Email addresses" subtitle="Have your mail server redirect buyer emails to the address shown and they become requests. Use a redirect, not a forward: a forward hides who the buyer is.">
           <form onSubmit={addMailbox} className="mb-3 flex gap-2">
             <input
               type="email"
@@ -206,7 +206,7 @@ export function SettingsPage() {
               placeholder="quotes@yourdistributor.com"
               value={mailboxEmail}
               onChange={(e) => setMailboxEmail(e.target.value)}
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
             />
             <button type="submit" className="flex items-center gap-1 rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">
               <Plus className="h-3.5 w-3.5" /> Create address
@@ -232,6 +232,8 @@ export function SettingsPage() {
 }
 
 export function AdminPage() {
+  const qc = useQueryClient();
+  const { notify } = useToast();
   const { data: health } = useQuery({
     queryKey: ['admin', 'health'],
     queryFn: () => apiFetch<{ db: string; redis: string; sidecar: string }>('/v1/admin/health'),
@@ -239,6 +241,13 @@ export function AdminPage() {
   const { data: failed } = useQuery({
     queryKey: ['admin', 'failed-jobs'],
     queryFn: () => apiFetch<{ items: Array<{ queue: string; jobId: string; name: string; failedReason: string }> }>('/v1/admin/failed-jobs'),
+  });
+  const retry = useMutation({
+    mutationFn: (j: { queue: string; jobId: string }) =>
+      apiFetch(`/v1/admin/failed-jobs/${j.queue}/${encodeURIComponent(j.jobId)}/retry`, { method: 'POST' }),
+    onSuccess: () => notify('success', 'Running it again'),
+    onError: (err) => notify('error', err instanceof ApiError ? err.message : 'Could not reach the server'),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['admin', 'failed-jobs'] }),
   });
   const { data: usage } = useQuery({
     queryKey: ['admin', 'usage'],
@@ -283,9 +292,14 @@ export function AdminPage() {
               </div>
             ) : (
               <div className="space-y-1.5 font-mono text-xs text-red-700">
-                {failed.items.map((j, i) => (
-                  <div key={i} className="rounded bg-red-50 p-2">
-                    {j.queue}/{j.name}: {j.failedReason}
+                {failed.items.map((j) => (
+                  <div key={`${j.queue}/${j.jobId}`} className="flex items-start justify-between gap-3 rounded bg-red-50 p-2">
+                    <span className="min-w-0 break-words">
+                      {j.name}: {j.failedReason}
+                    </span>
+                    <button type="button" className="btn shrink-0 font-sans" disabled={retry.isPending} onClick={() => retry.mutate(j)}>
+                      Run again
+                    </button>
                   </div>
                 ))}
               </div>

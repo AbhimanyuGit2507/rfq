@@ -58,10 +58,14 @@ export interface QuoteVersion {
 }
 
 export interface RfqDetail {
+  customerName: string | null;
+  failureReason: string | null;
   rfq: {
     id: string;
     status: string;
+    failure_code: string | null;
     customer_id: string | null;
+    header: { customerGuess?: { id: string; name: string; reason: string } | null } | null;
     message: {
       subject: string | null;
       sender_address: string;
@@ -136,6 +140,10 @@ export function differences(s: Suggestion): Array<{ text: string; conflict: bool
           return { conflict: false, text: `catalog does not say the ${name}` };
         case 'item_less_specific':
           return { conflict: false, text: `catalog only says ${words(e.item)}` };
+        case 'buyer_adds':
+          return { conflict: true, text: `does not mention “${e.requested}”` };
+        case 'item_adds':
+          return { conflict: false, text: `also says “${e.item}”` };
         default:
           // "stainless 304" says what it is. "2" does not, so a size keeps its name.
           return { conflict: false, text: /^[\d.]/.test(e.item ?? '') ? `${name} ${e.item}` : words(e.item) };
@@ -161,5 +169,7 @@ export const EVIDENCE_WORD: Record<Evidence['state'], string> = {
   buyer_less_specific: 'Buyer was less exact',
   buyer_ambiguous: 'Buyer gave two values',
   not_stated: 'Buyer did not say',
+  buyer_adds: 'Not on the item',
+  item_adds: 'Only on the item',
 };
 export { words };

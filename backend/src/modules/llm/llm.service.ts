@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { type AppConfig, getConfig } from '../../common/config.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { FinalError } from '../understanding/final-error.js';
 import {
   LlmProviderAdapter,
   LlmResponseError,
@@ -103,6 +104,7 @@ export class LlmService {
     costUsd: string | null;
     outcome: Outcome;
   }> {
+    await this.refuseOverLimit(opts.tenantId);
     const promptVersion = opts.promptVersion ?? DEFAULT_PROMPT_VERSION;
     const systemPrompt = this.loadPromptTemplate(task, promptVersion);
     const userPrompt = `INPUT_JSON:\n${JSON.stringify(input)}`;
@@ -180,6 +182,20 @@ export class LlmService {
       if (!this.fallback) throw primaryError;
       const model = modelFor(this.cfg.LLM_FALLBACK_PROVIDER, task, this.cfg.LLM_FALLBACK_MODEL);
       return attempt(this.fallback, model, true);
+    }
+  }
+
+  private async refuseOverLimit(tenantId: string): Promise<void> {
+    const [used] = await this.tenancy.withTenant(
+      tenantId,
+      (tx) => tx.$queryRaw<Array<{ calls: number; usd: number }>>`
+        SELECT count(*)::int AS calls, coalesce(sum(cost_usd), 0)::float AS usd
+        FROM public.llm_calls
+        WHERE tenant_id = ${tenantId}::uuid AND created_at > now() - interval '24 hours'
+      `,
+    );
+    if (used!.calls >= this.cfg.LLM_DAILY_CALL_LIMIT || used!.usd >= this.cfg.LLM_DAILY_USD_LIMIT) {
+      throw new FinalError('This workspace has reached its reading limit for today. Run it again tomorrow, or ask support to raise the limit.');
     }
   }
 

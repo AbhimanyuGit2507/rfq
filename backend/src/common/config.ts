@@ -65,6 +65,8 @@ const BaseEnvSchema = z.object({
   APP_BASE_URL: z.string().url(),
   WEB_BASE_URL: z.string().url(),
   CORS_ORIGINS: z.string().min(1),
+  /** How many proxies in front of the API add the caller's address (X-Forwarded-For). 0 = none. */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
   COOKIE_DOMAIN: z.string().optional().default(''),
   AUTH_COOKIE_SAMESITE: z.enum(['lax', 'none']).default('lax'),
   SIDECAR_URL: z.string().url(),
@@ -86,12 +88,16 @@ const BaseEnvSchema = z.object({
   LLM_TASK_MODELS: perTask(z.string().min(1)),
   /** Reasoning effort per task where the provider supports it, e.g. "rerank=high". */
   LLM_TASK_EFFORT: perTask<LlmEffort>(z.enum(LLM_EFFORTS)),
-  EMBEDDING_PROVIDER: z.enum(['mock', 'openai', 'gemini']).default('mock'),
-  EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
+  /** Most model calls and dollars one workspace may use in 24 hours. A flood of mail stops here, not on the bill. */
+  LLM_DAILY_CALL_LIMIT: z.coerce.number().int().positive().default(5_000),
+  LLM_DAILY_USD_LIMIT: z.coerce.number().positive().default(50),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().default(1024),
   ERROR_TRACKING_DSN: z.string().optional().default(''),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   FEATURE_FLAGS: z.string().optional().default(''),
+  /** The mail account Counterdesk itself writes from: invitations and password links. Empty = links are shown to the admin. */
+  SMTP_URL: z.string().optional().default(''),
+  MAIL_FROM: z.string().optional().default(''),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(''),
   INTUIT_WEBHOOK_VERIFIER_TOKEN: z.string().optional().default(''),
   META_VERIFY_TOKEN: z.string().optional().default(''),
@@ -128,6 +134,8 @@ export const EnvSchema = BaseEnvSchema.superRefine((env, ctx) => {
   if (env.ERROR_TRACKING_DSN && !/^https?:\/\/[^@/]+@[^/]+\/.*\d+$/.test(env.ERROR_TRACKING_DSN)) {
     fail('ERROR_TRACKING_DSN', 'has to look like https://<key>@<host>/<project number>');
   }
+
+  if (env.SMTP_URL && !env.MAIL_FROM) fail('MAIL_FROM', 'required when SMTP_URL is set, for example: Counterdesk <hello@your-domain>');
 
   if (env.LLM_PRIMARY_PROVIDER === 'mock') {
     if (env.NODE_ENV === 'production') {
