@@ -30,6 +30,10 @@ export const LiveItemSchema = z.object({
   priceUom: z.string().optional(),
   /** `standard` is what everyone pays. Without it the price is taken as agreed with this customer. */
   priceKind: z.enum(['contract', 'standard']).optional(),
+  /** Prices from a larger quantity on, counted in `priceUom`. `unitPrice` holds below the first one. */
+  priceBreaks: z
+    .array(z.object({ minQty: DecimalStringSchema, unitPrice: DecimalStringSchema, priceKind: z.enum(['contract', 'standard']) }))
+    .optional(),
   unitCost: DecimalStringSchema.optional(),
   qtyAvailable: DecimalStringSchema.optional(),
   byWarehouse: z.array(z.object({ code: z.string(), qty: DecimalStringSchema })).optional(),

@@ -60,7 +60,7 @@ export function CatalogPage() {
 
       <div className="space-y-5 p-6">
         {!data?.items.length ? (
-          <EmptyState icon={Package} title="No items found" description="Add a file below, or update items from QuickBooks in Settings." />
+          <EmptyState icon={Package} title="No items found" description="Add a file below, or update items from your ERP in Settings." />
         ) : (
           <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
@@ -320,7 +320,7 @@ export function PriceRulesPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Price rules" subtitle="Used when QuickBooks has no price of its own for the customer." />
+      <PageHeader title="Price rules" subtitle="Used when your ERP has no price of its own for the customer." />
       <div className="mx-auto max-w-5xl space-y-5 p-6">
         <SectionCard title="Discount for everyone">
           <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -346,8 +346,7 @@ export function PriceRulesPage() {
 
         {Boolean(data?.fromErp) && (
           <p className="text-sm text-slate-600">
-            {data!.fromErp.toLocaleString()} prices from your QuickBooks price levels are used when QuickBooks cannot be reached. Change them in
-            QuickBooks.
+            {data!.fromErp.toLocaleString()} prices from the price levels in your ERP are used when it cannot be reached. Change them there.
           </p>
         )}
 

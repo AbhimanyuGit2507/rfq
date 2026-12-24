@@ -106,6 +106,24 @@ describe('keeping up with QuickBooks', () => {
     expect(res.body.lastSuccess).toHaveLength(3);
   });
 
+  it('takes over the customers and items that were here before the ERP was connected', async () => {
+    const [byFile, fromOldErp] = await inTenant((tx) =>
+      Promise.all([
+        tx.customer.create({ data: { tenant_id: TENANT, erp_customer_id: 'FILE-7', name: 'Harbor  marine', email_domains: ['harbor.test'] } }),
+        tx.catalogItem.create({ data: { tenant_id: TENANT, erp_item_id: 'OLD-ERP-9', sku: 'LW-050', sku_norm: 'LW050', name: 'Lock washer 1/2' } }),
+      ]),
+    );
+    qb.customers.push({ erpCustomerId: 'C-7', name: 'Harbor Marine', emailDomains: ['yard.harbor.test'], isActive: true });
+    qb.items.push(item('QB-9', 'LW-050', 'LOCK WASHER 1/2 STAINLESS STEEL', '0.10'));
+    for (const entity of ['customers', 'catalog']) await s.api('post', '/v1/erp/sync', { entity, mode: 'full' }).expect(201);
+
+    const harbor = await inTenant((tx) => tx.customer.findMany({ where: { name: { contains: 'arbor' } } }));
+    expect(harbor).toMatchObject([{ id: byFile.id, erp_customer_id: 'C-7' }]);
+    expect(harbor[0]!.email_domains.sort()).toEqual(['harbor.test', 'yard.harbor.test']);
+    const washers = await inTenant((tx) => tx.catalogItem.findMany({ where: { sku_norm: 'LW050' } }));
+    expect(washers).toMatchObject([{ id: fromOldErp.id, erp_item_id: 'QB-9', sku: 'LW-050', is_active: true }]);
+  });
+
   it('takes turns when two updates are asked for at once', async () => {
     qb.items.push(item('QB-2', 'HB-050-13-300-304', 'HEX BOLT 1/2-13 x 3 304 STAINLESS STEEL', '1.60'));
     const both = await Promise.all([1, 2].map(() => s.api('post', '/v1/erp/sync', { entity: 'catalog', mode: 'full' })));

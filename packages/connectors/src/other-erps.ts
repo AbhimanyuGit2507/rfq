@@ -151,26 +151,6 @@ export class NetSuiteConnector extends BaseSimulatedErpConnector {
   }
 }
 
-export class OdooConnector extends BaseSimulatedErpConnector {
-  constructor(bench?: GenericErpBench) {
-    super(
-      'ODOO',
-      {
-        livePrice: true,
-        liveStock: true,
-        liveCredit: true,
-        writeEstimate: true,
-        writeSalesOrder: true,
-        dryRun: 'native',
-        webhooks: false,
-        customerPrices: 'price_levels',
-        maxTenantConcurrency: 3,
-      },
-      bench,
-    );
-  }
-}
-
 export class AcumaticaConnector extends BaseSimulatedErpConnector {
   constructor(bench?: GenericErpBench) {
     super(

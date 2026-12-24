@@ -8,7 +8,6 @@ import {
   IntuitBenchState,
   IntuitConnector,
   NetSuiteConnector,
-  OdooConnector,
   QbdBenchState,
   QbdConductorConnector,
   runSharedConnectorSuite,
@@ -110,8 +109,8 @@ describe('packages/connectors — Shared Connector Suite (§17.10)', () => {
     expect(reads).toBeGreaterThan(0);
   });
 
-  it('passes shared suite for NetSuite, Odoo, Acumatica, and Business Central', async () => {
-    for (const MakeConn of [NetSuiteConnector, OdooConnector, AcumaticaConnector, BcOnlineConnector]) {
+  it('passes shared suite for NetSuite, Acumatica, and Business Central', async () => {
+    for (const MakeConn of [NetSuiteConnector, AcumaticaConnector, BcOnlineConnector]) {
       const bench = {
         online: true,
         simulateTimeoutAfterCommit: false,

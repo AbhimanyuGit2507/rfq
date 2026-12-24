@@ -118,11 +118,15 @@ describe('ERP write-back and purchase orders', () => {
   afterAll(() => stack?.close());
 
   it('refuses to connect an ERP without a real client, or one that does not answer', async () => {
-    for (const provider of ['INTUIT', 'NETSUITE', 'ODOO', 'ACUMATICA', 'BC_ONLINE']) {
+    for (const provider of ['INTUIT', 'NETSUITE', 'ACUMATICA', 'BC_ONLINE']) {
       const res = await api('post', `/v1/erp/connect/${provider}`, { credentials: { token: 'x' } }).expect(501);
       expect(errorOf(res).message).toContain('not available yet');
     }
     await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: {} }).expect(400);
+    // A customer's settings must not make the server open an address inside its own network.
+    for (const url of ['https://127.0.0.1:5432', 'https://169.254.169.254', 'http://odoo.example', '']) {
+      await api('post', '/v1/erp/connect/ODOO', { credentials: { url, database: 'd', login: 'l', apiKey: 'k' } }).expect(400);
+    }
     expect(await inTenant((tx) => tx.erpConnection.count())).toBe(0);
     expect((await api('get', '/v1/erp/health').expect(200)).body).toMatchObject({ provider: 'CSV' });
 

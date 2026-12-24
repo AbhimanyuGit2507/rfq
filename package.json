@@ -12,7 +12,7 @@
     "lint": "eslint packages backend/src frontend/src && npx depcruise backend/src packages --config .dependency-cruiser.cjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "test:unit": "vitest run packages/contracts packages/pricing packages/vertical-packs packages/connectors packages/eval",
+    "test:unit": "vitest run packages/contracts packages/pricing packages/vertical-packs packages/connectors packages/eval --exclude '**/dist/**'",
     "db:migrate:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:generate": "prisma generate --schema prisma/schema.prisma",
     "db:drift-check": "node scripts/check-db-drift.mjs",

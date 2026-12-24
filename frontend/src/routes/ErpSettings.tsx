@@ -11,18 +11,44 @@ interface ChargeMapping {
   candidates: Array<{ erpItemId: string; name: string }>;
 }
 
-/** Connects QuickBooks Desktop, the only ERP that works today. */
+type Provider = 'QBD_CONDUCTOR' | 'ODOO';
+/** The ERPs that work today, and what each asks for. */
+const ERPS: Record<Provider, { name: string; note: string; fields: Array<{ key: string; label: string; secret?: boolean; hint?: string }> }> = {
+  QBD_CONDUCTOR: {
+    name: 'QuickBooks Desktop',
+    note: 'Conductor links this app to the computer that holds your company file. That computer has to be on for live prices and for writing estimates.',
+    fields: [
+      { key: 'conductorApiKey', label: 'Conductor secret key', secret: true },
+      { key: 'endUserId', label: 'Conductor end-user ID' },
+    ],
+  },
+  ODOO: {
+    name: 'Odoo',
+    note: 'Versions 17 to 19. Make an Odoo user for this app with the Sales role, and an API key under that user’s Preferences, Account Security. Quotes are written as quotations and orders as confirmed sales orders.',
+    fields: [
+      { key: 'url', label: 'Odoo address', hint: 'https://yourcompany.odoo.com' },
+      { key: 'database', label: 'Database', hint: 'yourcompany' },
+      { key: 'login', label: 'User’s login' },
+      { key: 'apiKey', label: 'API key', secret: true },
+    ],
+  },
+};
+
+/** Connects the ERP, brings its items, customers and prices over, and says how that is going. */
 export function ErpSettingsSection() {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const [apiKey, setApiKey] = useState('');
-  const [endUserId, setEndUserId] = useState('');
+  const [picked, setPicked] = useState<Provider | null>(null);
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const { data: health } = useQuery({
     queryKey: ['erp-health'],
     queryFn: () => apiFetch<{ provider?: string; ok: boolean; message: string }>('/v1/erp/health'),
   });
   const connected = Boolean(health?.provider && health.provider !== 'CSV');
+  const current = connected && health!.provider! in ERPS ? (health!.provider as Provider) : null;
+  const provider = picked ?? current ?? 'QBD_CONDUCTOR';
+  const erp = ERPS[provider];
   const { data: runs } = useQuery({
     queryKey: ['erp-sync-runs'],
     queryFn: () =>
@@ -53,12 +79,13 @@ export function ErpSettingsSection() {
   const connect = (e: React.FormEvent) => {
     e.preventDefault();
     void run(async () => {
-      await apiFetch('/v1/erp/connect/QBD_CONDUCTOR', {
+      await apiFetch(`/v1/erp/connect/${provider}`, {
         method: 'POST',
-        body: JSON.stringify({ credentials: { conductorApiKey: apiKey.trim(), endUserId: endUserId.trim() } }),
+        body: JSON.stringify({ credentials: Object.fromEntries(erp.fields.map((f) => [f.key, (credentials[f.key] ?? '').trim()])) }),
       });
-      setApiKey('');
-      return 'QuickBooks Desktop is connected';
+      setCredentials({});
+      setPicked(null);
+      return `${erp.name} is connected`;
     }, ['erp-health', 'erp-charges', 'erp-sync-runs']);
   };
 
@@ -79,45 +106,63 @@ export function ErpSettingsSection() {
 
   return (
     <SectionCard
-      title="QuickBooks Desktop"
+      title="Your ERP"
       subtitle={connected ? health?.message : 'Not connected. Quotes and orders are saved as CSV files for you to import.'}
     >
-      <form onSubmit={connect} className="grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-        <div>
-          <label className="label" htmlFor="conductor-key">
-            Conductor secret key
+      <form onSubmit={connect} className="space-y-4">
+        <div className="sm:max-w-xs">
+          <label className="label" htmlFor="erp-provider">
+            ERP
           </label>
-          <input
-            id="conductor-key"
-            type="password"
-            autoComplete="off"
-            required
-            placeholder={connected ? 'Saved. Enter a new key to replace it.' : ''}
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
+          <select
+            id="erp-provider"
             className="field"
-          />
+            value={provider}
+            onChange={(e) => {
+              setPicked(e.target.value as Provider);
+              setCredentials({});
+            }}
+          >
+            {Object.entries(ERPS).map(([id, e]) => (
+              <option key={id} value={id}>
+                {e.name}
+              </option>
+            ))}
+          </select>
         </div>
-        <div>
-          <label className="label" htmlFor="conductor-user">
-            Conductor end-user ID
-          </label>
-          <input id="conductor-user" required value={endUserId} onChange={(e) => setEndUserId(e.target.value)} className="field" />
+        <div className="grid gap-4 sm:grid-cols-2">
+          {erp.fields.map((f) => (
+            <div key={f.key}>
+              <label className="label" htmlFor={`erp-${f.key}`}>
+                {f.label}
+              </label>
+              <input
+                id={`erp-${f.key}`}
+                type={f.secret ? 'password' : 'text'}
+                autoComplete="off"
+                required
+                placeholder={f.secret && provider === current ? 'Saved. Enter it again to change the connection.' : f.hint}
+                value={credentials[f.key] ?? ''}
+                onChange={(e) => setCredentials({ ...credentials, [f.key]: e.target.value })}
+                className="field"
+              />
+            </div>
+          ))}
         </div>
+        <p className="text-sm text-slate-600">{erp.note}</p>
         <button type="submit" disabled={busy} className="btn btn-primary">
-          {connected ? 'Reconnect' : 'Connect'}
+          {provider === current ? 'Reconnect' : `Connect ${erp.name}`}
         </button>
+        {current && provider !== current && (
+          <p className="text-sm text-slate-600">This replaces {ERPS[current].name}. One ERP is used at a time.</p>
+        )}
       </form>
-      <p className="mt-2 text-sm text-slate-600">
-        Conductor links this app to the computer that holds your company file. That computer has to be on for live prices and for writing
-        estimates.
-      </p>
 
       {connected && (
         <div className="mt-5">
           <h3 className="text-sm font-semibold">Updated every hour</h3>
           <ul className="mt-1 divide-y divide-slate-200 text-sm">
-            {(Object.keys(NAMES) as Entity[]).map((entity) => {
+            {(Object.keys(NAMES) as Entity[]).filter((e) => e !== 'price_rules' || current !== 'ODOO').map((entity) => {
               const at = runs?.lastSuccess.find((l) => l.entity === entity)?.last_success_at;
               return (
                 <li key={entity} className="flex flex-wrap items-center gap-3 py-2">

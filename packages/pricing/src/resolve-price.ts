@@ -181,12 +181,17 @@ export function resolvePrice(
   const baseQty = sellQty.mul(sellFactor);
 
   const liveItem = item.erpItemId && live?.live ? live.items[item.erpItemId] : undefined;
-  // An ERP holds 0.00 for an item it has no price for.
+  const priceUomFactor = liveItem?.priceUom ? getUomFactor(item, liveItem.priceUom) : dec(1);
+  const reached = (liveItem?.priceBreaks ?? [])
+    .filter((b) => priceUomFactor && baseQty.div(priceUomFactor).gte(b.minQty))
+    .sort((a, b) => dec(b.minQty).cmp(a.minQty))[0];
+  const livePriced = reached ?? liveItem;
+  // An ERP holds 0.00 for an item it has no price for. A price for a unit we do not know cannot be used.
   const livePrice =
-    liveItem?.unitPrice !== undefined && dec(liveItem.unitPrice).gt(0)
-      ? dec(liveItem.unitPrice).mul(sellFactor).div((liveItem.priceUom ? getUomFactor(item, liveItem.priceUom) : null) ?? dec(1))
+    priceUomFactor && livePriced?.unitPrice !== undefined && dec(livePriced.unitPrice).gt(0)
+      ? dec(livePriced.unitPrice).mul(sellFactor).div(priceUomFactor)
       : null;
-  const standardLive = liveItem?.priceKind === 'standard' ? livePrice : null;
+  const standardLive = livePriced?.priceKind === 'standard' ? livePrice : null;
   const savedList = item.listPrice !== null && dec(item.listPrice).gt(0) ? dec(item.listPrice).mul(sellFactor) : null;
   const listPriceSell = standardLive ?? savedList;
   const stdCostSell = item.standardCost !== null ? dec(item.standardCost).mul(sellFactor) : null;

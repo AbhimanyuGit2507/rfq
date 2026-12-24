@@ -119,7 +119,7 @@ export class ErpService {
       case 'NETSUITE':
         return new NetSuiteConnector(bench);
       case 'ODOO':
-        return new OdooConnector(bench);
+        return new OdooConnector({ allowPrivateHosts: getConfig().ERP_ALLOW_PRIVATE_HOSTS });
       case 'ACUMATICA':
         return new AcumaticaConnector(bench);
       case 'BC_ONLINE':
@@ -155,7 +155,7 @@ export class ErpService {
     const report = await conn
       .health({ tenantId: params.tenantId, credentials: params.credentials })
       .catch((err: unknown) => {
-        if (err instanceof ErpConnectorError && err.code.startsWith('CONDUCTOR_AUTH')) {
+        if (err instanceof ErpConnectorError && /_AUTH_/.test(err.code)) {
           throw new AppError('VALIDATION_FAILED', err.message, HttpStatus.BAD_REQUEST, { reason: err.code });
         }
         throw toAppError(err);
@@ -467,7 +467,7 @@ export class ErpService {
       } else {
         const pages = await drain(connector.syncCustomers(ctx, cursor));
         last = pages.at(-1);
-        upserted = await this.storeCustomers(params.tenantId, pages);
+        upserted = await this.storeCustomers(params.tenantId, pages, Boolean(last?.isFullSync));
       }
       const done = { ...(last?.nextCursor ? { cursor: last.nextCursor } : {}), last_success_at: new Date() };
       await this.tenancy.withTenant(params.tenantId, (tx) =>
@@ -512,6 +512,7 @@ export class ErpService {
     );
     const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
     const seenIds = pages.flatMap((p) => p.items.map((i) => i.erpItemId));
+    const seen = new Set(seenIds);
 
     for (const { items } of pages) {
       if (items.length === 0) continue;
@@ -542,7 +543,9 @@ export class ErpService {
             const sameSku = bySku.get(it.sku);
             // A file import uses the SKU as the ERP id: the ERP's own record takes that row over,
             // so its history and learned part numbers stay.
-            const row = byErpId.get(it.erpItemId) ?? (sameSku && sameSku.erp_item_id === sameSku.sku ? sameSku : undefined);
+            // The same goes for an item of an ERP that was connected before: the full list no longer has its id.
+            const isLeftOver = sameSku && (sameSku.erp_item_id === sameSku.sku || (isFull && !seen.has(sameSku.erp_item_id)));
+            const row = byErpId.get(it.erpItemId) ?? (isLeftOver ? sameSku : undefined);
             const isFree = (sku: string) => !bySku.has(sku) || bySku.get(sku) === row;
             const sku = [it.sku, it.fullName].find((s): s is string => Boolean(s) && isFree(s!)) ?? `${it.sku} (${it.erpItemId})`;
 
@@ -632,8 +635,9 @@ export class ErpService {
     );
   }
 
-  private async storeCustomers(tenantId: string, pages: CustomerPage[]): Promise<number> {
+  private async storeCustomers(tenantId: string, pages: CustomerPage[], isFull: boolean): Promise<number> {
     let stored = 0;
+    const leftOver = isFull ? await this.customersFromBefore(tenantId, pages) : new Map<string, { id: string; email_domains: string[] }>();
     for (const { customers } of pages) {
       await this.tenancy.withTenant(
         tenantId,
@@ -649,6 +653,13 @@ export class ErpService {
               credit_hold_cache: c.creditHold,
               is_active: c.isActive,
             };
+            const before = leftOver.get(c.erpCustomerId);
+            if (before) {
+              const email_domains = [...new Set([...before.email_domains, ...c.emailDomains])];
+              await tx.customer.update({ where: { id: before.id }, data: { ...data, erp_customer_id: c.erpCustomerId, email_domains } });
+              stored++;
+              continue;
+            }
             await tx.customer.upsert({
               where: { tenant_id_erp_customer_id: { tenant_id: tenantId, erp_customer_id: c.erpCustomerId } },
               create: { tenant_id: tenantId, erp_customer_id: c.erpCustomerId, email_domains: c.emailDomains, ...data },
@@ -661,6 +672,32 @@ export class ErpService {
       );
     }
     return stored;
+  }
+
+  /**
+   * Customers added from a file, or by an ERP connected earlier, by the id the ERP now knows them under. Only a
+   * name that is there once on both sides counts: two companies of the same name are left as they are.
+   */
+  private async customersFromBefore(tenantId: string, pages: CustomerPage[]): Promise<Map<string, { id: string; email_domains: string[] }>> {
+    const key = (name: string) => name.toLowerCase().replace(/\s+/g, ' ').trim();
+    const incoming = pages.flatMap((p) => p.customers);
+    const ids = new Set(incoming.map((c) => c.erpCustomerId));
+    const here = await this.tenancy.withTenant(tenantId, (tx) =>
+      tx.customer.findMany({ select: { id: true, name: true, erp_customer_id: true, email_domains: true } }),
+    );
+    const known = new Set(here.map((c) => c.erp_customer_id));
+    const once = <T>(all: T[], name: (one: T) => string) => {
+      const found = new Map<string, T | null>();
+      for (const one of all) found.set(key(name(one)), found.has(key(name(one))) ? null : one);
+      return found;
+    };
+    const old = once(here, (c) => c.name);
+    const out = new Map<string, { id: string; email_domains: string[] }>();
+    for (const [name, c] of once(incoming, (c) => c.name)) {
+      const before = old.get(name);
+      if (c && before && !known.has(c.erpCustomerId) && !ids.has(before.erp_customer_id)) out.set(c.erpCustomerId, before);
+    }
+    return out;
   }
 
   /** Writes the current quote version to the ERP, or exports it when no ERP is connected. */

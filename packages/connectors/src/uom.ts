@@ -1,6 +1,6 @@
-/** QuickBooks unit names and abbreviations, mapped to the unit codes the pricing engine uses. */
+/** The unit names ERPs use with their abbreviations, mapped to the unit codes the pricing engine uses. */
 const CODES: Record<string, string> = {
-  ea: 'EA', each: 'EA', pc: 'EA', pcs: 'EA', piece: 'EA', pieces: 'EA', unit: 'EA',
+  ea: 'EA', each: 'EA', pc: 'EA', pcs: 'EA', piece: 'EA', pieces: 'EA', unit: 'EA', units: 'EA',
   bx: 'BX', box: 'BX', boxes: 'BX',
   cs: 'CS', case: 'CS', cases: 'CS',
   ct: 'CT', ctn: 'CT', carton: 'CT',
@@ -11,7 +11,7 @@ const CODES: Record<string, string> = {
   m: 'M', thousand: 'M', 'per thousand': 'M', 'per 1000': 'M',
   ft: 'FT', foot: 'FT', feet: 'FT', lf: 'FT', 'linear foot': 'FT',
   lb: 'LB', lbs: 'LB', pound: 'LB', pounds: 'LB',
-  dz: 'DZ', doz: 'DZ', dozen: 'DZ',
+  dz: 'DZ', doz: 'DZ', dozen: 'DZ', dozens: 'DZ',
   pr: 'PR', pair: 'PR',
   gal: 'GAL', gallon: 'GAL',
 };

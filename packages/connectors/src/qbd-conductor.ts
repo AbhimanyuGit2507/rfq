@@ -14,6 +14,7 @@ import {
 } from '@cd/contracts';
 import { ConductorClient, ConductorOptions } from './conductor-client.js';
 import { applyPercent, decimalPlaces, multiply, subtract, trimZeros } from './exact-decimal.js';
+import { FREE_MAIL } from './free-mail.js';
 import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
 import { ERP_REFERENCE_MAX_LENGTH, idempotencyGuid } from './reference.js';
 import { ErpUnit, toErpUnits } from './uom.js';
@@ -108,11 +109,6 @@ const CURSOR_OVERLAP_MS = 10 * 60_000;
 const ADDRESS_LINE_MAX = 41;
 const ADDRESS_LINES = 5;
 const RATE_DECIMALS = 5;
-
-const FREE_MAIL = new Set([
-  'gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'aol.com',
-  'icloud.com', 'me.com', 'comcast.net', 'verizon.net', 'att.net', 'sbcglobal.net', 'proton.me', 'protonmail.com',
-]);
 
 /** Which list each item was last found in, so a snapshot does not search every list again. */
 const itemTypeCache = new Map<string, string>();

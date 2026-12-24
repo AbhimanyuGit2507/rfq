@@ -330,6 +330,34 @@ describe('packages/pricing — §15.7 Test Vectors', () => {
     expect(conv.exceptions.some((e) => e.code === 'UOM_AMBIGUOUS' && e.severity === 'critical')).toBe(true);
   });
 
+  it('takes the live price for the quantity asked for', () => {
+    const item: ItemPricingData = { ...boltItem, conversions: [{ uom: 'EA', factor: '1', sellable: true }, { uom: 'BX', factor: '50', sellable: true }] };
+    const live: LiveCommercialSnapshot = {
+      at: '2026-12-16T10:00:00Z',
+      live: true,
+      items: {
+        [item.erpItemId!]: {
+          erpItemId: item.erpItemId!,
+          unitPrice: '10.00',
+          priceKind: 'standard',
+          priceBreaks: [
+            { minQty: '500', unitPrice: '6.00', priceKind: 'contract' },
+            { minQty: '100', unitPrice: '7.50', priceKind: 'contract' },
+          ],
+          priceUom: 'EA',
+          isActive: true,
+          validUoms: ['EA'],
+        },
+      },
+    };
+    const at = (qty: string, uom: string) => resolvePrice(item, null, qty, uom, live, [], '2026-12-16');
+    expect(Number(at('99', 'EA').unitPrice)).toBe(10);
+    expect(Number(at('100', 'EA').unitPrice)).toBe(7.5);
+    expect(at('100', 'EA').priceSource).toBe('ERP_CONTRACT');
+    // 10 boxes are 500 pieces, and the price is for a box.
+    expect(Number(at('10', 'BX').unitPrice)).toBe(300);
+  });
+
   it('12. Live wins: live contract $9.10 vs local rule $9.50 -> $9.10 ERP_CONTRACT', () => {
     const item: ItemPricingData = {
       ...boltItem,
