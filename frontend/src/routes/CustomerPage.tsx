@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { PageHeader, SectionCard, StatusBadge } from '../components/ui';
+import { CustomerMemory } from './CustomerMemory';
 import { customerNumber, formatDate, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 
 interface CustomerDetail {
@@ -22,7 +23,6 @@ interface CustomerDetail {
     last_date: string | null;
     catalog_item: { sku: string; name: string };
   }>;
-  aliases: Array<{ id: string; raw_text_norm: string; catalog_item: { sku: string } }>;
   rules: Array<{ id: string }>;
   quotes: Array<{ id: string; rfqId: string | null; quoteNumber: string; status: string; outcome: string | null; total: string | null; createdAt: string }>;
   orders: Array<{ id: string; buyer_po_number: string | null; status: string; created_at: string }>;
@@ -43,7 +43,7 @@ export function CustomerPage() {
 
   if (error) return <p className="p-6 text-slate-700">That customer was not found.</p>;
   if (!data) return <p className="p-6 text-slate-600">Loading…</p>;
-  const { customer, history, quotes, orders, aliases } = data;
+  const { customer, history, quotes, orders } = data;
 
   return (
     <div className="min-h-full">
@@ -164,19 +164,7 @@ export function CustomerPage() {
               </ul>
             )}
           </SectionCard>
-          <SectionCard title="Their words">
-            {!aliases.length ? (
-              none('Nothing remembered yet.')
-            ) : (
-              <ul className="space-y-1.5 text-sm">
-                {aliases.map((a) => (
-                  <li key={a.id}>
-                    {a.raw_text_norm} <span className="text-slate-600">means {a.catalog_item.sku}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </SectionCard>
+          <CustomerMemory key={id} customerId={id!} customerName={customer.name} />
         </div>
       </div>
     </div>

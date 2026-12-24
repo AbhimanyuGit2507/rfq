@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { CustomerMemoryService } from './customer-memory.service.js';
 import { MatchingService } from './matching.service.js';
 
 const PatchAliasSchema = z.object({
@@ -93,3 +94,45 @@ export class AliasesController {
   }
 }
 
+const MemorySchema = z.object({ on: z.boolean() });
+const KindSchema = z.enum(['wordings', 'numbers']);
+
+/** What is remembered about one customer. */
+@Controller('v1/customers/:customerId/memory')
+export class CustomerMemoryController {
+  constructor(private readonly memory: CustomerMemoryService) {}
+
+  @Get()
+  view(@CurrentSession() session: AuthenticatedSession, @Param('customerId') customerId: string) {
+    return this.memory.view(session.tenantId, customerId);
+  }
+
+  @Patch()
+  @RequirePermission('aliases:manage')
+  async setOn(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('customerId') customerId: string,
+    @Body(new ZodValidationPipe(MemorySchema)) body: z.infer<typeof MemorySchema>,
+  ) {
+    await this.memory.setOn(session, customerId, body.on);
+    return { on: body.on };
+  }
+
+  @Delete()
+  @RequirePermission('aliases:manage')
+  forgetAll(@CurrentSession() session: AuthenticatedSession, @Param('customerId') customerId: string) {
+    return this.memory.forgetAll(session, customerId);
+  }
+
+  @Delete(':kind/:id')
+  @RequirePermission('aliases:manage')
+  async forgetOne(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('customerId') customerId: string,
+    @Param('kind', new ZodValidationPipe(KindSchema)) kind: z.infer<typeof KindSchema>,
+    @Param('id') id: string,
+  ) {
+    await this.memory.forgetOne(session, customerId, kind, id);
+    return { ok: true };
+  }
+}

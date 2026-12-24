@@ -99,11 +99,6 @@ export class CustomersController {
       });
       if (!customer) throw new AppError('NOT_FOUND', 'Customer not found', HttpStatus.NOT_FOUND);
       const rules = await tx.customerPriceRule.findMany({ where: { customer_id: id } });
-      const aliases = await tx.skuAlias.findMany({
-        where: { customer_id: id },
-        include: { catalog_item: { select: { sku: true, name: true } } },
-        take: 100,
-      });
       const history = await tx.customerItemHistory.findMany({
         where: { customer_id: id },
         include: { catalog_item: { select: { sku: true, name: true } } },
@@ -128,7 +123,7 @@ export class CustomersController {
         orderBy: { created_at: 'desc' },
         take: 20,
       });
-      return { customer, rules, aliases, history, quotes, orders };
+      return { customer, rules, history, quotes, orders };
     });
   }
 

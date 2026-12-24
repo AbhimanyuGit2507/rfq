@@ -21,6 +21,9 @@ docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml 
 The `release` container runs first: roles (when `ADMIN_DATABASE_URL` is set), migrations, storage. The API and the worker
 wait for it. If it fails they do not start, and `docker compose logs release` says why.
 
+Building the images needs the internet, also `huggingface.co` for the 67 MB model that orders suggestions. Its checksum is
+fixed in `infra/Dockerfile.sidecar`. Running it needs no outside host: the model works on this server.
+
 After the first start, empty `ADMIN_DATABASE_URL`, `CD_APP_PASSWORD` and `CD_MIGRATOR_PASSWORD`.
 
 To go back, check out the previous version and run the same command. Migrations stay.

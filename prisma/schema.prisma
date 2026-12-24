@@ -329,6 +329,7 @@ model CustomerPartNumber {
   part_number_norm String
   part_number_raw  String
   catalog_item_id  String   @db.Uuid
+  source           String   @default("LEARNED")
   created_at       DateTime @default(now()) @db.Timestamptz
   updated_at       DateTime @default(now()) @db.Timestamptz
 
@@ -353,6 +354,7 @@ model Customer {
   credit_hold_cache  Boolean   @default(false)
   credit_cached_at   DateTime? @db.Timestamptz
   is_active          Boolean   @default(true)
+  memory_on          Boolean   @default(true)
   created_at         DateTime  @default(now()) @db.Timestamptz
   updated_at         DateTime  @default(now()) @db.Timestamptz
 

@@ -110,7 +110,7 @@ const SPELLINGS: ReadonlyArray<[RegExp, string]> = [
   [/\s*\/\s*/g, '/'],
 ];
 
-function wordsOf(s: string): string[] {
+export function wordsOf(s: string): string[] {
   const text = SPELLINGS.reduce((t, [from, to]) => t.replace(from, to), `${s} `.normalize('NFKC').toLowerCase());
   // A point in front stays: .5 is not 5.
   return text.split(/[\s,;]+/).map((w) => w.replace(/[.:]+$/, '')).filter(Boolean);
