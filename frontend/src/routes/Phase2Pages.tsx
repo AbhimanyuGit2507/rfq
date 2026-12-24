@@ -6,6 +6,7 @@ import { apiFetch, ApiError } from '../api/client';
 import { EmptyState, PageHeader, SectionCard, StatCard, StatusBadge, useToast } from '../components/ui';
 import { formatMoney } from '../lib/format';
 import { useMail } from '../lib/mail';
+import { ReplayCard } from './ReplayCard';
 
 export function OrdersPage() {
   const { data, isLoading } = useQuery({
@@ -356,6 +357,8 @@ export function ReportsPage() {
             <StatCard label="Approved and sent" value={formatMoney(data.totalSentValue)} hint={`Avg margin ${(data.avgBlendedMargin * 100).toFixed(1)}%`} />
           </div>
         )}
+
+        <ReplayCard />
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <SectionCard title="Plan">

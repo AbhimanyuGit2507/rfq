@@ -108,3 +108,32 @@ describe('sending from a rep’s own mailbox', () => {
     await stack.api('post', `/v1/orders/${orders.body.items[0].id}/approve`).expect(201);
   });
 });
+
+describe('what was sent is remembered', () => {
+  it('shows the customer’s usual items and their last price', async () => {
+    const customers = await stack.api('get', '/v1/customers').expect(200);
+    const detail = await stack.api('get', `/v1/customers/${customers.body.items[0].id}`).expect(200);
+    expect(detail.body.history).toHaveLength(1);
+    expect(detail.body.history[0]).toMatchObject({ order_count: 1, catalog_item: { sku: 'HB-316' } });
+    expect(Number(detail.body.history[0].last_qty)).toBe(200);
+    expect(detail.body.quotes).toHaveLength(1);
+
+    const next = await stack.quoteFor({
+      from: 'Pat <pat@buyerco.test>',
+      subject: 'RFQ 2',
+      body: 'Please quote\n100 ea 1/2-13 x 2 316 SS hex bolt\n',
+    });
+    const memory = await stack.api('get', `/v1/quotes/${next.quote.id}/price-memory`).expect(200);
+    expect(memory.body.lines[0].last).toMatchObject({ won: true });
+    expect(Number(memory.body.lines[0].last.unitPrice)).toBe(0.71);
+    expect(memory.body.lines[0].peers).toBeNull();
+  });
+
+  it('replays the sent request and agrees with it, saving nothing', async () => {
+    const before = await stack.get(TenancyService).withTenant(TENANT, (tx) => tx.stageRun.count());
+    const res = await stack.api('post', '/v1/reports/replay', {}).expect(201);
+    expect(res.body.total).toBe(1);
+    expect(res.body.quotes[0].lines).toEqual([expect.objectContaining({ result: 'same', sentSku: 'HB-316', priceDiffers: false })]);
+    expect(await stack.get(TenancyService).withTenant(TENANT, (tx) => tx.stageRun.count())).toBe(before);
+  });
+});

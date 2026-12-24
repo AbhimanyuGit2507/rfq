@@ -63,6 +63,7 @@ import {
 import { QuotationsService } from './modules/quotations/quotations.service.js';
 import { RfqsController } from './modules/quotations/rfqs.controller.js';
 import { RedisService } from './modules/redis/redis.service.js';
+import { ReplayService } from './modules/reports/replay.service.js';
 import { ReportsController } from './modules/reports/reports.controller.js';
 import { SourcingController } from './modules/sourcing/sourcing.controller.js';
 import { SourcingService } from './modules/sourcing/sourcing.service.js';
@@ -166,6 +167,7 @@ const workerProviders =
     FollowupsService,
     QuotationsService,
     MailService,
+    ReplayService,
     OrdersService,
     SourcingService,
     CopilotService,

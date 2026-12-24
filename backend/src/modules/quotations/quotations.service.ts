@@ -16,6 +16,7 @@ import { classifySubmission } from '@cd/pricing';
 import { Prisma, QuoteLine } from '@prisma/client';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { Decimal } from 'decimal.js';
+import { rememberSentQuote } from '../pricing/price-memory.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ErpService } from '../erp/erp.service.js';
@@ -1200,6 +1201,7 @@ export class QuotationsService {
         data: { status: 'sent', sent_at: now, sent_by: userId },
       });
       await tx.quotation.update({ where: { id: q.id }, data: { status: 'sent' } });
+      await rememberSentQuote(tx, tenantId, q.id, q.current_version);
       await this.followups.scheduleForSentQuote(tx, tenantId, q.id);
       await this.audit.log(tx, {
         tenantId,
