@@ -95,9 +95,9 @@ export class CustomersController {
       });
       const limited = await isLimitedToOwn(tx, session);
       const quotes = await tx.$queryRaw<
-        Array<{ id: string; quoteNumber: string; status: string; outcome: string | null; total: string | null; createdAt: Date }>
+        Array<{ id: string; rfqId: string | null; quoteNumber: string; status: string; outcome: string | null; total: string | null; createdAt: Date }>
       >`
-        SELECT q.id, q.quote_number AS "quoteNumber", q.status, q.outcome, v.total::text AS total, q.created_at AS "createdAt"
+        SELECT q.id, q.rfq_id AS "rfqId", q.quote_number AS "quoteNumber", q.status, q.outcome, v.total::text AS total, q.created_at AS "createdAt"
         FROM public.quotations q
         JOIN public.quote_versions v ON v.tenant_id = q.tenant_id AND v.quotation_id = q.id AND v.version = q.current_version
         LEFT JOIN public.rfqs r ON r.tenant_id = q.tenant_id AND r.id = q.rfq_id

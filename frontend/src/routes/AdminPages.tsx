@@ -154,8 +154,8 @@ export function SettingsPage() {
           <SectionCard title="What you sell">
             <form onSubmit={saveSettings} className="space-y-3">
               <div>
-                <label className="block font-medium text-slate-700">Products</label>
-                <select value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
+                <label htmlFor="vertical" className="block font-medium text-slate-700">Products</label>
+                <select id="vertical" value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
                   <option value="fasteners">Fasteners, inch and metric</option>
                   <option value="pvf">Pipe, valves and fittings</option>
                   <option value="electrical">Electrical and wire</option>
@@ -163,16 +163,16 @@ export function SettingsPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-medium text-slate-700">Country</label>
-                  <select value={regionPack} onChange={(e) => setRegionPack(e.target.value as 'us' | 'ca' | 'uk')} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
+                  <label htmlFor="region" className="block font-medium text-slate-700">Country</label>
+                  <select id="region" value={regionPack} onChange={(e) => setRegionPack(e.target.value as 'us' | 'ca' | 'uk')} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5">
                     <option value="us">United States (USD)</option>
                     <option value="ca">Canada (CAD)</option>
                     <option value="uk">United Kingdom (GBP)</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700">Quotes are valid for (days)</label>
-                  <input value={validityDays} onChange={(e) => setValidityDays(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
+                  <label htmlFor="validity" className="block font-medium text-slate-700">Quotes are valid for (days)</label>
+                  <input id="validity" value={validityDays} onChange={(e) => setValidityDays(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono" />
                 </div>
               </div>
               <button type="submit" className="rounded-lg bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700">

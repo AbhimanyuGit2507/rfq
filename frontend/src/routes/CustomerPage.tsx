@@ -24,7 +24,7 @@ interface CustomerDetail {
   }>;
   aliases: Array<{ id: string; raw_text_norm: string; catalog_item: { sku: string } }>;
   rules: Array<{ id: string }>;
-  quotes: Array<{ id: string; quoteNumber: string; status: string; outcome: string | null; total: string | null; createdAt: string }>;
+  quotes: Array<{ id: string; rfqId: string | null; quoteNumber: string; status: string; outcome: string | null; total: string | null; createdAt: string }>;
   orders: Array<{ id: string; buyer_po_number: string | null; status: string; created_at: string }>;
 }
 
@@ -100,7 +100,9 @@ export function CustomerPage() {
               <ul className="divide-y divide-slate-100 text-sm">
                 {quotes.map((q) => (
                   <li key={q.id}>
-                    <Link to={`/quote/${q.id}/preview`} className="flex flex-wrap items-center justify-between gap-3 py-2 hover:bg-blue-50">
+                    <Link
+                      to={q.rfqId && ['draft', 'in_review', 'awaiting_approval'].includes(q.status) ? `/rfq/${q.rfqId}` : `/quote/${q.id}/preview`}
+                      className="flex flex-wrap items-center justify-between gap-3 py-2 hover:bg-blue-50">
                       <span>
                         <span className="font-semibold">{q.quoteNumber}</span>
                         <span className="ml-2 text-slate-600">{day(q.createdAt)}</span>

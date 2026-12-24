@@ -230,7 +230,7 @@ export function InboxPage() {
               {items.map((row) => (
                 <li key={row.id} className="flex items-stretch">
                   {canAssign && (
-                    <label className="flex items-center pl-4">
+                    <label className="flex items-center pl-4 pr-2">
                       <input
                         type="checkbox"
                         aria-label={`Select ${row.subject || 'request'}`}

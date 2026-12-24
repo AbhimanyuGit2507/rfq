@@ -72,7 +72,7 @@ export function TodayPage() {
   return (
     <div className="min-h-full">
       <PageHeader title="Today" subtitle={firstName ? `What needs you, ${firstName}.` : undefined} />
-      <div className="mx-auto max-w-5xl space-y-6 px-4 pb-10 sm:px-6">
+      <div className="max-w-5xl space-y-6 px-4 pb-10 sm:px-6">
         {!isLoading && nothing && (
           <p className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-slate-600">
             You are up to date. New requests and buyer replies appear here.
