@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
-import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info, Search, X } from 'lucide-react';
 
 interface ToastItem {
   id: number;
@@ -111,7 +111,7 @@ export function StatusBadge({ value }: { value: string | null | undefined }) {
     tone: 'bg-slate-100 text-slate-700 ring-slate-200',
   };
   return (
-    <span className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset ${meta.tone}`}>
+    <span className={`inline-flex items-center whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${meta.tone}`}>
       {meta.label}
     </span>
   );
@@ -127,32 +127,12 @@ export function PageHeader({
   actions?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4 px-6 pb-4 pt-6">
-      <div>
+    <div className="flex max-w-7xl flex-wrap items-end justify-between gap-4 px-4 pb-5 pt-6 sm:px-8 sm:pt-8">
+      <div className="min-w-0">
         <h1 className="text-xl font-semibold leading-tight text-slate-900">{title}</h1>
-        {subtitle && <p className="mt-1 max-w-2xl text-sm text-slate-600">{subtitle}</p>}
+        {subtitle && <p className="mt-1 max-w-2xl text-slate-600">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-    </div>
-  );
-}
-
-export function StatCard({
-  label,
-  value,
-  hint,
-  tone = 'default',
-}: {
-  label: string;
-  value: React.ReactNode;
-  hint?: string;
-  tone?: 'default' | 'accent' | 'warning' | 'success';
-}) {
-  return (
-    <div className={`rounded-xl p-4 ${tone === 'warning' ? 'bg-amber-100' : 'bg-white'}`}>
-      <div className="text-xs text-slate-600">{label}</div>
-      <div className="mt-1 text-xl font-semibold text-slate-900 tabular-nums">{value}</div>
-      {hint && <div className="mt-0.5 text-xs text-slate-500">{hint}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 max-sm:w-full">{actions}</div>}
     </div>
   );
 }
@@ -173,7 +153,7 @@ export function SectionCard({
   return (
     <section className={`rounded-xl border border-slate-200 bg-white ${className}`}>
       {(title || action) && (
-        <div className="flex items-center justify-between gap-4 px-4 pt-4">
+        <div className="flex items-center justify-between gap-4 px-5 pt-4">
           <div>
             {title && <h2 className="font-semibold text-slate-900">{title}</h2>}
             {subtitle && <p className="text-xs text-slate-600">{subtitle}</p>}
@@ -181,7 +161,7 @@ export function SectionCard({
           {action}
         </div>
       )}
-      <div className="p-4">{children}</div>
+      <div className="px-5 pb-5 pt-3">{children}</div>
     </section>
   );
 }
@@ -198,9 +178,11 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-xl bg-white px-6 py-14 text-center">
+    <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white px-6 py-14 text-center">
       {Icon && (
-        <Icon className="mb-3 h-6 w-6 text-slate-400" />
+        <span className="mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-blue-50 text-blue-600">
+          <Icon className="h-6 w-6" />
+        </span>
       )}
       <div className="text-base font-semibold text-slate-900">{title}</div>
       {description && <p className="mt-1 max-w-md text-sm text-slate-600">{description}</p>}
@@ -209,3 +191,96 @@ export function EmptyState({
   );
 }
 
+
+/** Which part of a list to show. On a phone the row slides sideways instead of wrapping. */
+export function Tabs<T extends string>({
+  label,
+  items,
+  value,
+  onChange,
+}: {
+  label: string;
+  items: ReadonlyArray<{ id: T; label: string }>;
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  return (
+    <div className="border-b border-slate-200">
+      <div role="tablist" aria-label={label} className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none]">
+        {items.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={value === t.id}
+            onClick={() => onChange(t.id)}
+            className={`shrink-0 border-b-2 px-0.5 pb-2.5 -outline-offset-2 ${
+              value === t.id ? 'border-blue-600 font-semibold text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A table on a sheet. It can be scrolled with the keyboard when it is wider than the screen. */
+export function DataTable({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div tabIndex={0} role="region" aria-label={label} className="sheet overflow-x-auto">
+      <table className="data">{children}</table>
+    </div>
+  );
+}
+
+export function Loading({ what }: { what: string }) {
+  return (
+    <p role="status" className="sheet px-5 py-10 text-center text-slate-600">
+      Loading {what}…
+    </p>
+  );
+}
+
+/** How much of something is used or done. */
+export function Meter({ value, label, warn = false }: { value: number; label: string; warn?: boolean }) {
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(value)}
+      className={`h-2 overflow-hidden rounded-full ${warn ? 'bg-amber-100' : 'bg-blue-100'}`}
+    >
+      <div className={`h-full rounded-full ${warn ? 'bg-amber-500' : 'bg-blue-600'}`} style={{ width: `${Math.min(100, value)}%` }} />
+    </div>
+  );
+}
+
+export function SearchField({
+  label,
+  placeholder,
+  value,
+  onChange,
+}: {
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (text: string) => void;
+}) {
+  return (
+    <div className="relative w-full sm:w-72">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
+      <input
+        type="search"
+        aria-label={label}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="field py-1.5 pl-9"
+      />
+    </div>
+  );
+}

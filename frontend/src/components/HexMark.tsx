@@ -11,9 +11,9 @@ const LABEL: Record<LineState, string> = {
 };
 
 /** A bolt head from above: solid once the line is settled, an empty hole while it is not. */
-export function HexMark({ state, className = 'h-4 w-4' }: { state: LineState; className?: string }) {
+export function HexMark({ state, className = 'h-4 w-4', label = LABEL[state] }: { state: LineState; className?: string; label?: string }) {
   return (
-    <svg viewBox="0 0 24 24" className={`shrink-0 ${className}`} role="img" aria-label={LABEL[state]}>
+    <svg viewBox="0 0 24 24" className={`shrink-0 ${className}`} role="img" aria-label={label}>
       {state === 'open' ? (
         <path d={HEX} fill="var(--color-amber-300)" stroke="var(--color-slate-900)" strokeWidth="2.5" strokeLinejoin="round" />
       ) : (
@@ -28,13 +28,16 @@ export function HexMark({ state, className = 'h-4 w-4' }: { state: LineState; cl
   );
 }
 
-/** The product mark: a hex head with the three radial lines stamped on a grade 5 bolt. */
-export function Logo({ className = 'h-7 w-7' }: { className?: string }) {
+/**
+ * The product mark: a hex head with the three radial lines stamped on a grade 5 bolt.
+ * On the blue menu it is reversed, like a scribed line showing bright metal.
+ */
+export function Logo({ className = 'h-7 w-7', reversed = false }: { className?: string; reversed?: boolean }) {
   return (
     <svg viewBox="0 0 24 24" className={`shrink-0 ${className}`} aria-hidden="true">
-      <path d={HEX} fill="var(--color-blue-600)" />
-      <g stroke="white" strokeWidth="1.8" strokeLinecap="round">
-        <path d="M12 6v3.4M6.8 15l2.95-1.7M17.2 15l-2.95-1.7" />
+      <path d={HEX} fill={reversed ? 'white' : 'var(--color-blue-600)'} stroke={reversed ? 'white' : 'var(--color-blue-600)'} strokeWidth="1.6" strokeLinejoin="round" />
+      <g stroke={reversed ? 'var(--color-blue-900)' : 'white'} strokeWidth="2.1" strokeLinecap="round">
+        <path d="M12 5.6v4M6.5 15.2l3.4-2M17.5 15.2l-3.4-2" />
       </g>
     </svg>
   );

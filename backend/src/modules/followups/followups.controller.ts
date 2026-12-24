@@ -21,7 +21,32 @@ export class FollowupsController {
         orderBy: [{ due_at: 'asc' }],
         take: 100,
       });
-      return { items };
+      const quotes = await tx.quotation.findMany({
+        where: { id: { in: items.map((f) => f.quotation_id) } },
+        select: {
+          id: true,
+          quote_number: true,
+          customer_id: true,
+          versions: { orderBy: { version: 'desc' }, take: 1, select: { total: true } },
+        },
+      });
+      const customers = await tx.customer.findMany({
+        where: { id: { in: quotes.flatMap((q) => q.customer_id ?? []) } },
+        select: { id: true, name: true },
+      });
+      const nameOf = new Map(customers.map((c) => [c.id, c.name]));
+      const quoteOf = new Map(quotes.map((q) => [q.id, q]));
+      return {
+        items: items.map((f) => {
+          const q = quoteOf.get(f.quotation_id);
+          return {
+            ...f,
+            quoteNumber: q?.quote_number ?? null,
+            customerName: nameOf.get(q?.customer_id ?? '') ?? null,
+            total: q?.versions[0]?.total?.toFixed(2) ?? null,
+          };
+        }),
+      };
     });
   }
 

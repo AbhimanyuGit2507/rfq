@@ -1,3 +1,5 @@
+import { getConfig } from '../../common/config.js';
+import { systemMail } from '../mail/system-mail.js';
 import crypto from 'node:crypto';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import { CreateUserRequestSchema, UserRoleSchema } from '@cd/contracts';
@@ -328,7 +330,14 @@ export class SettingsController {
     await this.mail.send(
       email,
       'Sign-in codes were turned off for you',
-      `An admin of your workspace turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.\n\nIf you did not ask for this, tell your admin at once.\n`,
+      systemMail({
+        title: 'Sign-in codes were turned off for you',
+        lines: [
+          'An admin of your workspace turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.',
+        ],
+        button: { label: 'Open your account', url: `${getConfig().WEB_BASE_URL}/email` },
+        after: 'If you did not ask for this, tell your admin at once.',
+      }),
     );
     return { ok: true };
   }

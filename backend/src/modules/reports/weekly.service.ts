@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { getConfig } from '../../common/config.js';
+import { systemMail } from '../mail/system-mail.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { type Results, ResultsService } from './results.service.js';
@@ -54,27 +55,23 @@ export class WeeklyService {
     if (!found) return;
     // A week with nothing in it is not worth an email.
     if (found.week.rfqCount + found.week.approvedOrSentCount + found.waiting === 0) return;
-    for (const p of found.people) await this.mail.send(p.email, 'Your quotes last week', this.text(p.name, found));
+    for (const p of found.people) await this.mail.send(p.email, 'Your quotes last week', this.body(p.name, found));
   }
 
-  private text(name: string, r: { week: Results; before: Results; waiting: number; followups: number }): string {
+  private body(name: string, r: { week: Results; before: Results; waiting: number; followups: number }) {
     const { week, before } = r;
-    return [
-      `Hello ${name},`,
-      '',
-      'In the last seven days:',
-      '',
-      `- ${count(week.rfqCount, 'request', 'requests')} came in (${before.rfqCount} the week before)`,
-      `- ${count(week.approvedOrSentCount, 'quote', 'quotes')} approved or sent, worth ${dollars(week.totalSentValue)} (${dollars(before.totalSentValue)} the week before)`,
-      `- ${count(week.wonCount, 'quote', 'quotes')} won`,
-      ...(week.medianTimeToDraftMins > 0 ? [`- A draft was usually ready in ${week.medianTimeToDraftMins} minutes`] : []),
-      '',
-      `Waiting now: ${count(r.waiting, 'quote', 'quotes')} to finish, ${count(r.followups, 'follow-up', 'follow-ups')} to send.`,
-      '',
-      getConfig().WEB_BASE_URL,
-      '',
-      'An admin can turn this email off in Settings.',
-      '',
-    ].join('\n');
+    return systemMail({
+      title: 'Your quotes last week',
+      lines: [
+        `Hello ${name}, here are the last seven days.`,
+        `${count(week.rfqCount, 'request', 'requests')} came in (${before.rfqCount} the week before)`,
+        `${count(week.approvedOrSentCount, 'quote', 'quotes')} approved or sent, worth ${dollars(week.totalSentValue)} (${dollars(before.totalSentValue)} the week before)`,
+        `${count(week.wonCount, 'quote', 'quotes')} won`,
+        ...(week.medianTimeToDraftMins > 0 ? [`A draft was usually ready in ${week.medianTimeToDraftMins} minutes`] : []),
+        `Waiting now: ${count(r.waiting, 'quote', 'quotes')} to finish, ${count(r.followups, 'follow-up', 'follow-ups')} to send.`,
+      ],
+      button: { label: 'Open Counterdesk', url: getConfig().WEB_BASE_URL },
+      after: 'An admin can turn this email off in Settings.',
+    });
   }
 }

@@ -51,11 +51,11 @@ export function SetPasswordPage() {
   };
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-slate-100 px-6 py-12">
+    <div className="flex min-h-dvh items-center justify-center bg-white px-6 py-12">
       <main className="w-full max-w-sm">
         <div className="mb-10 flex items-center gap-2.5">
           <Logo className="h-9 w-9" />
-          <span className="text-lg font-semibold">Counterdesk</span>
+          <span className="wide text-lg font-semibold">Counterdesk</span>
         </div>
 
         {linkError ? (

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { formatDateTime } from '../lib/format';
 import { apiFetch, ApiError } from '../api/client';
 import { SectionCard, StatusBadge, useToast } from '../components/ui';
 
@@ -167,7 +168,7 @@ export function ErpSettingsSection() {
               return (
                 <li key={entity} className="flex flex-wrap items-center gap-3 py-2">
                   <span className="w-24 capitalize">{NAMES[entity]}</span>
-                  <span className="flex-1 text-slate-600">{at ? `Last updated ${new Date(at).toLocaleString()}` : 'Not read yet'}</span>
+                  <span className="flex-1 text-slate-600">{at ? `Last updated ${formatDateTime(at)}` : 'Not read yet'}</span>
                   <button type="button" disabled={busy} onClick={() => sync(entity)} className="btn" aria-label={`Update ${NAMES[entity]} now`}>
                     Update now
                   </button>
@@ -214,7 +215,7 @@ export function ErpSettingsSection() {
           {runs!.items.slice(0, 5).map((r) => (
             <li key={r.id} className="flex items-center justify-between py-2">
               <span>
-                {r.counts?.upserted ?? 0} {NAMES[r.entity] ?? r.entity}, {new Date(r.started_at).toLocaleString()}
+                {r.counts?.upserted ?? 0} {NAMES[r.entity] ?? r.entity}, {formatDateTime(r.started_at)}
               </span>
               <StatusBadge value={r.status} />
             </li>

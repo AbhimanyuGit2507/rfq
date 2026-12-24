@@ -1449,7 +1449,8 @@ export class QuotationsService {
       const tenantRow = await tx.$queryRaw<Array<{ name: string }>>`
         SELECT name FROM platform.tenants WHERE id = ${tenantId}::uuid
       `;
-      return { q, v, settings, tenantName: tenantRow[0]?.name ?? 'Distributor' };
+      const rep = q.owner_user_id ? await tx.user.findUnique({ where: { id: q.owner_user_id }, select: { name: true } }) : null;
+      return { q, v, settings, preparedBy: rep?.name ?? '', tenantName: tenantRow[0]?.name ?? 'Distributor' };
     });
 
     // Only an approved quote has a final PDF. Anything earlier is a marked draft that is never reused.
@@ -1470,8 +1471,11 @@ export class QuotationsService {
         companyName: branding.companyName || data.tenantName,
         companyAddress: branding.address ?? '',
         logoUrl: branding.logoDataUrl ?? '',
-        primaryColor: branding.primaryColor ?? '#0f172a',
-        accentColor: branding.accentColor ?? '#2563eb',
+        companyPhone: branding.phone ?? '',
+        companyEmail: branding.email ?? '',
+        preparedBy: data.preparedBy,
+        primaryColor: branding.primaryColor ?? '#161f57',
+        accentColor: branding.accentColor ?? '#2d3fb0',
         footerNote: branding.footerNote ?? 'Thank you for your business.',
         termsText: branding.termsText ?? '',
         draft: !isFinal,

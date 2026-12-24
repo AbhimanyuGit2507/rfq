@@ -74,7 +74,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
         aria-label={unread ? `Alerts, ${unread} unread` : 'Alerts'}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="relative rounded-lg p-2 text-slate-600 hover:bg-slate-200"
+        className={`relative rounded-lg p-2 ${align === 'right' ? 'text-slate-700 hover:bg-slate-100' : 'text-blue-100 hover:bg-blue-800'}`}
       >
         <Bell className="h-4 w-4" />
         {unread > 0 && (
@@ -85,7 +85,7 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
       </button>
       {open && (
         <div
-          className={`absolute top-full z-40 mt-1 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-300 bg-white shadow-lg ${
+          className={`absolute top-full z-40 mt-1 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200 bg-white text-slate-900 shadow-lg ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
         >

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { PageHeader, SectionCard, StatusBadge } from '../components/ui';
-import { customerNumber, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
+import { customerNumber, formatDate, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 
 interface CustomerDetail {
   customer: {
@@ -28,7 +28,7 @@ interface CustomerDetail {
   orders: Array<{ id: string; buyer_po_number: string | null; status: string; created_at: string }>;
 }
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const day = formatDate;
 const addressText = (a: unknown) =>
   typeof a === 'string' ? a : Object.values((a ?? {}) as Record<string, unknown>).filter(Boolean).join(', ');
 const none = (text: string) => <p className="text-sm text-slate-600">{text}</p>;
@@ -56,14 +56,14 @@ export function CustomerPage() {
           </Link>
         }
       />
-      <div className="mx-auto grid max-w-6xl gap-5 px-4 pb-10 sm:px-6 lg:grid-cols-3">
+      <div className="page grid gap-5 lg:grid-cols-3">
         <div className="min-w-0 space-y-5 lg:col-span-2">
           <SectionCard title="What they usually buy">
             {!history.length ? (
               none('Nothing yet. Items appear here after a quote to them is sent.')
             ) : (
               <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
+                <table className="w-full text-left">
                   <thead className="text-xs text-slate-600">
                     <tr>
                       <th className="py-1.5 pr-3 font-medium">Item</th>
@@ -128,7 +128,7 @@ export function CustomerPage() {
                 {customer.contacts.map((c) => (
                   <li key={c.id}>
                     {c.name && <span className="block font-medium">{c.name}</span>}
-                    <a href={`mailto:${c.email}`} className="break-all text-blue-700 underline">
+                    <a href={`mailto:${c.email}`} className="link break-all">
                       {c.email}
                     </a>
                   </li>
@@ -155,7 +155,7 @@ export function CustomerPage() {
               <ul className="space-y-1.5 text-sm">
                 {orders.map((o) => (
                   <li key={o.id}>
-                    <Link to={`/orders/${o.id}`} className="text-blue-700 underline">
+                    <Link to={`/orders/${o.id}`} className="link">
                       {o.buyer_po_number || 'No PO number'}
                     </Link>
                     <span className="ml-2 text-slate-600">{day(o.created_at)}</span>

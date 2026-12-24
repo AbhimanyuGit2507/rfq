@@ -137,7 +137,10 @@ describe('people', () => {
     await s.api('post', reset(me), { password: PASSWORD }).expect(400);
     const told = vi.spyOn(s.get(SystemMailService), 'send');
     await s.api('post', reset(login.body.user.id), { password: PASSWORD }).expect(201);
-    expect(told).toHaveBeenCalledWith('rae@acme.test', expect.stringMatching(/sign-in codes/i), expect.any(String));
+    expect(told).toHaveBeenCalledWith('rae@acme.test', expect.stringMatching(/sign-in codes/i), {
+      text: expect.stringContaining('turned off your Counterdesk sign-in codes'),
+      html: expect.stringContaining('turned off your Counterdesk sign-in codes'),
+    });
     expect((await http().post('/v1/auth/login').send({ email: 'rae@acme.test', password: 'A-longer-one-2' }).expect(200)).body.mfaRequired).toBe(false);
     const logged = await s.get(TenancyService).withTenant(login.body.user.tenantId, (tx) => tx.auditEvent.count({ where: { action: 'user.two_step_reset' } }));
     expect(logged).toBe(1);

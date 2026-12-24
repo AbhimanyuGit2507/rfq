@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Logo } from '../components/HexMark';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
@@ -87,7 +88,7 @@ export function BuyerQuoteLinkPage() {
   if (error) {
     return (
       <main className="flex min-h-screen items-center justify-center p-6">
-        <p className="max-w-sm rounded-xl border border-slate-300 bg-white p-8 text-center">
+        <p className="max-w-sm sheet p-8 text-center">
           {error instanceof ApiError && error.status === 409
             ? error.message
             : 'This link is not valid any more. Ask your supplier to send you a new one.'}
@@ -104,20 +105,20 @@ export function BuyerQuoteLinkPage() {
 
   return (
     <main className="min-h-screen px-3 py-4 sm:px-6 sm:py-10">
-      <article className="mx-auto max-w-3xl overflow-hidden rounded-xl border border-slate-300 bg-white">
-        <header className="flex flex-wrap items-start justify-between gap-4 border-b-4 border-blue-600 p-5 sm:p-8">
+      <article className="sheet mx-auto max-w-3xl">
+        <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 p-5 sm:p-8">
           <div className="min-w-0">
             {seller.logo && <img src={seller.logo} alt="" className="mb-3 max-h-14 max-w-48" />}
             <p className="text-xl font-semibold">{seller.name}</p>
             {seller.address && <p className="whitespace-pre-line text-sm text-slate-600">{seller.address}</p>}
             <p className="text-sm text-slate-600">
-              {[seller.phone, seller.email].filter(Boolean).join(' · ')}
+              {[seller.phone, seller.email].filter(Boolean).join(', ')}
             </p>
           </div>
           <div className="sm:text-right">
             <h1 className="text-lg font-semibold tabular-nums">
               Quote {data.quoteNumber}
-              {data.version > 1 && <span className="font-normal text-slate-600"> · version {data.version}</span>}
+              {data.version > 1 && <span className="font-normal text-slate-600">, version {data.version}</span>}
             </h1>
             {header.validUntil && (
               <p className="text-sm text-slate-600">
@@ -234,6 +235,9 @@ export function BuyerQuoteLinkPage() {
           {seller.footerNote && <p>{seller.footerNote}</p>}
         </footer>
       </article>
+      <p className="mt-6 flex items-center justify-center gap-2 text-xs text-slate-600">
+        <Logo className="h-4 w-4" /> Sent with Counterdesk
+      </p>
     </main>
   );
 }

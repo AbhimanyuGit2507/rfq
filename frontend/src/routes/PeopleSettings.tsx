@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy } from 'lucide-react';
+import { formatDateTime } from '../lib/format';
 import { apiFetch, ApiError } from '../api/client';
 import { SectionCard, StatusBadge, useToast } from '../components/ui';
 import { Modal } from '../components/Modal';
@@ -160,7 +161,7 @@ export function PeopleSettings() {
         <div role="status" className="mt-4 rounded-lg bg-amber-50 p-4 text-sm">
           <p className="font-semibold">Send this link to {link.name}</p>
           <p className="mt-0.5 text-slate-700">
-            It works once, until {new Date(link.expiresAt).toLocaleString()}. Whoever has it can set the password, so send it to them only. It
+            It works once, until {formatDateTime(link.expiresAt)}. Whoever has it can set the password, so send it to them only. It
             is not shown again.
           </p>
           <div className="mt-3 flex gap-2">

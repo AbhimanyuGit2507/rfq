@@ -49,7 +49,12 @@ export class AliasesController {
         orderBy: [{ status: 'asc' }, { updated_at: 'desc' }],
         take: 100,
       });
-      return { items };
+      const customers = await tx.customer.findMany({
+        where: { id: { in: items.flatMap((a) => a.customer_id ?? []) } },
+        select: { id: true, name: true },
+      });
+      const nameOf = new Map(customers.map((c) => [c.id, c.name]));
+      return { items: items.map((a) => ({ ...a, customerName: nameOf.get(a.customer_id ?? '') ?? null })) };
     });
   }
 

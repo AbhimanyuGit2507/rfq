@@ -2,13 +2,15 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Truck } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
-import { EmptyState, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
-import { formatMoney } from '../lib/format';
+import { Modal } from '../components/Modal';
+import { EmptyState, Loading, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
+import { formatQty, formatUnitPrice } from '../lib/format';
 
 export function SourcingPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const [vendorName, setVendorName] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [vendorNameDraft, setVendorName] = useState('');
   const [vendorCode, setVendorCode] = useState('');
   const [vendorEmail, setVendorEmail] = useState('');
   const [replyMap, setReplyMap] = useState<Record<string, { text: string; freight: string }>>({});
@@ -25,6 +27,7 @@ export function SourcingPage() {
       apiFetch<{
         items: Array<{
           id: string;
+          vendor_id: string;
           status: string;
           needed_by: string | null;
           email_subject: string | null;
@@ -47,13 +50,14 @@ export function SourcingPage() {
         method: 'POST',
         body: JSON.stringify({
           erpVendorId: vendorCode,
-          name: vendorName,
+          name: vendorNameDraft,
           emails: vendorEmail ? [vendorEmail] : [],
         }),
       });
       setVendorName('');
       setVendorCode('');
       setVendorEmail('');
+      setAdding(false);
       notify('success', 'Supplier added');
       void qc.invalidateQueries({ queryKey: ['vendors'] });
     } catch (e) {
@@ -93,68 +97,37 @@ export function SourcingPage() {
     }
   };
 
+  const vendorName = (id: string) => vendors?.items.find((v) => v.id === id)?.name;
+
   return (
     <div className="min-h-full">
       <PageHeader
         title="Supplier quotes"
         subtitle="Ask suppliers for a price, paste in their reply, and use the cost in your quote."
+        actions={
+          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+            Add a supplier
+          </button>
+        }
       />
 
-      <div className="mx-auto max-w-6xl space-y-5 p-6">
-        <SectionCard title={`Suppliers (${vendors?.items.length ?? 0})`}>
-          <form onSubmit={createVendor} className="mb-3 flex flex-wrap gap-2 text-xs">
-            <input
-              required
-              placeholder="ERP ID, such as V-200"
-              value={vendorCode}
-              onChange={(e) => setVendorCode(e.target.value)}
-              className="w-40 rounded-lg border border-slate-300 px-2.5 py-1.5"
-            />
-            <input
-              required
-              placeholder="Supplier name"
-              value={vendorName}
-              onChange={(e) => setVendorName(e.target.value)}
-              className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5"
-            />
-            <input
-              type="email"
-              placeholder="sales@supplier.com"
-              value={vendorEmail}
-              onChange={(e) => setVendorEmail(e.target.value)}
-              className="w-52 rounded-lg border border-slate-300 px-2.5 py-1.5"
-            />
-            <button type="submit" className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700">
-              Add Supplier
-            </button>
-          </form>
-          <div className="flex flex-wrap gap-2 text-xs">
-            {vendors?.items.map((v) => (
-              <span key={v.id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-slate-700">
-                <strong>{v.erp_vendor_id}</strong> · {v.name}
-              </span>
-            ))}
-          </div>
-        </SectionCard>
-
-        {!requests?.items.length ? (
+      <div className="page grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        {!requests ? (
+          <Loading what="supplier requests" />
+        ) : !requests.items.length ? (
           <EmptyState
             icon={Truck}
             title="No supplier requests yet"
-            description="Open a request and choose “Ask a supplier” on a line."
+            description="Open a request and choose “Ask a supplier” on a line. The email is written for you."
           />
         ) : (
-          <div className="space-y-4 text-xs">
+          <ul className="space-y-5">
             {requests.items.map((vr) => (
-              <div
-                key={vr.id}
-                className="space-y-3 rounded-xl border border-slate-200/90 bg-white p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono font-semibold text-slate-900">Request {vr.id.slice(0, 8)}</span>
-                    <StatusBadge value={vr.status} />
-                  </div>
+              <li key={vr.id} className="sheet">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-4">
+                  <h2 className="flex flex-wrap items-center gap-2.5 font-semibold">
+                    {vendorName(vr.vendor_id) ?? 'Supplier'} <StatusBadge value={vr.status} />
+                  </h2>
                   {vr.email_body && (
                     <button
                       type="button"
@@ -162,101 +135,123 @@ export function SourcingPage() {
                         void navigator.clipboard.writeText(`${vr.email_subject ?? ''}\n\n${vr.email_body ?? ''}`);
                         notify('success', 'Email copied');
                       }}
-                      className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
+                      className="btn"
                     >
-                      <Copy className="h-3 w-3" /> Copy Outbound RFQ Email
+                      <Copy className="h-3.5 w-3.5" /> Copy the email
                     </button>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                  <div className="space-y-1.5 rounded-lg border border-slate-100 bg-slate-50/70 p-3">
-                    <div className="font-semibold text-slate-700">Requested Lines</div>
-                    {vr.lines.map((l) => (
-                      <div key={l.id} className="flex justify-between font-mono text-xs text-slate-600">
-                        <span>{l.line_ref} · {l.description}</span>
-                        <span>{l.qty} {l.uom}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {vr.email_body && (
-                    <div className="rounded-lg border border-slate-100 bg-slate-50/70 p-3">
-                      <div className="font-semibold text-slate-700">{vr.email_subject}</div>
-                      <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap font-sans text-xs text-slate-600">
-                        {vr.email_body}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <input
-                    placeholder="Paste supplier email reply (e.g. 'VR-123 at $4.25 EA, 5 days lead time')"
-                    value={replyMap[vr.id]?.text ?? ''}
-                    onChange={(e) =>
-                      setReplyMap((m) => ({
-                        ...m,
-                        [vr.id]: { text: e.target.value, freight: m[vr.id]?.freight ?? '' },
-                      }))
-                    }
-                    className="min-w-[260px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
-                  />
-                  <input
-                    placeholder="Freight ($)"
-                    value={replyMap[vr.id]?.freight ?? ''}
-                    onChange={(e) =>
-                      setReplyMap((m) => ({
-                        ...m,
-                        [vr.id]: { text: m[vr.id]?.text ?? '', freight: e.target.value },
-                      }))
-                    }
-                    className="w-28 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void parseReply(vr.id)}
-                    className="rounded-lg bg-blue-600 px-3.5 py-1.5 font-semibold text-white hover:bg-blue-700"
-                  >
-                    Parse Reply
-                  </button>
-                </div>
+                <ul className="mt-3 divide-y divide-slate-100 px-5">
+                  {vr.lines.map((l) => (
+                    <li key={l.id} className="flex justify-between gap-4 py-2">
+                      <span>{l.description}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {formatQty(l.qty)} {l.uom.toUpperCase()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {vr.email_body && (
+                  <details className="px-5 pb-1 pt-2">
+                    <summary className="link cursor-pointer">Read the email</summary>
+                    <p className="mt-2 font-semibold">{vr.email_subject}</p>
+                    <p className="max-w-prose whitespace-pre-wrap text-slate-700">{vr.email_body}</p>
+                  </details>
+                )}
 
                 {vr.quotes.map((vq) => (
-                  <div
-                    key={vq.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2">
+                  <div key={vq.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3">
+                    <span className="flex items-center gap-2.5">
                       <StatusBadge value={vq.status} />
-                      <span className="font-mono text-slate-700">
-                        Unit Cost(s): {vq.lines.map((l) => `${formatMoney(l.unit_price)}${l.lead_time_days ? ` (${l.lead_time_days}d)` : ''}`).join(', ')}
+                      <span className="tabular-nums">
+                        Costs {vq.lines.map((l) => `${formatUnitPrice(l.unit_price)}${l.lead_time_days ? ` in ${l.lead_time_days} days` : ''}`).join(', ')}
                       </span>
-                    </div>
+                    </span>
                     {vq.status !== 'applied' && (
-                      <div className="flex items-center gap-2">
-                        <span className="text-slate-500">Markup %</span>
-                        <input
-                          value={markupMap[vq.id] ?? '25'}
-                          onChange={(e) => setMarkupMap((m) => ({ ...m, [vq.id]: e.target.value }))}
-                          className="w-16 rounded border border-slate-300 bg-white px-2 py-1 text-right font-mono"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void applyQuote(vq.id)}
-                          className="rounded-lg bg-emerald-600 px-3 py-1 font-semibold text-white hover:bg-emerald-700"
-                        >
-                          Apply to Buyer Quote
+                      <span className="flex items-center gap-2">
+                        <label className="flex items-center gap-2">
+                          Add
+                          <input
+                            aria-label="Markup in percent"
+                            inputMode="decimal"
+                            value={markupMap[vq.id] ?? '25'}
+                            onChange={(e) => setMarkupMap((m) => ({ ...m, [vq.id]: e.target.value }))}
+                            className="field w-16 py-1 text-right"
+                          />
+                          %
+                        </label>
+                        <button type="button" onClick={() => void applyQuote(vq.id)} className="btn btn-primary">
+                          Use in the quote
                         </button>
-                      </div>
+                      </span>
                     )}
                   </div>
                 ))}
-              </div>
+
+                <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4">
+                  <label className="min-w-64 flex-1">
+                    <span className="label">Their reply</span>
+                    <input
+                      placeholder="$4.25 each, 5 days"
+                      value={replyMap[vr.id]?.text ?? ''}
+                      onChange={(e) => setReplyMap((m) => ({ ...m, [vr.id]: { text: e.target.value, freight: m[vr.id]?.freight ?? '' } }))}
+                      className="field py-1.5"
+                    />
+                  </label>
+                  <label className="w-28">
+                    <span className="label">Freight in $</span>
+                    <input
+                      inputMode="decimal"
+                      value={replyMap[vr.id]?.freight ?? ''}
+                      onChange={(e) => setReplyMap((m) => ({ ...m, [vr.id]: { text: m[vr.id]?.text ?? '', freight: e.target.value } }))}
+                      className="field py-1.5"
+                    />
+                  </label>
+                  <button type="button" onClick={() => void parseReply(vr.id)} disabled={!replyMap[vr.id]?.text.trim()} className="btn btn-primary">
+                    Read the reply
+                  </button>
+                </div>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
+
+        <SectionCard title="Your suppliers">
+          {!vendors?.items.length ? (
+            <p className="text-slate-600">None yet. Add one to ask it for a price.</p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {vendors.items.map((v) => (
+                <li key={v.id} className="py-2">
+                  <span className="block font-medium">{v.name}</span>
+                  <span className="block break-all text-xs text-slate-600">{[v.erp_vendor_id, ...v.emails].join(', ')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SectionCard>
       </div>
+
+      <Modal open={adding} onClose={() => setAdding(false)} title="Add a supplier">
+        <form onSubmit={createVendor} className="space-y-4">
+          <label className="block">
+            <span className="label">Company name</span>
+            <input required value={vendorNameDraft} onChange={(e) => setVendorName(e.target.value)} className="field" />
+          </label>
+          <label className="block">
+            <span className="label">Supplier number in your ERP</span>
+            <input required placeholder="V-200" value={vendorCode} onChange={(e) => setVendorCode(e.target.value)} className="field" />
+          </label>
+          <label className="block">
+            <span className="label">Email for price requests (optional)</span>
+            <input type="email" placeholder="sales@supplier.com" value={vendorEmail} onChange={(e) => setVendorEmail(e.target.value)} className="field" />
+          </label>
+          <button type="submit" className="btn btn-primary">
+            Add supplier
+          </button>
+        </form>
+      </Modal>
     </div>
   );
 }
