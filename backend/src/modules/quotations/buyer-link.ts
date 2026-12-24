@@ -14,3 +14,7 @@ export async function mintBuyerLink(tx: TenantTx, tenantId: string, quotationId:
   });
   return { id, token, expiresAt };
 }
+
+/** Whether prices good until this day are out of date. The day itself still counts, whatever the buyer's time zone. */
+export const lastDayOver = (validUntil: string | null | undefined): boolean =>
+  Boolean(validUntil) && Date.parse(`${validUntil}T23:59:59-12:00`) < Date.now();

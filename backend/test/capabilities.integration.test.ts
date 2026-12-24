@@ -144,6 +144,25 @@ describe('the link a buyer accepts a quote from', () => {
     await buyer().get(`/v1/buyer-links/${next.token}`).expect(200);
   });
 
+  it('is said to be open only as long as the prices are good', async () => {
+    const id = await approved(22);
+    await post(`/v1/quotes/${id}/buyer-link`);
+    const validUntil = (days: number) => {
+      const day = new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+      return asAdmin(`UPDATE public.quote_versions SET header = '{"validUntil":"${day}"}' WHERE quotation_id = $1`, id).then(() => day);
+    };
+    const openUntil = async () => (await get(`/v1/quotes/${id}/buyer-link`)).openUntil as string | null;
+    const soon = await validUntil(5);
+    expect((await openUntil())!.slice(0, 10)).toBe(soon);
+    const later = await validUntil(60);
+    expect((await openUntil())!.slice(0, 10) < later).toBe(true);
+    await validUntil(-5);
+    expect(await openUntil()).toBeNull();
+    await validUntil(30);
+    await inTenant((tx) => tx.quotation.update({ where: { id }, data: { outcome: 'lost' } }));
+    expect(await openUntil()).toBeNull();
+  });
+
   it('makes one order when accept is pressed twice at the same moment', async () => {
     const id = await approved(21);
     const { token } = await post(`/v1/quotes/${id}/buyer-link`);

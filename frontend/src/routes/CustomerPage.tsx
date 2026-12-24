@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { PageHeader, SectionCard, StatusBadge } from '../components/ui';
-import { formatMoney, formatQty, formatUnitPrice } from '../lib/format';
+import { customerNumber, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 
 interface CustomerDetail {
   customer: {
@@ -49,7 +49,7 @@ export function CustomerPage() {
     <div className="min-h-full">
       <PageHeader
         title={customer.name}
-        subtitle={[`Customer ${customer.erp_customer_id}`, customer.terms, customer.email_domains.join(', ')].filter(Boolean).join(', ')}
+        subtitle={[`Customer ${customerNumber(customer.erp_customer_id)}`, customer.terms, customer.email_domains.join(', ')].filter(Boolean).join(', ')}
         actions={
           <Link to="/customers" className="btn">
             All customers

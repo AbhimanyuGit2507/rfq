@@ -53,3 +53,6 @@ export function formatRelativeAge(isoDate: string): string {
   return `${Math.floor(hrs / 24)}d`;
 }
 
+
+/** The customer's number as people know it. For Odoo the stored id also says which database it is from. */
+export const customerNumber = (erpCustomerId: string): string => erpCustomerId.replace(/^odoo:[0-9a-f]+:/, '');

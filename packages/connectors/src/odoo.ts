@@ -88,7 +88,8 @@ const PARTNER_FIELDS = [
 /** Odoo sends numbers. Six decimals is what the app keeps, and hides what a float adds after them. */
 const decimal = (n: number): string => trimZeros(n.toFixed(6));
 const optional = (n: number | undefined): string | undefined => (n === undefined ? undefined : decimal(n));
-const idOf = (raw: string): number => (/^\d{1,9}$/.test(raw) ? Number(raw) : 0);
+/** Odoo's own unit "m" is the metre. Elsewhere in this trade M is a thousand. */
+const unitName = (u: Uom) => (u.name.trim() === 'm' ? 'metre' : u.name);
 const isStocked = (p: Product) => p.is_storable ?? p.type === 'product';
 const isConfirmed = (o: Order) => o.state === 'sale' || o.state === 'done';
 
@@ -149,7 +150,7 @@ export class OdooConnector implements ErpConnector {
     const units = await this.units(odoo);
     const pages = this.pages<Product>(odoo, 'product.product', changed, await odoo.known('product.product', PRODUCT_FIELDS));
     for await (const { rows, isLast } of pages) {
-      yield { items: rows.map((p) => toCatalogItem(p, units(p))), nextCursor: isLast ? nextCursor : null, isFullSync };
+      yield { items: rows.map((p) => toCatalogItem(p, units(p), odoo.appId(p.id))), nextCursor: isLast ? nextCursor : null, isFullSync };
     }
   }
 
@@ -181,7 +182,7 @@ export class OdooConnector implements ErpConnector {
         const contacts = people.filter((p) => p.parent_id && p.parent_id[0] === c.id);
         const domains = [c.email, ...contacts.map((p) => p.email)].flatMap((e) => (e ? (e.split('@')[1]?.trim().toLowerCase() ?? []) : []));
         return {
-          erpCustomerId: String(c.id),
+          erpCustomerId: odoo.appId(c.id),
           name: c.name || `Contact ${c.id}`,
           emailDomains: [...new Set(domains)].filter((d) => d && !FREE_MAIL.has(d)),
           terms: (c.property_payment_term_id || null)?.[1] ?? null,
@@ -208,7 +209,7 @@ export class OdooConnector implements ErpConnector {
 
     const items: LiveCommercialSnapshot['items'] = {};
     for (const id of new Set(req.erpItemIds)) {
-      const p = products.find((x) => x.id === idOf(id));
+      const p = products.find((x) => x.id === odoo.recordId(id));
       if (!p) {
         items[id] = { erpItemId: id, isActive: false, validUoms: [] };
         continue;
@@ -345,7 +346,7 @@ export class OdooConnector implements ErpConnector {
     else if (!partner.active) errors.push({ code: 'CUSTOMER_INACTIVE', message: `${partner.name} is archived in Odoo` });
 
     for (const [lineIndex, l] of doc.lines.entries()) {
-      const p = products.find((x) => x.id === idOf(l.erpItemId));
+      const p = products.find((x) => x.id === odoo.recordId(l.erpItemId));
       const at = `Line ${lineIndex + 1}`;
       if (!p) errors.push({ code: 'ITEM_NOT_FOUND', message: `${at}: item ${l.erpItemId} does not exist in Odoo`, lineIndex });
       else if (!p.active || !p.sale_ok) errors.push({ code: 'ITEM_INACTIVE', message: `${at}: ${p.display_name} is not for sale in Odoo`, lineIndex });
@@ -353,13 +354,13 @@ export class OdooConnector implements ErpConnector {
         errors.push({ code: 'INVALID_UOM', message: `${at}: ${p.display_name} is not sold by ${l.uom} in Odoo`, lineIndex });
       }
     }
-    if (doc.freight && !products.some((p) => p.id === idOf(doc.freight!.erpItemId))) {
+    if (doc.freight && !products.some((p) => p.id === odoo.recordId(doc.freight!.erpItemId))) {
       errors.push({ code: 'ITEM_NOT_FOUND', message: 'The item chosen for freight does not exist in Odoo' });
     }
     return { ok: errors.length === 0, errors };
   }
 
-  /** A sales order that was saved but not confirmed is not found, so that `write` finishes it. */
+  /** A sales order that was saved but not confirmed is reported as unfinished: `write` completes it. */
   async findByReference(
     ctx: ConnCtx,
     docType: DocType,
@@ -368,35 +369,42 @@ export class OdooConnector implements ErpConnector {
   ): Promise<ErpDocRef | null> {
     const order = await this.findOrder(this.client(ctx), reference, opts.idempotencyKey);
     if (!order || order.order_line.length === 0) return null;
-    if (docType === 'SALES_ORDER' && !isConfirmed(order) && order.state !== 'cancel') return null;
-    return { erpExternalId: String(order.id), erpReference: order.name };
+    const unfinished = docType === 'SALES_ORDER' && !isConfirmed(order) && order.state !== 'cancel';
+    return { erpExternalId: String(order.id), erpReference: order.name, ...(unfinished ? { unfinished } : {}) };
   }
 
   /**
    * Every step can be repeated. The empty order is made under our own key, which Odoo keeps unique, so two attempts
-   * at the same time still make one order. The lines are then set as a whole.
+   * at the same time still make one order. Until it is confirmed the lines are set as a whole each time: the document
+   * may have been corrected since an attempt that got no further than a draft.
    */
   async write(ctx: ConnCtx, doc: DraftErpDocument, idempotencyKey: string): Promise<ErpWriteResult> {
     const odoo = this.client(ctx);
-    let order = await this.findOrder(odoo, doc.reference, idempotencyKey);
-    if (!order || order.order_line.length === 0) {
-      const id = await this.makeOrder(odoo, doc, idempotencyKey);
+    const done = (o: Order): ErpWriteResult => ({ erpExternalId: String(o.id), erpReference: o.name, mode: 'erp' });
+    let draft = await this.findOrder(odoo, doc.reference, idempotencyKey);
+    if (draft && (isConfirmed(draft) || (draft.state === 'cancel' && draft.order_line.length > 0))) return done(draft);
+    const id = draft?.id ?? (await this.makeOrder(odoo, doc, idempotencyKey));
+    if (draft?.order_line.length === 0) draft = undefined;
+    try {
       await odoo.call('sale.order', 'write', [[id], await this.orderValues(odoo, doc)], {}, true);
-      [order] = await odoo.search<Order>('sale.order', [['id', '=', id]], ['name', 'state', 'order_line']);
-      if (!order) throw new ErpConnectorError('RETRYABLE', 'ODOO_BAD_REPLY', 'Odoo did not return the saved order', { maybeCommitted: true });
-      await this.leaveNote(odoo, id, doc);
+    } catch (err) {
+      throw draft ? unfinished(err, `An earlier attempt is still in Odoo as draft ${draft.name}. It was not changed`) : err;
     }
-    if (doc.docType === 'SALES_ORDER' && (order.state === 'draft' || order.state === 'sent')) {
-      await odoo.call('sale.order', 'action_confirm', [[order.id]], {}, true);
+    try {
+      [draft] = await odoo.search<Order>('sale.order', [['id', '=', id]], ['name', 'state', 'order_line']);
+      if (!draft) throw new ErpConnectorError('RETRYABLE', 'ODOO_BAD_REPLY', 'Odoo did not return the saved order');
+      if (doc.docType === 'SALES_ORDER') await odoo.call('sale.order', 'action_confirm', [[id]], {}, true);
+      return done(draft);
+    } catch (err) {
+      throw unfinished(err, `Odoo saved this as draft ${draft?.name ?? ''} but did not confirm it`);
     }
-    return { erpExternalId: String(order.id), erpReference: order.name, mode: 'erp' };
   }
 
   private async makeOrder(odoo: OdooClient, doc: DraftErpDocument, idempotencyKey: string): Promise<number> {
     const made = await odoo.call<{ ids: number[] | false; messages: Array<{ message: string }> }>(
       'sale.order',
       'load',
-      [['id', 'partner_id/.id', 'origin'], [[externalId(idempotencyKey), doc.erpCustomerId, doc.reference]]],
+      [['id', 'partner_id/.id', 'origin'], [[externalId(idempotencyKey), odoo.recordId(doc.erpCustomerId), doc.reference]]],
       {},
       true,
     );
@@ -414,11 +422,11 @@ export class OdooConnector implements ErpConnector {
       odoo.known('sale.order.line', ['product_uom_id', 'product_uom']),
     ]);
     const lines = doc.lines.map((l) => {
-      const p = products.find((x) => x.id === idOf(l.erpItemId));
+      const p = products.find((x) => x.id === odoo.recordId(l.erpItemId));
       const unit = p && units(p).find((u) => u.code === l.uom.toUpperCase());
       if (!unit) throw new ErpConnectorError('USER_FIXABLE', 'INVALID_UOM', `Item ${l.erpItemId} is not sold by ${l.uom} in Odoo`);
       return {
-        product_id: idOf(l.erpItemId),
+        product_id: odoo.recordId(l.erpItemId),
         product_uom_qty: Number(l.qty),
         [uomField ?? 'product_uom_id']: unit.id,
         price_unit: Number(l.unitPrice),
@@ -428,23 +436,16 @@ export class OdooConnector implements ErpConnector {
       };
     });
     if (doc.freight) {
-      lines.push({ product_id: idOf(doc.freight.erpItemId), product_uom_qty: 1, price_unit: Number(doc.freight.amount), discount: 0 } as (typeof lines)[number]);
+      lines.push({ product_id: odoo.recordId(doc.freight.erpItemId), product_uom_qty: 1, price_unit: Number(doc.freight.amount), discount: 0 } as (typeof lines)[number]);
     }
+    // The ship-to is free text and Odoo wants an address record. As a note among the lines it is saved with them.
+    const note = [doc.memo, doc.shipToRef && `Ship to: ${doc.shipToRef}`].filter(Boolean).join('\n');
     return {
-      order_line: [[5, 0, 0], ...lines.map((l) => [0, 0, l])],
+      partner_id: odoo.recordId(doc.erpCustomerId),
+      order_line: [[5, 0, 0], ...lines.map((l) => [0, 0, l]), ...(note ? [[0, 0, { display_type: 'line_note', name: note }]] : [])],
       ...(doc.buyerPo ? { client_order_ref: doc.buyerPo } : {}),
       ...(doc.expiry ? { validity_date: doc.expiry.slice(0, 10) } : {}),
     };
-  }
-
-  /** The ship-to is free text and Odoo wants an address record, so it is written where the person filling the order reads it. */
-  private async leaveNote(odoo: OdooClient, orderId: number, doc: DraftErpDocument): Promise<void> {
-    const text = [doc.memo, doc.shipToRef && `Ship to: ${doc.shipToRef}`].filter(Boolean).join('\n');
-    if (!text) return;
-    await odoo.call('sale.order', 'message_post', [[orderId]], { body: text }, true).catch((err: unknown) => {
-      // The order itself is saved. A user without the right to write notes still gets their order.
-      if (!(err instanceof ErpConnectorError)) throw err;
-    });
   }
 
   private async findOrder(odoo: OdooClient, reference: string, idempotencyKey: string | undefined): Promise<Order | undefined> {
@@ -456,17 +457,18 @@ export class OdooConnector implements ErpConnector {
   }
 
   async listChargeItems(ctx: ConnCtx): Promise<Array<{ erpItemId: string; name: string }>> {
-    const found = await this.client(ctx).search<{ id: number; display_name: string }>(
+    const odoo = this.client(ctx);
+    const found = await odoo.search<{ id: number; display_name: string }>(
       'product.product',
       [['type', '=', 'service'], ['sale_ok', '=', true]],
       ['display_name'],
       { limit: 500, order: 'id' },
     );
-    return found.map((p) => ({ erpItemId: String(p.id), name: p.display_name }));
+    return found.map((p) => ({ erpItemId: odoo.appId(p.id), name: p.display_name }));
   }
 
   private async products(odoo: OdooClient, erpItemIds: string[]): Promise<Product[]> {
-    const ids = [...new Set(erpItemIds.map(idOf))].filter((id) => id > 0);
+    const ids = [...new Set(erpItemIds.map((id) => odoo.recordId(id)))].filter((id) => id > 0);
     if (ids.length === 0) return [];
     return odoo.call('product.product', 'search_read', [[['id', 'in', ids]]], {
       fields: await odoo.known('product.product', PRODUCT_FIELDS),
@@ -475,7 +477,7 @@ export class OdooConnector implements ErpConnector {
   }
 
   private async partner(odoo: OdooClient, erpCustomerId: string): Promise<Partner | null> {
-    const id = idOf(erpCustomerId);
+    const id = odoo.recordId(erpCustomerId);
     if (!id) return null;
     const found = await odoo.call<Partner[]>('res.partner', 'search_read', [[['id', '=', id]]], {
       fields: await odoo.known('res.partner', PARTNER_FIELDS),
@@ -521,20 +523,29 @@ export class OdooConnector implements ErpConnector {
             .filter(({ size }) => size > 1 && Math.abs(size - Math.round(size)) < 1e-6);
       const usable = others.filter(({ size }) => size > 0);
       return toErpUnits({
-        baseUnit: { name: base.name },
-        relatedUnits: usable.map(({ u, size }) => ({ name: u.name, conversionRatio: decimal(size) })),
+        baseUnit: { name: unitName(base) },
+        relatedUnits: usable.map(({ u, size }) => ({ name: unitName(u), conversionRatio: decimal(size) })),
       }).map((unit, i) => ({ ...unit, id: i === 0 ? base.id : usable[i - 1]!.u.id }));
     };
   }
 }
 
+/** An error after the order was saved: it is in Odoo, whatever the error says about the step that failed. */
+function unfinished(err: unknown, what: string): unknown {
+  if (!(err instanceof ErpConnectorError)) return err;
+  const message = err.errorClass === 'USER_FIXABLE' ? `${what}: ${err.message}` : err.message;
+  return new ErpConnectorError(err.errorClass, err.code, message, { maybeCommitted: true });
+}
+
 const externalId = (idempotencyKey: string) => `counterdesk.${idempotencyGuid(idempotencyKey)}`;
 
-function toCatalogItem(p: Product, units: Unit[]): CatalogPage['items'][number] {
+function toCatalogItem(p: Product, units: Unit[], erpItemId: string): CatalogPage['items'][number] {
   const stocked = isStocked(p);
   return {
-    erpItemId: String(p.id),
+    erpItemId,
     sku: p.default_code || `ODOO-${p.id}`,
+    // Odoo allows one reference on several products.
+    fullName: p.default_code ? `${p.default_code} (${p.id})` : null,
     upc: p.barcode || null,
     itemType: p.type === 'service' ? 'service' : p.type === 'combo' ? 'group' : stocked ? 'inventory' : 'non_inventory',
     name: p.display_name || p.name,

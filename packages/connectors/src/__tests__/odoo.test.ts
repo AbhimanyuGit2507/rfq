@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CatalogPage, CustomerPage, DraftErpDocument, LiveCommercialSnapshot } from '@cd/contracts';
 import { OdooConnector } from '../index.js';
-import { isPublicAddress, OdooTransport } from '../odoo-client.js';
+import { isPublicAddress, odooIdPrefix, OdooTransport } from '../odoo-client.js';
 
 /**
  * The answers are those of real Odoo servers, saved once and played back. To save them again, start an empty
@@ -86,10 +86,16 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
   const played: Record<string, number> = {};
   /** Set to cut the connection once this method has been carried out. */
   let cutAfter: string | null = null;
+  /** Set to have Odoo refuse this method once, the way it does when a rule of the company forbids it. */
+  let refuse: string | null = null;
 
   const transport: OdooTransport = async (url, raw) => {
     const body = raw.replaceAll(`"${database}"`, '"DB"');
     let reply: string;
+    if (refuse && raw.includes(`"${refuse}"`)) {
+      refuse = null;
+      return { status: 200, text: JSON.stringify({ error: { message: 'Odoo Server Error', data: { name: 'odoo.exceptions.UserError', message: 'The customer is blocked' } } }) };
+    }
     if (from) {
       reply = (await real(new URL(url.pathname, server.origin), raw)).text;
       (saved.calls[body] ??= []).push(reply);
@@ -108,7 +114,9 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
   };
   const odoo = new OdooConnector({ transport });
   const ctx = { tenantId: 't1', credentials: { url: 'https://odoo.test', database, login: 'counterdesk', apiKey: 'made-up-key' } };
-  const id = (k: keyof Saved['ids']) => String(saved.ids[k]);
+  /** Ids carry the server and database they come from, so that they are never taken for a number from elsewhere. */
+  let ours = '';
+  const id = (k: keyof Saved['ids']) => `${ours}${saved.ids[k]}`;
   const live = (who: keyof Saved['ids'], ...what: Array<keyof Saved['ids']>): Promise<LiveCommercialSnapshot> =>
     odoo.getLiveSnapshot(ctx, { erpCustomerId: id(who), erpItemIds: what.map(id) });
   const doc = (more: Partial<DraftErpDocument> = {}): DraftErpDocument => ({
@@ -137,9 +145,20 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
         )
       ).text,
     ).result[0];
+  const lineRows = async (ids: number[]) =>
+    JSON.parse(
+      (
+        await transport(
+          new URL('https://odoo.test/jsonrpc'),
+          JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { service: 'object', method: 'execute_kw', args: [database, 2, 'admin', 'sale.order.line', 'read', [ids, ['name', 'display_type', 'product_uom_qty', 'price_unit']], {}] } }),
+          1000,
+        )
+      ).text,
+    ).result as Array<{ name: string; display_type: string | false; product_uom_qty: number; price_unit: number }>;
 
   beforeAll(async () => {
     saved = from ? { ids: await setUp(server.origin, database), calls: {} } : JSON.parse(fs.readFileSync(file, 'utf8'));
+    ours = odooIdPrefix(ctx.credentials);
   }, 60_000);
   afterAll(() => {
     if (from) fs.writeFileSync(file, `${JSON.stringify(saved, null, 1).replaceAll(database, 'DB')}\n`);
@@ -166,7 +185,7 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
     expect(bolt.uomConversions).toEqual(expect.arrayContaining([{ uom: 'EA', factor: '1', sellable: true }, { uom: 'BX', factor: '50', sellable: true }]));
     expect(items.find((i) => i.erpItemId === id('nut'))).toMatchObject({ itemType: 'non_inventory', qtyAvailable: null, standardCost: null });
     expect(items.find((i) => i.erpItemId === id('old'))).toMatchObject({ isActive: false });
-    expect(items.find((i) => i.erpItemId === id('freight'))).toMatchObject({ itemType: 'service', sku: `ODOO-${id('freight')}`, listPrice: null });
+    expect(items.find((i) => i.erpItemId === id('freight'))).toMatchObject({ itemType: 'service', sku: `ODOO-${saved.ids.freight}`, listPrice: null });
   });
 
   it('reads only what changed since the last time', async () => {
@@ -237,7 +256,10 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
 
     const order = await lines(first.erpExternalId);
     expect(order).toMatchObject({ state: 'draft', client_order_ref: 'PO-7731' });
-    expect(order.order_line).toHaveLength(3);
+    // The ship-to is saved with the lines, so an order cannot be there without it.
+    const rows = await lineRows(order.order_line);
+    expect(rows.map((r) => r.display_type)).toEqual([false, false, false, 'line_note']);
+    expect(rows[3]!.name).toBe('Quote Q-2026-000001 v1\nShip to: Pier 4, Toledo OH');
     // 4 x 301.25 + 200 x 2.1234 + 45
     expect(order.amount_untaxed).toBeCloseTo(1674.68, 2);
   });
@@ -246,14 +268,59 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
     const order = doc({ docType: 'SALES_ORDER', reference: 'PABCDEF', lines: [{ erpItemId: id('nut'), qty: '10', uom: 'EA', unitPrice: '3' }], freight: undefined });
     cutAfter = 'write';
     await expect(odoo.write(ctx, order, 'k3')).rejects.toMatchObject({ maybeCommitted: true });
-    expect(await odoo.findByReference(ctx, 'SALES_ORDER', 'PABCDEF', { idempotencyKey: 'k3' })).toBeNull();
+    expect(await odoo.findByReference(ctx, 'SALES_ORDER', 'PABCDEF', { idempotencyKey: 'k3' })).toMatchObject({ unfinished: true });
     const done = await odoo.write(ctx, order, 'k3');
     expect(await lines(done.erpExternalId)).toMatchObject({ state: 'sale', amount_untaxed: 30 });
-    expect(await odoo.findByReference(ctx, 'SALES_ORDER', 'PABCDEF', { idempotencyKey: 'k3' })).toMatchObject({ erpReference: done.erpReference });
+    expect(await odoo.findByReference(ctx, 'SALES_ORDER', 'PABCDEF', { idempotencyKey: 'k3' })).toEqual({ erpExternalId: done.erpExternalId, erpReference: done.erpReference });
+  });
+
+  it('confirms a corrected sales order with the corrected lines, not those of the first attempt', async () => {
+    const order = (qty: string, unitPrice: string) =>
+      doc({ docType: 'SALES_ORDER', reference: 'PCORR', lines: [{ erpItemId: id('nut'), qty, uom: 'EA', unitPrice }], freight: undefined });
+    refuse = 'action_confirm';
+    const failed = await odoo.write(ctx, order('1000', '2'), 'k5').catch((e: unknown) => e);
+    // Odoo has the order, so nobody may be told that nothing was written.
+    expect(failed).toMatchObject({ errorClass: 'USER_FIXABLE', maybeCommitted: true });
+    expect((failed as Error).message).toMatch(/^Odoo saved this as draft S\d+ but did not confirm it: The customer is blocked/);
+    const done = await odoo.write(ctx, order('100', '2.5'), 'k5');
+    const saved = await lines(done.erpExternalId);
+    expect(saved).toMatchObject({ state: 'sale', amount_untaxed: 250 });
+    expect((await lineRows(saved.order_line)).filter((r) => !r.display_type)).toMatchObject([{ product_uom_qty: 100, price_unit: 2.5 }]);
+  });
+
+  it('does not take a number from somewhere else for one of its own', async () => {
+    const elsewhere = [String(saved.ids.buyer), `odoo:000000:${saved.ids.buyer}`];
+    for (const erpCustomerId of elsewhere) {
+      const report = await odoo.dryRun(ctx, doc({ erpCustomerId }));
+      expect(report.errors.map((e) => e.code), erpCustomerId).toEqual(['CUSTOMER_NOT_FOUND']);
+    }
+    const snap = await odoo.getLiveSnapshot(ctx, { erpCustomerId: id('buyer'), erpItemIds: [String(saved.ids.bolt)] });
+    expect(snap.items[String(saved.ids.bolt)]).toEqual({ erpItemId: String(saved.ids.bolt), isActive: false, validUoms: [] });
   });
 
   it('offers service items for freight', async () => {
     expect(await odoo.listChargeItems(ctx)).toContainEqual({ erpItemId: id('freight'), name: 'Freight' });
+  });
+});
+
+describe('Odoo units', () => {
+  it('reads m as metre, because M is a thousand here', async () => {
+    const answers: Record<string, unknown> = {
+      authenticate: 2,
+      fields_get: { name: {}, factor: {}, uom_id: {}, uom_ids: {}, default_code: {}, active: {}, sale_ok: {}, lst_price: {}, type: {}, categ_id: {} },
+      'uom.uom': [{ id: 5, name: 'm', factor: 1 }, { id: 6, name: 'km', factor: 1000 }],
+      'product.product': [{ id: 9, name: 'Chain 1/4 in', display_name: 'Chain 1/4 in', default_code: 'CH-14', uom_id: [5, 'm'], uom_ids: [6], active: true, sale_ok: true, lst_price: 4, type: 'consu', categ_id: false }],
+    };
+    const transport: OdooTransport = async (_url, body) => {
+      const { params } = JSON.parse(body) as { params: { method: string; args: unknown[] } };
+      const [, , , model, method] = params.args as string[];
+      const result = params.method === 'execute_kw' ? (method === 'fields_get' ? answers.fields_get : answers[model!]) : answers[params.method];
+      return { status: 200, text: JSON.stringify({ result }) };
+    };
+    const ctx = { tenantId: 't1', credentials: { url: 'https://odoo.test', database: 'd', login: 'l', apiKey: 'k' } };
+    for await (const { items } of new OdooConnector({ transport }).syncCatalog(ctx, null)) {
+      expect(items[0]).toMatchObject({ baseUom: 'METER', uomConversions: [{ uom: 'METER', factor: '1' }, { uom: 'KM', factor: '1000' }] });
+    }
   });
 });
 

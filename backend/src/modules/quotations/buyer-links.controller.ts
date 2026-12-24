@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, HttpStatus, Param, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { sha256Hex } from '../../common/crypto.js';
-import { mintBuyerLink } from './buyer-link.js';
+import { lastDayOver, mintBuyerLink } from './buyer-link.js';
+import { newWords } from './new-words.js';
 import { createAcceptanceOrder } from '../orders/acceptance.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -30,17 +31,6 @@ const RespondSchema = z
 
 /** More than this on one link is someone filling the database, not a conversation. */
 const MAX_RESPONSES_PER_LINK = 30;
-
-/** What someone wrote above the email they answered, cut to a few lines. */
-function newWords(body: string): string {
-  const [above] = body.split(/^(?:On .{5,200} wrote:|-{3,} ?Original Message ?-{3,}|_{10,}|From: .+)$/m);
-  const text = (above ?? body)
-    .split('\n')
-    .filter((l) => !l.startsWith('>'))
-    .join('\n')
-    .trim();
-  return text.length > 400 ? `${text.slice(0, 400).trimEnd()}…` : text;
-}
 
 /** A link shows one version. Once that version is revised its prices are no longer on offer. */
 function assertCurrent(linkVersion: number, currentVersion: number): void {
@@ -100,7 +90,7 @@ export class BuyerLinksController {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const q = await tx.quotation.findUnique({
         where: { id: quotationId },
-        select: { current_version: true },
+        select: { current_version: true, outcome: true, versions: { select: { version: true, header: true } } },
       });
       const link = await tx.buyerQuoteLink.findFirst({
         where: {
@@ -111,7 +101,10 @@ export class BuyerLinksController {
         },
         orderBy: { expires_at: 'desc' },
       });
-      return { openUntil: link?.expires_at ?? null };
+      const { validUntil } = (q?.versions.find((v) => v.version === q.current_version)?.header ?? {}) as { validUntil?: string | null };
+      if (!link || q?.outcome === 'lost' || lastDayOver(validUntil)) return { openUntil: null };
+      const goodUntil = validUntil ? new Date(`${validUntil}T12:00:00Z`) : link.expires_at;
+      return { openUntil: goodUntil < link.expires_at ? goodUntil : link.expires_at };
     });
   }
 
@@ -277,8 +270,7 @@ export class BuyerLinksController {
         select: { header: true, submitted_by: true },
       });
       const validUntil = ((version?.header ?? {}) as Record<string, string | null>).validUntil;
-      // The day named is still good, whatever the buyer's time zone.
-      if (body.action === 'accept' && validUntil && Date.parse(`${validUntil}T23:59:59-12:00`) < Date.now()) {
+      if (body.action === 'accept' && lastDayOver(validUntil)) {
         throw new AppError('INVALID_TRANSITION', 'These prices have expired. Ask your supplier for an updated quote.', HttpStatus.CONFLICT);
       }
       if ((await tx.buyerResponse.count({ where: { link_id: link.id } })) >= MAX_RESPONSES_PER_LINK) {

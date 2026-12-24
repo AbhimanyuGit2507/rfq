@@ -45,6 +45,7 @@ import { ErpLock, withRenewedLock } from './erp-lock.js';
 const LOCK_TTL_MS = 60_000;
 /** How long an offline ERP is left alone before a quote refresh tries it again. */
 const OFFLINE_RETRY_MS = 60_000;
+const STORE_AT_ONCE = 500;
 const WRITE_ATTEMPTS = 3;
 const WRITE_BUDGET_MS = 120_000;
 
@@ -166,8 +167,11 @@ export class ErpService {
 
     const encBytes = Uint8Array.from(enc);
     const saved = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      const key = { tenant_id_provider: { tenant_id: params.tenantId, provider: params.provider } };
+      const before = await tx.erpConnection.findUnique({ where: key });
+      const isSameBooks = before && accountOf(this.decryptCreds(before.credentials_enc)) === accountOf(params.credentials);
       const row = await tx.erpConnection.upsert({
-        where: { tenant_id_provider: { tenant_id: params.tenantId, provider: params.provider } },
+        where: key,
         create: {
           tenant_id: params.tenantId,
           provider: params.provider,
@@ -186,9 +190,16 @@ export class ErpService {
           credentials_enc: encBytes,
           capabilities: conn.capabilities as object,
           max_concurrency: conn.capabilities.maxTenantConcurrency,
+          // The items chosen for freight and other charges are items of the books connected before.
+          ...(isSameBooks ? {} : { external_ids: params.externalKey ? { externalKey: params.externalKey } : {} }),
           updated_at: new Date(),
         },
       });
+      // Reading "what changed since" only works on records that are already here under this ERP's ids.
+      await tx.syncCursor.deleteMany({ where: { connection_id: row.id } });
+      if (!isSameBooks || before.status === 'disconnected') {
+        await tx.customerPriceRule.deleteMany({ where: { source: 'ERP_IMPORT', rule_type: 'PRICE_LEVEL' } });
+      }
       // A tenant works against one ERP at a time
       await tx.erpConnection.updateMany({ where: { id: { not: row.id } }, data: { status: 'disconnected' } });
       await this.audit.log(tx, {
@@ -457,15 +468,23 @@ export class ErpService {
             return all;
           }),
         );
+      const drainCurrent = async <P>(pages: AsyncIterable<P>) => {
+        const all = await drain(pages);
+        // Someone may have connected another database while this one was being read.
+        const now = await this.getActiveConnection(params.tenantId);
+        const isSame = now?.id === connRow.id && Buffer.from(now.credentials_enc ?? []).equals(Buffer.from(connRow.credentials_enc ?? []));
+        if (!isSame) throw new AppError('INVALID_TRANSITION', 'The ERP connection was changed during this update', HttpStatus.CONFLICT);
+        return all;
+      };
       let last: { nextCursor: string | null; isFullSync: boolean } | undefined;
       if (params.entity === 'catalog') {
-        const pages = await drain(connector.syncCatalog(ctx, cursor));
+        const pages = await drainCurrent(connector.syncCatalog(ctx, cursor));
         last = pages.at(-1);
         upserted = await this.storeCatalog(params.tenantId, pages, Boolean(last?.isFullSync));
       } else if (params.entity === 'price_rules') {
-        upserted = await this.storePriceRules(params.tenantId, await drain(connector.syncPriceRules!(ctx)));
+        upserted = await this.storePriceRules(params.tenantId, await drainCurrent(connector.syncPriceRules!(ctx)));
       } else {
-        const pages = await drain(connector.syncCustomers(ctx, cursor));
+        const pages = await drainCurrent(connector.syncCustomers(ctx, cursor));
         last = pages.at(-1);
         upserted = await this.storeCustomers(params.tenantId, pages, Boolean(last?.isFullSync));
       }
@@ -513,9 +532,14 @@ export class ErpService {
     const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
     const seenIds = pages.flatMap((p) => p.items.map((i) => i.erpItemId));
     const seen = new Set(seenIds);
+    // Items that are sold come first, so that an archived one cannot take the number and history of its successor.
+    const all = pages.flatMap((p) => p.items).sort((a, b) => Number(b.isActive) - Number(a.isActive));
+    const sold = new Set<string>();
+    const soldTwice = new Set<string>();
+    for (const i of all) if (i.isActive) (sold.has(i.sku) ? soldTwice : sold).add(i.sku);
 
-    for (const { items } of pages) {
-      if (items.length === 0) continue;
+    for (let from = 0; from < all.length; from += STORE_AT_ONCE) {
+      const items = all.slice(from, from + STORE_AT_ONCE);
       const prepared = items.map((it) => {
         const text = it.description && it.description !== it.name ? `${it.name} ${it.description}` : it.name;
         const specs = pack.extract(text);
@@ -544,7 +568,7 @@ export class ErpService {
             // A file import uses the SKU as the ERP id: the ERP's own record takes that row over,
             // so its history and learned part numbers stay.
             // The same goes for an item of an ERP that was connected before: the full list no longer has its id.
-            const isLeftOver = sameSku && (sameSku.erp_item_id === sameSku.sku || (isFull && !seen.has(sameSku.erp_item_id)));
+            const isLeftOver = sameSku && !soldTwice.has(it.sku) && (sameSku.erp_item_id === sameSku.sku || (isFull && !seen.has(sameSku.erp_item_id)));
             const row = byErpId.get(it.erpItemId) ?? (isLeftOver ? sameSku : undefined);
             const isFree = (sku: string) => !bySku.has(sku) || bySku.get(sku) === row;
             const sku = [it.sku, it.fullName].find((s): s is string => Boolean(s) && isFree(s!)) ?? `${it.sku} (${it.erpItemId})`;
@@ -856,14 +880,16 @@ export class ErpService {
         this.events.emitToTenant(tenantId, 'erp.writeback', { id: quotationId });
         return log;
       };
-      const reject = async (errors: Array<{ code: string; message: string }>) => {
-        const log = await save({ dry_run_passed: false, status: 'FAILED', response_payload: { ok: false, errors } });
-        return new AppError(
-          'ERP_VALIDATION_FAILED',
-          `Nothing was written. ${errors.map((e) => e.message).join('; ')}`,
-          HttpStatus.BAD_REQUEST,
-          { errors, log },
-        );
+      /** The number of a document an earlier attempt left in the ERP without completing it. */
+      let draft: string | null = null;
+      const reject = async (errors: Array<{ code: string; message: string }>, isSaved = draft !== null) => {
+        const log = await save({
+          dry_run_passed: false,
+          status: isSaved ? 'NEEDS_REVIEW' : 'FAILED',
+          response_payload: { ok: false, errors, ...(isSaved ? { phase: 'write' } : {}) },
+        });
+        const state = draft ? `Draft ${draft} from an earlier attempt is still in the ERP. ` : isSaved ? '' : 'Nothing was written. ';
+        return new AppError('ERP_VALIDATION_FAILED', `${state}${errors.map((e) => e.message).join('; ')}`, HttpStatus.BAD_REQUEST, { errors, log });
       };
       const find = () =>
         this.tracked(tenantId, conn, () =>
@@ -879,7 +905,8 @@ export class ErpService {
       let dry;
       try {
         const found = await find();
-        if (found) return await succeed(found, 'erp.writeback.recovered', { recovered: true, ...found });
+        if (found && !found.unfinished) return await succeed(found, 'erp.writeback.recovered', { recovered: true, ...found });
+        draft = found?.erpReference ?? null;
         if (problems.length === 0) dry = await this.tracked(tenantId, conn, () => connector.dryRun(ctx, doc));
       } catch (err) {
         throw await notWritten(err);
@@ -901,7 +928,11 @@ export class ErpService {
         } catch (err) {
           lastError = err;
           const known = err instanceof ErpConnectorError;
-          if (known && err.errorClass === 'USER_FIXABLE') throw await reject([{ code: err.code, message: err.message }]);
+          if (known && err.errorClass === 'USER_FIXABLE') {
+            // The connector's own words say what is there now.
+            if (err.maybeCommitted) draft = null;
+            throw await reject([{ code: err.code, message: err.message }], err.maybeCommitted || mayExist || draft !== null);
+          }
           // An error that is not the connector's own (such as saving the result) leaves the outcome open
           if (!known || err.maybeCommitted) mayExist = true;
           if (known && err.errorClass !== 'RETRYABLE') break;
@@ -912,7 +943,7 @@ export class ErpService {
               lastError = lookupErr;
               return undefined;
             });
-            if (recovered) return await succeed(recovered, 'erp.writeback.recovered', { recovered: true, ...recovered });
+            if (recovered && !recovered.unfinished) return await succeed(recovered, 'erp.writeback.recovered', { recovered: true, ...recovered });
             // The lookup failed too: writing again could duplicate the document
             if (recovered === undefined) break;
           }
@@ -991,6 +1022,11 @@ export class ErpService {
       csv: res.exportCsv ?? '',
     };
   }
+}
+
+/** Which books a set of credentials opens. A new key for the same ones is not a new connection. */
+function accountOf(credentials: Record<string, unknown>): string {
+  return JSON.stringify(['url', 'database', 'endUserId'].map((k) => String(credentials[k] ?? '').trim().toLowerCase().replace(/\/+$/, '')));
 }
 
 /** Attributes read from the text again, except those a person or another source set. */

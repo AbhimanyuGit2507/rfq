@@ -24,7 +24,7 @@ import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { FinalError } from './final-error.js';
 import { SidecarClient } from './sidecar.client.js';
-import { groupHeading, isRequirement, sameRow, sideHeading } from './table-rows.js';
+import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
 import { splitText } from './text-chunks.js';
 
 const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
@@ -442,10 +442,14 @@ export class UnderstandingService {
     // 1. Extract tables deterministically after map_columns (ADR-009)
     for (const doc of state.parsedDocs) {
       let heading = '';
+      let headingNumber: ReturnType<typeof numberOf> = null;
       let headingsOf: string[] = [];
       for (const tbl of doc.tables) {
         // A list that runs on over the page stays under its last heading.
-        if (!sameRow(headingsOf, tbl.headers)) heading = '';
+        if (!sameRow(headingsOf, tbl.headers)) {
+          heading = '';
+          headingNumber = null;
+        }
         headingsOf = tbl.headers;
         const { output: colMap } = await this.llm.run<MapColumnsOutput>(
           'map_columns',
@@ -469,11 +473,16 @@ export class UnderstandingService {
 
         for (let rIdx = 0; rIdx < tbl.rows.length; rIdx++) {
           const row = tbl.rows[rIdx]!;
-          if (sameRow(row, tbl.headers)) continue;
+          if (repeatsHeadings(row, tbl.headers, colMap)) continue;
           const newHeading = groupHeading(row, colMap, tbl.rows[rIdx + 1]);
           if (newHeading !== null) {
             heading = newHeading;
+            headingNumber = numberOf(row, tbl.rows[rIdx + 1], colMap.qty);
             continue;
+          }
+          if (isOutside(row, headingNumber)) {
+            heading = '';
+            headingNumber = null;
           }
           const rowRef = tbl.rowRefs[rIdx] ?? tbl.ref;
           const cell = (col: number | null) => (col !== null ? (row[col] ?? '').trim() : '');

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
@@ -90,17 +91,39 @@ interface OdooError {
 type Model = string;
 export type OdooDomain = Array<string | [string, string, unknown]>;
 
+/**
+ * Odoo numbers its records 1, 2, 3, just like customer numbers and part numbers from anywhere else, and like every
+ * other Odoo. Inside the app an id therefore says which server and database it is from.
+ */
+export function odooIdPrefix(credentials: Record<string, unknown>): string {
+  const url = String(credentials.url ?? '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/\/.*$/, '');
+  const from = createHash('sha256').update(`${url}|${String(credentials.database ?? '').trim()}`).digest('hex').slice(0, 6);
+  return `odoo:${from}:`;
+}
+
 /** One conversation with an Odoo server over its JSON-RPC interface, which versions 17 to 19 share. */
 export class OdooClient {
   private readonly transport: OdooTransport;
   private uid: Promise<number> | null = null;
   private readonly fields = new Map<Model, Promise<Set<string>>>();
+  private readonly idPrefix: string;
 
   constructor(
     private readonly ctx: ConnCtx,
     private readonly options: OdooOptions,
   ) {
     this.transport = options.transport ?? send(Boolean(options.allowPrivateHosts));
+    this.idPrefix = odooIdPrefix(ctx.credentials);
+  }
+
+  appId(id: number): string {
+    return `${this.idPrefix}${id}`;
+  }
+
+  /** Zero, which no record has, for an id that is not from this database. */
+  recordId(appId: string): number {
+    const id = appId.startsWith(this.idPrefix) ? appId.slice(this.idPrefix.length) : '';
+    return /^\d{1,9}$/.test(id) ? Number(id) : 0;
   }
 
   get login(): string {

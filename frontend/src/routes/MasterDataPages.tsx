@@ -7,7 +7,7 @@ import { CatalogCheck, CatalogImport } from './CatalogTools';
 import { ListImport } from '../components/ListImport';
 import { useAuth } from '../lib/auth';
 import { EmptyState, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
-import { formatMoney } from '../lib/format';
+import { customerNumber, formatMoney } from '../lib/format';
 import { aliasSource, ruleName, specText } from '../lib/words';
 
 export function CatalogPage() {
@@ -191,7 +191,7 @@ export function CustomersPage() {
               <tbody className="divide-y divide-slate-100">
                 {data.items.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50/60">
-                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-slate-800">{c.erp_customer_id}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-slate-800">{customerNumber(c.erp_customer_id)}</td>
                     <td className="px-4 py-2.5 font-medium">
                       <Link to={`/customers/${c.id}`} className="text-blue-700 hover:underline">
                         {c.name}

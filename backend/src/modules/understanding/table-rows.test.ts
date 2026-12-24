@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { groupHeading, isRequirement, sameRow, sideHeading } from './table-rows.js';
+import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
 
 const cols = { description: 1, partNumber: 0, customerPartNumber: null, qty: 2 };
 
@@ -38,6 +38,16 @@ it('sees column headings printed again', () => {
   expect(sameRow(['Item', 'Qty'], ['Bolt', '4'])).toBe(false);
 });
 
+it('sees the second line of a heading that is two lines high', () => {
+  const headers = ['Item', 'Name', 'Estimated\nQuantity', 'Unit', 'Unit price in figures', ''];
+  const map = { ...cols, description: 1, partNumber: null, qty: 2 };
+  expect(repeatsHeadings(['Item', 'Name', 'Estimated Quantity', 'Unit', 'Year 1', 'Year 2'], headers, map)).toBe(true);
+  expect(repeatsHeadings(['', '', '', '', 'Year 1', 'Year 2'], headers, map)).toBe(false);
+  // One word in common is not enough: this line asks for an item called "Name".
+  expect(repeatsHeadings(['4', 'Name', '12', 'each', '', ''], headers, map)).toBe(false);
+  expect(repeatsHeadings(['', '', ''], ['', '', ''], { ...map, description: 0 })).toBe(false);
+});
+
 describe('numbered headings', () => {
   const list = { ...cols, description: 1, partNumber: null };
   it.each([
@@ -54,6 +64,22 @@ describe('numbered headings', () => {
     [['1', 'Pipe wrench', ''], undefined],
   ])('%j above %j may be an item', (row, next) => {
     expect(groupHeading(row, list, next)).toBeNull();
+  });
+});
+
+describe('where a numbered heading ends', () => {
+  const under = numberOf(['4', 'Flexible connectors', ''], ['4a', '4" connector', '2'], 2);
+  it.each([
+    [['4b', '6" connector', '2'], false],
+    [['', '8" connector', '2'], false],
+    [['5', 'Detection tape', '5000'], true],
+    [['4', 'Marker post', '5'], true],
+    [['41', 'Marker post', '5'], true],
+  ])('%j is outside: %s', (row, outside) => {
+    expect(isOutside(row, under)).toBe(outside);
+  });
+  it('never ends a heading without a number that way', () => {
+    expect(isOutside(['5', 'Detection tape', '5000'], numberOf(['', 'Tees', ''], ['1', '4"', '2'], 2))).toBe(false);
   });
 });
 
