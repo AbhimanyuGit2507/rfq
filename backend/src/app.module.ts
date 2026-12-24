@@ -26,6 +26,8 @@ import { CopilotController } from './modules/copilot/copilot.controller.js';
 import { CopilotService } from './modules/copilot/copilot.service.js';
 import { CustomersController } from './modules/customers/customers.controller.js';
 import { CustomersProcessor } from './modules/customers/customers.processor.js';
+import { ListsController } from './modules/lists/lists.controller.js';
+import { ListsService } from './modules/lists/lists.service.js';
 import { CustomersService } from './modules/customers/customers.service.js';
 import { ErpController } from './modules/erp/erp.controller.js';
 import { ErpSyncProcessor } from './modules/erp/erp-sync.processor.js';
@@ -66,6 +68,8 @@ import {
 import { QuotationsService } from './modules/quotations/quotations.service.js';
 import { RfqsController } from './modules/quotations/rfqs.controller.js';
 import { RedisService } from './modules/redis/redis.service.js';
+import { ResultsService } from './modules/reports/results.service.js';
+import { WeeklyService } from './modules/reports/weekly.service.js';
 import { ReplayService } from './modules/reports/replay.service.js';
 import { ReportsController } from './modules/reports/reports.controller.js';
 import { SourcingController } from './modules/sourcing/sourcing.controller.js';
@@ -129,6 +133,7 @@ const workerProviders =
     ChannelsController,
     CatalogController,
     CustomersController,
+    ListsController,
     AliasesController,
     PriceRulesController,
     QuotationsController,
@@ -161,6 +166,7 @@ const workerProviders =
     IntakeService,
     UnderstandingService,
     CustomersService,
+    ListsService,
     EmbeddingService,
     CatalogService,
     MatchingService,
@@ -171,6 +177,8 @@ const workerProviders =
     QuotationsService,
     MailService,
     ReplayService,
+    ResultsService,
+    WeeklyService,
     OrdersService,
     SourcingService,
     CopilotService,

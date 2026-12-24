@@ -44,7 +44,8 @@ const UploadCompleteSchema = z.object({
         storageKey: z.string().min(1),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(20),
 });
 
 @Controller('v1')

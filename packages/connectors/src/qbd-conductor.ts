@@ -7,12 +7,14 @@ import {
   ErpWriteResult,
   HealthReport,
   LiveCommercialSnapshot,
+  LiveItem,
   PriceRulePage,
   SyncCursor,
   ValidationReport,
 } from '@cd/contracts';
 import { ConductorClient, ConductorOptions } from './conductor-client.js';
 import { applyPercent, decimalPlaces, multiply, subtract, trimZeros } from './exact-decimal.js';
+import { FREE_MAIL } from './free-mail.js';
 import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
 import { ERP_REFERENCE_MAX_LENGTH, idempotencyGuid } from './reference.js';
 import { ErpUnit, toErpUnits } from './uom.js';
@@ -107,11 +109,6 @@ const CURSOR_OVERLAP_MS = 10 * 60_000;
 const ADDRESS_LINE_MAX = 41;
 const ADDRESS_LINES = 5;
 const RATE_DECIMALS = 5;
-
-const FREE_MAIL = new Set([
-  'gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'aol.com',
-  'icloud.com', 'me.com', 'comcast.net', 'verizon.net', 'att.net', 'sbcglobal.net', 'proton.me', 'protonmail.com',
-]);
 
 /** Which list each item was last found in, so a snapshot does not search every list again. */
 const itemTypeCache = new Map<string, string>();
@@ -351,7 +348,7 @@ export class QbdConductorConnector implements ErpConnector {
       const units = await this.unitsOf(ctx, it);
       items[id] = {
         erpItemId: id,
-        unitPrice: priceForLevel(it, level) ?? undefined,
+        ...priceForLevel(it, level),
         priceUom: units?.[0]?.code ?? 'EA',
         unitCost: costOf(it) ?? undefined,
         qtyAvailable: availableOf(it) ?? undefined,
@@ -638,6 +635,7 @@ export class QbdConductorConnector implements ErpConnector {
         ? {
             erpItemId: id,
             unitPrice: levelPrices?.[id] ?? it.listPrice ?? undefined,
+            priceKind: levelPrices?.[id] ? 'contract' : 'standard',
             priceUom: it.baseUom,
             unitCost: it.standardCost ?? undefined,
             qtyAvailable: it.qtyAvailable ?? undefined,
@@ -690,14 +688,12 @@ function itemIdsOf(doc: DraftErpDocument): string[] {
   return [...doc.lines.map((l) => l.erpItemId), ...(doc.freight ? [doc.freight.erpItemId] : [])];
 }
 
-/** Base-unit sales price after the customer's price level. */
-function priceForLevel(it: QbItem, level: QbPriceLevel | null): string | null {
+/** Base-unit sales price after the customer's price level, and whether that level set it. */
+function priceForLevel(it: QbItem, level: QbPriceLevel | null): Pick<LiveItem, 'unitPrice' | 'priceKind'> {
   const standard = salesPriceOf(it);
-  if (!level?.isActive) return standard;
-  if (level.priceLevelType === 'fixed_percentage') {
-    return standard !== null && level.fixedPercentage !== null ? applyPercent(standard, level.fixedPercentage) : standard;
-  }
-  const own = level.perItemPriceLevels.find((p) => p.item.id === it.id);
-  if (own?.customPrice) return own.customPrice;
-  return own?.customPricePercent && standard !== null ? applyPercent(standard, own.customPricePercent) : standard;
+  const own = level?.isActive ? level.perItemPriceLevels?.find((p) => p.item.id === it.id) : undefined;
+  const percent = !level?.isActive ? null : level.priceLevelType === 'fixed_percentage' ? level.fixedPercentage : own?.customPricePercent;
+  if (level?.isActive && level.priceLevelType !== 'fixed_percentage' && own?.customPrice) return { unitPrice: own.customPrice, priceKind: 'contract' };
+  if (percent && standard !== null) return { unitPrice: applyPercent(standard, percent), priceKind: 'contract' };
+  return { unitPrice: standard ?? undefined, priceKind: 'standard' };
 }

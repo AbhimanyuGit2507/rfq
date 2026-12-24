@@ -8,13 +8,15 @@ import { StatusBadge, useToast } from '../components/ui';
 import { formatMoney, formatPct } from '../lib/format';
 import { CustomerPicker } from './workbench/CustomerPicker';
 import {
-  BuyerQuestionDialog,
   CatalogDialog,
+  EmailTextDialog,
   HeaderDialog,
   ShortcutsDialog,
   SubstitutesDialog,
   SuppliersDialog,
 } from './workbench/dialogs';
+import { AskedChanges } from './workbench/AskedChanges';
+import { GoesWith } from './workbench/GoesWith';
 import { type LineActions, OpenLine } from './workbench/OpenLine';
 import type { PriceMemory } from './workbench/PriceHint';
 import { SettledLine } from './workbench/SettledLine';
@@ -130,6 +132,14 @@ export function WorkbenchPage() {
 
   const readAgain = () =>
     void change(() => apiFetch(`/v1/rfqs/${id}/retry`, { method: 'POST' }), 'Reading it again. The quote appears here when it is done.');
+
+  const applyChanges = async (quoteRfqId: string | null) => {
+    const ok = await change(() => apiFetch(`/v1/rfqs/${id}/apply-changes`, { method: 'POST' }), 'Changes made. Check the quote and approve it.');
+    if (ok && quoteRfqId) {
+      await qc.invalidateQueries({ queryKey: ['rfq', quoteRfqId] });
+      navigate(`/rfq/${quoteRfqId}`);
+    }
+  };
 
   const patchLine = async (line: QuoteLine, patch: UndoStep['patch'], back: UndoStep['patch']) => {
     const ok = await change(() => send(`/lines/${line.id}`, 'PATCH', patch));
@@ -247,6 +257,7 @@ export function WorkbenchPage() {
   }
 
   const { rfq } = data;
+  const answer = !quote && rfq.status === 'needs_attention' ? rfq.header?.changes : undefined;
   const guess = rfq.header?.customerGuess;
   const lineById = (lineId: string | null) => ordered.find((l) => l.id === lineId) ?? null;
   const rowProps = (line: QuoteLine) => ({
@@ -266,7 +277,7 @@ export function WorkbenchPage() {
         <div className="min-w-0 flex-1 basis-60">
           <h1 className="truncate text-lg font-semibold leading-tight">{rfq.message.subject || 'No subject'}</h1>
           <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-600">
-            <span className="tabular-nums">{quote?.quotation.quote_number ?? 'No quote yet'}</span>
+            <span className="tabular-nums">{quote?.quotation.quote_number ?? (answer && data.about ? `Answer to ${data.about.quoteNumber}` : 'No quote yet')}</span>
             {version && version.version > 1 && <span>version {version.version}</span>}
             <StatusBadge value={version?.status ?? rfq.status} />
           </div>
@@ -302,14 +313,36 @@ export function WorkbenchPage() {
         </div>
       )}
 
+      {data.about && !answer && (
+        <p className="bg-amber-200 px-5 py-2 text-sm">
+          This email is about quote{' '}
+          <Link to={`/quote/${data.about.quotationId}/preview`} className="font-semibold underline">
+            {data.about.quoteNumber}
+          </Link>
+          . To change that quote, open it and choose “Change this quote”.
+        </p>
+      )}
+
       <div className="flex min-h-0 flex-1 flex-col overflow-auto lg:grid lg:grid-cols-[minmax(17rem,0.55fr)_minmax(0,1.45fr)] lg:overflow-hidden xl:grid-cols-[minmax(20rem,0.6fr)_minmax(0,1.4fr)]">
-        <div className="border-b border-slate-200 lg:flex lg:min-h-0 lg:flex-col lg:border-b-0 lg:border-r [&>section]:max-h-72 lg:[&>section]:max-h-none lg:[&>section]:flex-1">
+        <div className="shrink-0 border-b border-slate-200 lg:flex lg:shrink lg:min-h-0 lg:flex-col lg:border-b-0 lg:border-r [&>section]:max-h-72 lg:[&>section]:max-h-none lg:[&>section]:flex-1">
           <SourcePane rfq={rfq} lines={version?.lines ?? []} selectedId={selectedId} openIds={openIds} onSelect={setSelectedId} />
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-col">
+        <div className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:shrink">
           <div className="min-h-0 flex-1 bg-slate-50 px-4 py-4 lg:overflow-auto">
-            {!quote || !version ? (
+            {answer && data.about ? (
+              <AskedChanges
+                changes={answer}
+                unclear={rfq.header?.unclear ?? []}
+                about={data.about}
+                busy={busy}
+                onApply={() => void applyChanges(data.about!.rfqId)}
+                onSeparate={() => void change(() => apiFetch(`/v1/rfqs/${id}/quote-separately`, { method: 'POST' }), 'Reading it as a request of its own')}
+                onDone={async () => {
+                  if (await change(() => apiFetch(`/v1/rfqs/${id}/close`, { method: 'POST' }))) navigate('/inbox');
+                }}
+              />
+            ) : !quote || !version ? (
               <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={readAgain} />
             ) : (
               <>
@@ -403,6 +436,14 @@ export function WorkbenchPage() {
                     </ul>
                   )}
                 </section>
+                {!frozen && settled.length > 0 && (
+                  <GoesWith
+                    quotationId={quote.quotation.id}
+                    rowVersion={version.row_version}
+                    disabled={busy}
+                    onAdd={(i) => void change(() => send('/lines', 'POST', { catalogItemId: i.id, qty: '1', uom: i.baseUom }), `${i.sku} added. Set its quantity.`)}
+                  />
+                )}
               </>
             )}
           </div>
@@ -414,7 +455,7 @@ export function WorkbenchPage() {
                 <div className="text-xs text-slate-600 tabular-nums">
                   {open.length > 0 && 'so far, '}
                   {Number(version.freight_amount) > 0 && `with ${formatMoney(version.freight_amount)} freight, `}
-                  {formatPct(version.blended_margin)} margin
+                  {version.blended_margin == null ? 'margin not known' : `${formatPct(version.blended_margin)} margin`}
                 </div>
               </div>
               <div className="text-xs text-slate-600">
@@ -496,8 +537,9 @@ export function WorkbenchPage() {
         />
       )}
       {dialog?.kind === 'buyer' && (
-        <BuyerQuestionDialog
-          draft={dialog.draft}
+        <EmailTextDialog
+          title="Question for the buyer"
+          draft={{ to: rfq.message.sender_address, ...dialog.draft }}
           onClose={() => setDialog(null)}
           onCopy={() => {
             void navigator.clipboard.writeText(`${dialog.draft.subject}\n\n${dialog.draft.body}`);

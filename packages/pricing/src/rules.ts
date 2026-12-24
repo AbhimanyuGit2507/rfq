@@ -49,6 +49,8 @@ export interface EvaluateRulesInput {
     requestedDate: string | null;
     /** Files, or parts of files, that could not be read. Items may be missing. */
     fileProblems?: string[];
+    /** Rules about the goods found in the request, such as "pipe shall have end caps". They are not items. */
+    requirements?: string[];
   };
   live: LiveCommercialSnapshot | null;
   thresholds: ThresholdConfig;
@@ -61,6 +63,8 @@ function daysBetweenIso(earlierIso: string, laterIso: string): number {
   if (Number.isNaN(t1) || Number.isNaN(t2)) return 0;
   return Math.floor((t2 - t1) / 86_400_000);
 }
+
+const roundQty = (v: string) => dec(v).toDecimalPlaces(0).toFixed();
 
 export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
   const out: RuleException[] = [];
@@ -99,6 +103,15 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       code: 'FILE_NOT_READ',
       severity: 'critical',
       message: `Items may be missing. ${header.fileProblems.join(' ')}`,
+    });
+  }
+
+  if (header.requirements?.length) {
+    const more = header.requirements.length - 3;
+    out.push({
+      code: 'BUYER_REQUIREMENTS',
+      severity: 'warning',
+      message: `The request sets rules for the goods: ${header.requirements.slice(0, 3).join(' | ')}${more > 0 ? ` | and ${more} more, see the request` : ''}`,
     });
   }
 
@@ -151,13 +164,24 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       });
     }
 
-    if (line.requestedQty === null) {
+    if (line.requestedQty === null || dec(line.qty).lte(0)) {
       out.push({
         code: 'MISSING_QTY',
         severity: 'critical',
         lineId: line.lineId,
         lineNo: line.lineNo,
-        message: 'Quantity is missing on this line',
+        message: line.requestedQty === null ? 'Quantity is missing on this line' : 'The quantity is zero or less',
+      });
+    }
+
+    const chosen = line.catalogItemId !== null || line.priceSource === 'VENDOR_QUOTE';
+    if (chosen && dec(line.unitPrice).lte(0) && !ctx.priceExceptions.some((e) => e.code === 'NO_PRICE')) {
+      out.push({
+        code: 'NO_PRICE',
+        severity: 'critical',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: 'This line has no price',
       });
     }
 
@@ -272,13 +296,14 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       const factor = getUomFactor(item, line.uom) ?? dec(1);
       const baseQty = dec(line.qty).mul(factor);
       const thresholdQty = dec(ctx.customerAvgQty).mul(dec(thresholds.qtyAnomalyMultiplier));
-      if (baseQty.gt(thresholdQty)) {
+      const farUnder = baseQty.gt(0) && baseQty.mul(dec(thresholds.qtyAnomalyMultiplier)).lt(ctx.customerAvgQty);
+      if (baseQty.gt(thresholdQty) || farUnder) {
         out.push({
           code: 'QTY_ANOMALY',
           severity: 'warning',
           lineId: line.lineId,
           lineNo: line.lineNo,
-          message: `Requested base qty ${baseQty.toFixed()} exceeds ${thresholds.qtyAnomalyMultiplier}x customer avg (${ctx.customerAvgQty})`,
+          message: `They usually order about ${roundQty(ctx.customerAvgQty)}. This asks for ${baseQty.toFixed()}.`,
           data: { requestedBaseQty: baseQty.toFixed(), avgQty: ctx.customerAvgQty },
         });
       }
@@ -293,7 +318,7 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
           severity: 'warning',
           lineId: line.lineId,
           lineNo: line.lineNo,
-          message: `Available stock ${liveItem.qtyAvailable} is less than requested ${baseQty.toFixed()}`,
+          message: `${dec(liveItem.qtyAvailable).toFixed()} in stock, ${baseQty.toFixed()} asked for`,
           data: { available: liveItem.qtyAvailable, needed: baseQty.toFixed() },
         });
       }

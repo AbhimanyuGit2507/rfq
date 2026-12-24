@@ -64,7 +64,10 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
   });
 
   // The routes anyone can call without signing in, before a body is read.
-  app.use('/v1/auth', rateLimit(counter, 'auth', 60));
+  // Every page load asks who is signed in, and an office shares one address, so that is counted apart from sign-ins.
+  const signIns = rateLimit(counter, 'auth', 60);
+  const whoAmI = rateLimit(counter, 'me', 1_200);
+  app.use('/v1/auth', (req: Request, res: Response, next: NextFunction) => (req.method === 'GET' && req.path === '/me' ? whoAmI : signIns)(req, res, next));
   app.use('/v1/buyer-links', rateLimit(counter, 'buyer', 60));
   app.use('/v1/webhooks', rateLimit(counter, 'webhooks', 600));
 
@@ -80,7 +83,7 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
     largeJsonBody(INBOUND_MAIL_BODY_LIMIT, (req) => Boolean(req.headers['x-webhook-signature'])),
   );
   app.use(
-    '/v1/catalog/imports',
+    ['/v1/catalog/imports', '/v1/lists'],
     largeJsonBody(CATALOG_IMPORT_BODY_LIMIT, (req) => Boolean((req.cookies as Record<string, string>)?.cd_session)),
   );
   // A body read above is marked as read, so these leave it alone.

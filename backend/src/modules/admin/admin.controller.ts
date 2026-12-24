@@ -86,7 +86,8 @@ export class AdminController {
   async failedJobs(@CurrentSession() session: AuthenticatedSession) {
     const items: Array<{ queue: string; jobId: string | undefined; name: string; entityId: string; failedReason: string }> = [];
     for (const q of this.queues.values()) {
-      const failed = await q.getFailed(0, 50);
+      // The queues are shared by every workspace, so this one's may be far down the list.
+      const failed = await q.getFailed(0, 5_000);
       for (const j of failed) {
         if ((j.data as { tenantId?: string })?.tenantId === session.tenantId) {
           items.push({

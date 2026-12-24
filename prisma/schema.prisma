@@ -39,6 +39,8 @@ model TenantSettings {
   require_ship_to     Boolean  @default(false)
   require_due_date    Boolean  @default(false)
   quote_seq_prefix    String   @default("Q")
+  weekly_email        Boolean  @default(true)
+  weekly_email_sent_on DateTime? @db.Date
   region_pack         String   @default("us")
   created_at          DateTime @default(now()) @db.Timestamptz
   updated_at          DateTime @default(now()) @db.Timestamptz

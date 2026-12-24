@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
-import type { QbdBenchState } from '@cd/connectors';
+import { ErpConnectorError, type ErpConnector, type QbdBenchState } from '@cd/connectors';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ErpService } from '../src/modules/erp/erp.service.js';
+import { RedisService } from '../src/modules/redis/redis.service.js';
 import { PlatformService } from '../src/modules/platform/platform.service.js';
 import { TenancyService, TenantTx } from '../src/modules/tenancy/tenancy.service.js';
 import { startStack, Stack, TENANT } from './harness.js';
@@ -117,11 +118,15 @@ describe('ERP write-back and purchase orders', () => {
   afterAll(() => stack?.close());
 
   it('refuses to connect an ERP without a real client, or one that does not answer', async () => {
-    for (const provider of ['INTUIT', 'NETSUITE', 'ODOO', 'ACUMATICA', 'BC_ONLINE']) {
+    for (const provider of ['INTUIT', 'NETSUITE', 'ACUMATICA', 'BC_ONLINE']) {
       const res = await api('post', `/v1/erp/connect/${provider}`, { credentials: { token: 'x' } }).expect(501);
       expect(errorOf(res).message).toContain('not available yet');
     }
     await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: {} }).expect(400);
+    // A customer's settings must not make the server open an address inside its own network.
+    for (const url of ['https://127.0.0.1:5432', 'https://169.254.169.254', 'http://odoo.example', '']) {
+      await api('post', '/v1/erp/connect/ODOO', { credentials: { url, database: 'd', login: 'l', apiKey: 'k' } }).expect(400);
+    }
     expect(await inTenant((tx) => tx.erpConnection.count())).toBe(0);
     expect((await api('get', '/v1/erp/health').expect(200)).body).toMatchObject({ provider: 'CSV' });
 
@@ -180,6 +185,13 @@ describe('ERP write-back and purchase orders', () => {
     await write(quote.id).expect(201);
     expect(qb.docs).toHaveLength(1);
     expect(qb.docs[0]!.doc.lines).toEqual([expect.objectContaining({ erpItemId: 'QBD-304', qty: '100', uom: 'EA', unitPrice: '2' })]);
+  });
+
+  it('waits its turn when an update is reading from the ERP', async () => {
+    const quote = await approvedQuote();
+    const redis = stack.get(RedisService).getClient();
+    await redis.set(`cd:erp:${TENANT}`, 'an update', 'PX', 1_500);
+    expect((await write(quote.id).expect(201)).body.status).toBe('SUCCESS');
   });
 
   it('keeps an offline ERP as the provider, never falls back to CSV, and recovers', async () => {
@@ -317,5 +329,107 @@ describe('ERP write-back and purchase orders', () => {
     const later = await write(quote.id).expect(201);
     expect(later.body).toMatchObject({ status: 'SUCCESS' });
     expect(qb.docs).toHaveLength(before + 1);
+  });
+
+  it('says the ERP has a draft when a sales order was saved but not finished', async () => {
+    const quote = await approvedQuote();
+    const real = (erp as unknown as { getConnector(p: string, t?: string): ErpConnector }).getConnector.bind(erp);
+    let drafted = false;
+    const spy = vi.spyOn(erp as unknown as { getConnector(p: string, t?: string): ErpConnector }, 'getConnector').mockImplementation((p, t) => {
+      const c = real(p, t);
+      c.findByReference = async () => (drafted ? { erpExternalId: '12', erpReference: 'S00012', unfinished: true } : null);
+      c.write = async () => {
+        drafted = true;
+        throw new ErpConnectorError('USER_FIXABLE', 'REFUSED', 'Saved as draft S00012 but not confirmed: the customer is blocked', { maybeCommitted: true });
+      };
+      c.dryRun = async () => (drafted ? { ok: false, errors: [{ code: 'X', message: 'The item is not for sale' }] } : { ok: true, errors: [] });
+      return c;
+    });
+    try {
+      const first = errorOf(await write(quote.id, 'SALES_ORDER').expect(400));
+      expect(first.message).toContain('draft S00012');
+      expect(first.message).not.toContain('Nothing was written');
+      expect((await logOf(quote.id)).status).toBe('NEEDS_REVIEW');
+
+      // A later attempt that is stopped before writing does not make the draft go away.
+      const second = errorOf(await write(quote.id, 'SALES_ORDER').expect(400));
+      expect(second.message).toContain('S00012');
+      expect(second.message).toContain('not for sale');
+      expect(second.message).not.toContain('Nothing was written');
+      expect((await logOf(quote.id)).status).toBe('NEEDS_REVIEW');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('gives a history to the item that is sold, not to an archived one with the same number', async () => {
+    const sku = 'HB-050-13-200-304';
+    const sync = () => api('post', '/v1/erp/sync', { entity: 'catalog', mode: 'full' }).expect(201);
+    const row = (erp_item_id: string) => inTenant((tx) => tx.catalogItem.findFirst({ where: { erp_item_id } }));
+    const others = qb.items.filter((i) => i.sku !== sku);
+
+    qb.items = [...others, { ...item('NEW-1', sku, 'Archived bolt', '1'), isActive: false }, { ...item('NEW-2', sku, 'Bolt', '2'), fullName: `${sku} (2)` }];
+    await sync();
+    expect(await row('NEW-2')).toMatchObject({ id: boltId, sku, is_active: true });
+    expect(await row('NEW-1')).toMatchObject({ is_active: false });
+
+    // Two that are both sold: nobody can say which one the history belongs to.
+    qb.items = [...others, item('NEW-3', sku, 'Bolt A', '1'), item('NEW-4', sku, 'Bolt B', '2')];
+    await sync();
+    expect((await row('NEW-3'))!.id).not.toBe(boltId);
+    expect((await row('NEW-4'))!.id).not.toBe(boltId);
+    qb.items = [...others, item('NEW-2', sku, 'Bolt', '2.50')];
+    await sync();
+  });
+
+  it('starts from nothing when it is connected again, and drops what belonged to another company file', async () => {
+    const connect = (endUserId: string) => api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: { conductorApiKey: 'k', endUserId } }).expect(201);
+    const levels = () => inTenant((tx) => tx.customerPriceRule.count({ where: { source: 'ERP_IMPORT' } }));
+    const firstMode = async () => {
+      await api('post', '/v1/erp/sync', { entity: 'customers', mode: 'delta' }).expect(201);
+      return inTenant(async (tx) => (await tx.syncRun.findFirstOrThrow({ where: { entity: 'customers' }, orderBy: { started_at: 'desc' } })).mode);
+    };
+    vi.spyOn(erp, 'syncSoon').mockResolvedValue();
+    const addLevel = () =>
+      inTenant((tx) =>
+        tx.customerPriceRule.create({
+          data: { tenant_id: TENANT, rule_type: 'PRICE_LEVEL', rule_payload: { priceLevel: 'Trade', percent: '-10' }, priority: 1, source: 'ERP_IMPORT' },
+        }),
+      );
+    await inTenant(async (tx) => {
+      await tx.syncCursor.deleteMany({ where: { entity: 'customers' } });
+      const conn = await tx.erpConnection.findFirstOrThrow({ where: { status: { not: 'disconnected' } } });
+      await tx.syncCursor.create({ data: { tenant_id: TENANT, connection_id: conn.id, entity: 'customers', cursor: '2099-01-01T00:00:00.000Z', last_success_at: new Date() } });
+      await tx.erpConnection.update({ where: { id: conn.id }, data: { external_ids: { freightItemId: 'QBD-FREIGHT' } } });
+    });
+    await addLevel();
+
+    await connect('u');
+    expect(await firstMode()).toBe('full');
+    expect((await connection()).external_ids).toMatchObject({ freightItemId: 'QBD-FREIGHT' });
+    expect(await levels()).toBe(1);
+
+    await connect('another-file');
+    expect((await connection()).external_ids).toEqual({});
+    expect(await levels()).toBe(0);
+    vi.restoreAllMocks();
+  });
+
+  it('does not keep what it was reading when the connection was changed meanwhile', async () => {
+    const real = (erp as unknown as { getConnector(p: string, t?: string): ErpConnector }).getConnector.bind(erp);
+    vi.spyOn(erp, 'syncSoon').mockResolvedValue();
+    const spy = vi.spyOn(erp as unknown as { getConnector(p: string, t?: string): ErpConnector }, 'getConnector').mockImplementation((p, t) => {
+      const c = real(p, t);
+      c.syncCustomers = async function* () {
+        await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: { conductorApiKey: 'k', endUserId: 'third-file' } }).expect(201);
+        yield { customers: [{ erpCustomerId: 'OTHER-1', name: 'From the other file', emailDomains: [], isActive: true }], nextCursor: 'x', isFullSync: true };
+      };
+      return c;
+    });
+    await api('post', '/v1/erp/sync', { entity: 'customers', mode: 'full' }).expect(409);
+    spy.mockRestore();
+    expect(await inTenant((tx) => tx.customer.count({ where: { erp_customer_id: 'OTHER-1' } }))).toBe(0);
+    expect(await inTenant((tx) => tx.syncCursor.count({ where: { entity: 'customers' } }))).toBe(0);
+    vi.restoreAllMocks();
   });
 });

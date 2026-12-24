@@ -27,6 +27,12 @@ async function ordersInErp(tx: TenantTx, tenantId: string, orders: InboundOrder[
   return new Set(orders.filter((o) => o.status === 'written' || keys.has(orderWriteKey(tenantId, o.id))).map((o) => o.id));
 }
 
+/** Whether a sales order was made from the quote itself, from any version up to this one. */
+async function quoteWritten(tx: TenantTx, tenantId: string, quotationId: string, version: number): Promise<boolean> {
+  const keys = Array.from({ length: version }, (_, i) => sha256Hex(`${tenantId}|${quotationId}|${i + 1}|SALES_ORDER`));
+  return (await reachedErp(tx, keys)).size > 0;
+}
+
 /**
  * Turns an online acceptance into an order for a person to check and write to the ERP. A purchase
  * order for the quote, or a sales order already written from it, means nothing is made.
@@ -42,8 +48,7 @@ export async function createAcceptanceOrder(
   if (!quote?.rfq_id) return;
   const open = await tx.inboundOrder.findMany({ where: { quote_id: quotationId, status: { not: 'cancelled' } } });
   if (open.some((o) => !isAcceptance(o.header) || o.quote_version === version)) return;
-  const versions = Array.from({ length: version }, (_, i) => sha256Hex(`${tenantId}|${quotationId}|${i + 1}|SALES_ORDER`));
-  if ((await reachedErp(tx, versions)).size > 0) return;
+  if (await quoteWritten(tx, tenantId, quotationId, version)) return;
   const quoted = await tx.quoteVersion.findFirst({
     where: { quotation_id: quotationId, version },
     include: { lines: { orderBy: { line_no: 'asc' } } },
@@ -96,7 +101,8 @@ export async function assertNotAlreadyWritten(tx: TenantTx, tenantId: string, or
   if (!order.quote_id) return;
   const others = await tx.inboundOrder.findMany({ where: { quote_id: order.quote_id, id: { not: order.id } } });
   const related = isAcceptance(order.header) ? others : others.filter((o) => isAcceptance(o.header));
-  if ((await ordersInErp(tx, tenantId, related)).size === 0) return;
+  const asQuote = await quoteWritten(tx, tenantId, order.quote_id, order.quote_version ?? 1);
+  if (!asQuote && (await ordersInErp(tx, tenantId, related)).size === 0) return;
   throw new AppError(
     'INVALID_TRANSITION',
     'A sales order was already written or exported for this quote. Check it in your ERP before entering another.',

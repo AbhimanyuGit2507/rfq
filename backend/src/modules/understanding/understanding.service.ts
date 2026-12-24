@@ -7,29 +7,34 @@ import {
   ExtractedLine,
   ParsedDocument,
 } from '@cd/contracts';
+import type { QuoteLine } from '@prisma/client';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import {
   ClassifyOutput,
   ExtractHeaderOutput,
   ExtractLinesOutput,
   MapColumnsOutput,
+  ReadChangesOutput,
   ReadScanOutput,
 } from '../llm/llm.types.js';
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { withoutQuantity } from '../matching/match-inputs.js';
+import { checkChanges } from './buyer-changes.js';
 import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { FinalError } from './final-error.js';
 import { SidecarClient } from './sidecar.client.js';
-import { groupHeading, sameRow } from './table-rows.js';
+import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
 import { splitText } from './text-chunks.js';
 
 const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
 /** Cleaned body sent to classification. Longer bodies keep their start and end, with the gap marked. */
 const CLASSIFY_BODY_LIMIT = 24_000;
+/** An answer to a quote is short. Anything longer is read as a request. */
+const ANSWER_LIMIT = 8_000;
 const PARSED_INTENTS = new Set(['NEW_RFQ', 'QUOTE_REVISION', 'PURCHASE_ORDER']);
 
 function bodyForClassify(body: string): string {
@@ -371,13 +376,82 @@ export class UnderstandingService {
     await this.enqueueExtract(params);
   }
 
+  /** The quote an email answers in words alone. A file with it is a request to read like any other. */
+  private async quoteAnsweredBy(
+    tx: TenantTx,
+    rfq: { intent: string; message_id: string; related_quote_id: string | null; header: unknown },
+  ) {
+    if (!rfq.related_quote_id || rfq.intent === 'PURCHASE_ORDER' || (rfq.header as { separate?: boolean }).separate) return null;
+    const files = await tx.attachment.count({
+      where: { message_id: rfq.message_id, OR: [{ NOT: { mime_type: { startsWith: 'image/' } } }, { size_bytes: { gte: LOGO_BYTES } }] },
+    });
+    if (files > 0) return null;
+    const quote = await tx.quotation.findUnique({ where: { id: rfq.related_quote_id } });
+    if (!quote) return null;
+    const lines = await tx.quoteLine.findMany({
+      where: { version: { quotation_id: quote.id, version: quote.current_version }, is_freight: false },
+      orderBy: { line_no: 'asc' },
+    });
+    return { customerId: quote.customer_id, lines };
+  }
+
+  /** Reads an answer to a quote as changes to that quote, for the rep to apply. False when it is a request of its own. */
+  private async saveChanges(params: {
+    tenantId: string;
+    rfqId: string;
+    startedAt: Date;
+    rfq: { header: unknown; message: { subject: string | null; body_text: string } };
+    quote: { customerId: string | null; lines: QuoteLine[] };
+  }): Promise<boolean> {
+    const body = newText(params.rfq.message.subject, params.rfq.message.body_text);
+    if (body === '' || body.length > ANSWER_LIMIT) return false;
+    const lines = params.quote.lines.map((l) => ({
+      lineNo: l.line_no,
+      qty: (l.requested_qty ?? l.qty).toString(),
+      uom: l.requested_uom ?? l.uom,
+      item: l.description_snapshot ?? l.raw_buyer_text ?? '',
+      buyerText: l.raw_buyer_text,
+    }));
+    const { output } = await this.llm.run<ReadChangesOutput>(
+      'read_changes',
+      { body, quoteLines: lines },
+      { tenantId: params.tenantId, rfqId: params.rfqId },
+    );
+    if (output.separateRequest) return false;
+    const found = checkChanges(output.changes, lines, body);
+    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await tx.stageRun.create({
+        data: {
+          tenant_id: params.tenantId,
+          rfq_id: params.rfqId,
+          stage: 'understand.extract',
+          attempt: 1,
+          status: 'ok',
+          output: output as unknown as object,
+          started_at: params.startedAt,
+          finished_at: new Date(),
+        },
+      });
+      await tx.rfq.update({
+        where: { id: params.rfqId },
+        data: {
+          status: 'needs_attention',
+          stage: 'understand.extract',
+          customer_id: params.quote.customerId,
+          header: { ...(params.rfq.header as object), ...found } as object,
+        },
+      });
+    });
+    return true;
+  }
+
   async runExtract(params: { tenantId: string; rfqId: string; requestId: string }): Promise<void> {
     const state = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const rfq = await tx.rfq.findUnique({
         where: { id: params.rfqId },
         include: { message: true },
       });
-      if (rfq?.stage === 'understand.extract') return 'extracted' as const;
+      if (rfq?.stage === 'understand.extract') return (rfq.header as { changes?: unknown } | null)?.changes ? null : ('extracted' as const);
       if (!rfq || rfq.stage !== 'understand.parse') return null;
       const parseRun = await tx.stageRun.findFirst({
         where: { rfq_id: params.rfqId, stage: 'understand.parse', status: 'ok' },
@@ -386,16 +460,19 @@ export class UnderstandingService {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
       // One email can hold several requests; each then has to be told which part of the body is its own.
       let request: string | undefined;
-      if ((await tx.rfq.count({ where: { message_id: rfq.message_id } })) > 1) {
+      const several = (await tx.rfq.count({ where: { message_id: rfq.message_id } })) > 1;
+      if (several) {
         const classified = await tx.stageRun.findFirst({
           where: { rfq_id: params.rfqId, stage: 'understand.classify', status: 'ok' },
           orderBy: { started_at: 'desc' },
         });
         request = (classified?.output as { summary?: string } | null)?.summary;
       }
+      const answered = !several && (await this.quoteAnsweredBy(tx, rfq));
       return {
         rfq,
         request,
+        answered,
         parsedDocs: (parseRun?.output ?? []) as unknown as ParsedDocument[],
         packId: settings?.vertical_pack ?? 'fasteners',
       };
@@ -407,6 +484,7 @@ export class UnderstandingService {
     }
 
     const startedAt = new Date();
+    if (state.answered && (await this.saveChanges({ ...params, startedAt, rfq: state.rfq, quote: state.answered }))) return;
     const pack = loadDefaultPack(state.packId);
     const attributeKeys = pack.spec.attributes.map((a) => a.key);
     const llmOpts = { tenantId: params.tenantId, rfqId: params.rfqId };
@@ -442,10 +520,14 @@ export class UnderstandingService {
     // 1. Extract tables deterministically after map_columns (ADR-009)
     for (const doc of state.parsedDocs) {
       let heading = '';
+      let headingNumber: ReturnType<typeof numberOf> = null;
       let headingsOf: string[] = [];
       for (const tbl of doc.tables) {
         // A list that runs on over the page stays under its last heading.
-        if (!sameRow(headingsOf, tbl.headers)) heading = '';
+        if (!sameRow(headingsOf, tbl.headers)) {
+          heading = '';
+          headingNumber = null;
+        }
         headingsOf = tbl.headers;
         const { output: colMap } = await this.llm.run<MapColumnsOutput>(
           'map_columns',
@@ -469,11 +551,16 @@ export class UnderstandingService {
 
         for (let rIdx = 0; rIdx < tbl.rows.length; rIdx++) {
           const row = tbl.rows[rIdx]!;
-          if (sameRow(row, tbl.headers)) continue;
-          const newHeading = groupHeading(row, colMap);
+          if (repeatsHeadings(row, tbl.headers, colMap)) continue;
+          const newHeading = groupHeading(row, colMap, tbl.rows[rIdx + 1]);
           if (newHeading !== null) {
             heading = newHeading;
+            headingNumber = numberOf(row, tbl.rows[rIdx + 1], colMap.qty);
             continue;
+          }
+          if (isOutside(row, headingNumber)) {
+            heading = '';
+            headingNumber = null;
           }
           const rowRef = tbl.rowRefs[rIdx] ?? tbl.ref;
           const cell = (col: number | null) => (col !== null ? (row[col] ?? '').trim() : '');
@@ -491,11 +578,12 @@ export class UnderstandingService {
               .map(([key, col]) => [key, cell(col)] as const)
               .filter(([, value]) => value !== ''),
           );
+          const under = sideHeading(row, tbl.headers, colMap) || heading;
           const metric = /\bm\d/i.test([descRaw, ...Object.values(stated)].join(' '));
           const inDescription = ` ${descRaw.toLowerCase()} `;
           const description = [
             // Under "Tees", a line that only says 8" x 6" is a tee.
-            words(descRaw).includes(words(heading)) ? '' : heading,
+            words(descRaw).includes(words(under)) ? '' : under,
             descRaw,
             ...Object.entries(stated)
               .filter(([, v]) => !inDescription.includes(` ${v.toLowerCase()} `))
@@ -621,6 +709,17 @@ export class UnderstandingService {
     extractedHeader.contact.name ??= state.rfq.message.sender_name;
     extractedHeader.contact.email ??= state.rfq.message.sender_address;
 
+    // A tender describes its goods over many pages. Beside lines with quantities, those are rules and not items.
+    const requirements: string[] = [];
+    if (extractedLines.some((l) => l.qty !== null)) {
+      const items = extractedLines.filter((l) => {
+        if (l.source.via === 'table' || !isRequirement(l)) return true;
+        requirements.push(l.rawText.replace(/\s+/g, ' ').trim().slice(0, 300));
+        return false;
+      });
+      extractedLines.splice(0, extractedLines.length, ...items.map((l, i) => ({ ...l, lineNo: i + 1 })));
+    }
+
     const fileProblems = state.parsedDocs.flatMap((d) => d.warnings);
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (const l of extractedLines) {
@@ -658,7 +757,7 @@ export class UnderstandingService {
         data: {
           status: 'extracted',
           stage: 'understand.extract',
-          header: { ...extractedHeader, ...(fileProblems.length > 0 ? { fileProblems } : {}) },
+          header: { ...extractedHeader, ...(fileProblems.length > 0 ? { fileProblems } : {}), ...(requirements.length > 0 ? { requirements } : {}) },
         },
       });
     });

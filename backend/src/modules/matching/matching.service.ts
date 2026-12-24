@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { Evidence, MatchCandidate, MatchResult } from '@cd/contracts';
-import type { Rfq, RfqLine } from '@prisma/client';
+import type { RfqLine } from '@prisma/client';
 import { loadDefaultPack, LoadedVerticalPack } from '@cd/vertical-packs';
 import { CatalogSearchRow, CatalogService } from '../catalog/catalog.service.js';
 import { normId } from '../catalog/normalise.js';
@@ -61,6 +61,13 @@ function withoutSource(specs: unknown): Record<string, unknown> {
   return facts;
 }
 
+/** A request as the search needs it. One that was never stored has no id. */
+export interface RequestToMatch {
+  id?: string;
+  customer_id: string | null;
+  lines: Array<Pick<RfqLine, 'line_no' | 'raw_text' | 'description_raw' | 'part_number_raw' | 'attributes' | 'uom_raw'> & { qty: { toString(): string } | null }>;
+}
+
 @Injectable()
 export class MatchingService {
   constructor(
@@ -81,6 +88,8 @@ export class MatchingService {
         where: { id: params.rfqId },
         include: { lines: { orderBy: { line_no: 'asc' } } },
       });
+      // Saved on an earlier try that failed before the next job was queued.
+      if (rfq?.stage === 'match.lines') return { next: rfq.intent } as const;
       if (!rfq || (rfq.stage !== 'customers.resolve' && rfq.stage !== 'understand.extract')) {
         return null;
       }
@@ -89,6 +98,10 @@ export class MatchingService {
     });
 
     if (!data) return [];
+    if ('next' in data) {
+      await this.queueNext(params, data.next);
+      return [];
+    }
 
     const { rfq, packId } = data;
     const startedAt = new Date();
@@ -113,7 +126,12 @@ export class MatchingService {
       });
     });
 
-    if (rfq.intent === 'PURCHASE_ORDER') {
+    await this.queueNext(params, rfq.intent);
+    return finalResults;
+  }
+
+  private async queueNext(params: { tenantId: string; rfqId: string; requestId: string }, intent: string | null | undefined): Promise<void> {
+    if (intent === 'PURCHASE_ORDER') {
       await this.ordersQueue.add(
         'orders.compare',
         { tenantId: params.tenantId, entityId: params.rfqId, requestId: params.requestId },
@@ -126,14 +144,12 @@ export class MatchingService {
         { ...DEFAULT_JOB_OPTS, jobId: `price:${params.tenantId}:${params.rfqId}` },
       );
     }
-
-    return finalResults;
   }
 
   /** What each line of a request would match, without saving anything. */
   async proposeMatches(params: {
     tenantId: string;
-    rfq: Rfq & { lines: RfqLine[] };
+    rfq: RequestToMatch;
     packId: string;
     useWording: boolean;
   }): Promise<MatchResult[]> {

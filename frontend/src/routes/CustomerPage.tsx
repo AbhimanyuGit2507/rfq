@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { PageHeader, SectionCard, StatusBadge } from '../components/ui';
-import { formatMoney, formatQty, formatUnitPrice } from '../lib/format';
+import { customerNumber, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 
 interface CustomerDetail {
   customer: {
@@ -49,7 +49,7 @@ export function CustomerPage() {
     <div className="min-h-full">
       <PageHeader
         title={customer.name}
-        subtitle={[`Customer ${customer.erp_customer_id}`, customer.terms, customer.email_domains.join(', ')].filter(Boolean).join(', ')}
+        subtitle={[`Customer ${customerNumber(customer.erp_customer_id)}`, customer.terms, customer.email_domains.join(', ')].filter(Boolean).join(', ')}
         actions={
           <Link to="/customers" className="btn">
             All customers
@@ -128,7 +128,7 @@ export function CustomerPage() {
                 {customer.contacts.map((c) => (
                   <li key={c.id}>
                     {c.name && <span className="block font-medium">{c.name}</span>}
-                    <a href={`mailto:${c.email}`} className="break-all text-blue-700 hover:underline">
+                    <a href={`mailto:${c.email}`} className="break-all text-blue-700 underline">
                       {c.email}
                     </a>
                   </li>
@@ -155,7 +155,7 @@ export function CustomerPage() {
               <ul className="space-y-1.5 text-sm">
                 {orders.map((o) => (
                   <li key={o.id}>
-                    <Link to={`/orders/${o.id}`} className="text-blue-700 hover:underline">
+                    <Link to={`/orders/${o.id}`} className="text-blue-700 underline">
                       {o.buyer_po_number || 'No PO number'}
                     </Link>
                     <span className="ml-2 text-slate-600">{day(o.created_at)}</span>

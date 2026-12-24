@@ -40,7 +40,7 @@ export function PeopleSettings() {
   });
   const { data: settings } = useQuery({
     queryKey: ['settings'],
-    queryFn: () => apiFetch<{ rep_view_all: boolean }>('/v1/settings'),
+    queryFn: () => apiFetch<{ rep_view_all: boolean; weekly_email: boolean }>('/v1/settings'),
   });
 
   const run = async (fn: () => Promise<void>, failed: string) => {
@@ -105,6 +105,13 @@ export function PeopleSettings() {
     void run(async () => {
       await apiFetch('/v1/settings', { method: 'PATCH', body: JSON.stringify({ repViewAll: on }) });
       notify('success', on ? 'Reps can see every request' : 'Reps see their own and unassigned requests');
+      void qc.invalidateQueries({ queryKey: ['settings'] });
+    }, 'The setting was not saved. Try again.');
+
+  const setWeekly = (on: boolean) =>
+    void run(async () => {
+      await apiFetch('/v1/settings', { method: 'PATCH', body: JSON.stringify({ weeklyEmail: on }) });
+      notify('success', on ? 'Managers and admins get the Monday email' : 'The Monday email is off');
       void qc.invalidateQueries({ queryKey: ['settings'] });
     }, 'The setting was not saved. Try again.');
 
@@ -217,6 +224,21 @@ export function PeopleSettings() {
           <span>
             Reps can see every request
             <span className="block text-slate-600">When this is off, a rep sees their own requests and those nobody has taken yet.</span>
+          </span>
+        </label>
+      )}
+      {settings && (
+        <label className="mt-3 flex items-start gap-2.5 text-sm">
+          <input
+            type="checkbox"
+            checked={settings.weekly_email}
+            disabled={busy}
+            onChange={(e) => setWeekly(e.target.checked)}
+            className="mt-0.5 h-4 w-4"
+          />
+          <span>
+            Email last week’s results every Monday
+            <span className="block text-slate-600">Goes to managers and admins: requests, quotes sent, quotes won and what is waiting.</span>
           </span>
         </label>
       )}

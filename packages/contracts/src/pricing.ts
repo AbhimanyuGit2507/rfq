@@ -28,6 +28,12 @@ export const LiveItemSchema = z.object({
   erpItemId: z.string(),
   unitPrice: DecimalStringSchema.optional(),
   priceUom: z.string().optional(),
+  /** `standard` is what everyone pays. Without it the price is taken as agreed with this customer. */
+  priceKind: z.enum(['contract', 'standard']).optional(),
+  /** Prices from a larger quantity on, counted in `priceUom`. `unitPrice` holds below the first one. */
+  priceBreaks: z
+    .array(z.object({ minQty: DecimalStringSchema, unitPrice: DecimalStringSchema, priceKind: z.enum(['contract', 'standard']) }))
+    .optional(),
   unitCost: DecimalStringSchema.optional(),
   qtyAvailable: DecimalStringSchema.optional(),
   byWarehouse: z.array(z.object({ code: z.string(), qty: DecimalStringSchema })).optional(),
@@ -132,8 +138,10 @@ export const ExceptionCodeSchema = z.enum([
   'MISSING_REQUIRED_FIELDS',
   'SCAN_SOURCE',
   'FILE_NOT_READ',
+  'BUYER_REQUIREMENTS',
   'DUPLICATE_LINE',
   'QUOTE_EXPIRED',
+  'DUPLICATE_PO',
   'PRICE_BELOW_QUOTE',
   'SHIP_TO_CHANGED',
   'QTY_CHANGED',

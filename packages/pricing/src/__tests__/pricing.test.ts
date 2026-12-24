@@ -330,6 +330,34 @@ describe('packages/pricing — §15.7 Test Vectors', () => {
     expect(conv.exceptions.some((e) => e.code === 'UOM_AMBIGUOUS' && e.severity === 'critical')).toBe(true);
   });
 
+  it('takes the live price for the quantity asked for', () => {
+    const item: ItemPricingData = { ...boltItem, conversions: [{ uom: 'EA', factor: '1', sellable: true }, { uom: 'BX', factor: '50', sellable: true }] };
+    const live: LiveCommercialSnapshot = {
+      at: '2026-12-16T10:00:00Z',
+      live: true,
+      items: {
+        [item.erpItemId!]: {
+          erpItemId: item.erpItemId!,
+          unitPrice: '10.00',
+          priceKind: 'standard',
+          priceBreaks: [
+            { minQty: '500', unitPrice: '6.00', priceKind: 'contract' },
+            { minQty: '100', unitPrice: '7.50', priceKind: 'contract' },
+          ],
+          priceUom: 'EA',
+          isActive: true,
+          validUoms: ['EA'],
+        },
+      },
+    };
+    const at = (qty: string, uom: string) => resolvePrice(item, null, qty, uom, live, [], '2026-12-16');
+    expect(Number(at('99', 'EA').unitPrice)).toBe(10);
+    expect(Number(at('100', 'EA').unitPrice)).toBe(7.5);
+    expect(at('100', 'EA').priceSource).toBe('ERP_CONTRACT');
+    // 10 boxes are 500 pieces, and the price is for a box.
+    expect(Number(at('10', 'BX').unitPrice)).toBe(300);
+  });
+
   it('12. Live wins: live contract $9.10 vs local rule $9.50 -> $9.10 ERP_CONTRACT', () => {
     const item: ItemPricingData = {
       ...boltItem,
@@ -600,7 +628,7 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
         },
       ],
       customer: null,
-      header: { shipTo: null, requestedDate: null, fileProblems: ['“list.pdf” is protected'] },
+      header: { shipTo: null, requestedDate: null, fileProblems: ['“list.pdf” is protected'], requirements: ['Pipe shall have end caps', 'b', 'c', 'd', 'e'] },
       live: {
         at: '2026-12-16T00:00:00Z',
         live: true,
@@ -616,6 +644,9 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
     expect(codes.has('CUSTOMER_UNKNOWN')).toBe(true);
     expect(codes.has('MISSING_REQUIRED_FIELDS')).toBe(true);
     expect(allEx.find((e) => e.code === 'FILE_NOT_READ')?.message).toContain('“list.pdf” is protected');
+    const rulesForGoods = allEx.find((e) => e.code === 'BUYER_REQUIREMENTS');
+    expect(rulesForGoods).toMatchObject({ severity: 'warning' });
+    expect(rulesForGoods?.message).toMatch(/Pipe shall have end caps.*and 2 more/);
     expect(codes.has('SCAN_SOURCE')).toBe(true);
     expect(codes.has('MISSING_QTY')).toBe(true);
     expect(codes.has('UNMATCHED_LINE')).toBe(true);
@@ -930,5 +961,50 @@ describe('price levels read from the ERP', () => {
   it('lets a price agreed with the customer in the app win', () => {
     const agreed = rule('own', { unit_price: '1.00', uom: 'EA' }, { ruleType: 'FIXED_PRICE', customerId: 'c1', source: 'ADMIN' });
     expect(price([itemPrice, agreed])).toBe('12.000000');
+  });
+});
+
+describe('prices that are not prices, and whose price wins', () => {
+  const item: ItemPricingData = { ...boltItem, conversions: [{ uom: 'EA', factor: '1', sellable: true }], listPrice: '10', standardCost: '8' };
+  const live = (over: object): LiveCommercialSnapshot => ({
+    at: '2026-12-16T00:00:00Z',
+    live: true,
+    items: { 'ERP-BOLT-1': { erpItemId: 'ERP-BOLT-1', priceUom: 'EA', isActive: true, validUoms: ['EA'], ...over } },
+  });
+  const rule = (over: Partial<PriceRuleInput>): PriceRuleInput => ({
+    id: 'R', customerId: 'c1', catalogItemId: item.catalogItemId, categoryCode: null, ruleType: 'FIXED_PRICE',
+    rulePayload: { unit_price: '7.50', uom: 'EA' }, priority: 1, effectiveFrom: null, effectiveTo: null, source: 'FILE_IMPORT', ...over,
+  });
+  const price = (l: LiveCommercialSnapshot | null, rules: PriceRuleInput[] = [], it = item) =>
+    resolvePrice(it, { id: 'c1', priceLevel: null }, '1', 'EA', l, rules, '2026-12-16');
+
+  it('takes a price of zero in the ERP or the catalog as no price', () => {
+    expect(price(live({ unitPrice: '0.00' })).unitPrice).toBe('10.000000');
+    const none = price(live({ unitPrice: '0' }), [], { ...item, listPrice: '0' });
+    expect(none.exceptions.map((e) => e.code)).toContain('NO_PRICE');
+  });
+
+  it('puts what was agreed with a customer before the ERP’s standard price, but not before its contract price', () => {
+    expect(price(live({ unitPrice: '11', priceKind: 'standard' }), [rule({})]).unitPrice).toBe('7.500000');
+    expect(price(live({ unitPrice: '9', priceKind: 'contract' }), [rule({})]).unitPrice).toBe('9.000000');
+    // A percentage is taken off the ERP's own list price, which is newer than the saved one.
+    expect(price(live({ unitPrice: '12', priceKind: 'standard' }), [rule({ ruleType: 'PCT_OFF_LIST', rulePayload: { pct: '50' } })]).unitPrice).toBe('6.000000');
+    expect(price(live({ unitPrice: '11', priceKind: 'standard' }))).toMatchObject({ unitPrice: '11.000000', priceSource: 'ERP_CONTRACT' });
+    expect(price(null, [rule({ customerId: null })]).unitPrice).toBe('7.500000');
+  });
+
+  it.each([['0', '5'], ['-3', '5'], ['10', '0'], ['10', '-2']])('stops a line priced at %s for %s pieces', (unitPrice, qty) => {
+    const calc = computeLine(qty, unitPrice, '8');
+    const line: PricedLine = {
+      lineNo: 1, catalogItemId: item.catalogItemId, requestedQty: qty, requestedUom: 'EA', qty, uom: 'EA', conversionFactor: '1', baseQty: qty,
+      unitPrice, priceSource: 'MANUAL', priceSourceRef: null, priceExplanation: '', unitCost: '8', costSource: null, ...calc, isFreight: false,
+    };
+    const found = evaluateRules({
+      quote: computeTotals([line], null),
+      lineContexts: [{ line, item, matchConfidence: 1, conflicts: [], suggestionCount: 0, matchReason: null, sourceVia: 'table', customerAvgQty: null, customerOrderCount: 0, unitExceptions: [], priceExceptions: [] }],
+      customer: { id: 'c1', creditLimit: null, openBalance: null, creditHold: false },
+      header: { shipTo: null, requestedDate: null }, live: null, thresholds: { ...defaultThresholds, marginFloor: '0.1' }, todayIso: '2026-12-16',
+    });
+    expect(classifySubmission(found).canSubmit).toBe(false);
   });
 });

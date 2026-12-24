@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DecimalStringSchema } from './decimal.js';
+import { NonNegativeDecimalSchema, PositiveDecimalSchema } from './decimal.js';
 import { FreightSchema, RuleTypeSchema } from './pricing.js';
 import { UserRoleSchema } from './permissions.js';
 
@@ -59,15 +59,15 @@ export const QuoteHeaderPatchSchema = z.object({
   validityDays: z.number().int().min(1).max(365).optional(),
   terms: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
-  freight: FreightSchema.nullable().optional(),
+  freight: FreightSchema.extend({ value: NonNegativeDecimalSchema }).nullable().optional(),
 });
 
 export const QuoteLinePatchSchema = z.object({
   rowVersion: z.number().int().positive(),
-  qty: DecimalStringSchema.optional(),
+  qty: PositiveDecimalSchema.optional(),
   uom: z.string().min(1).optional(),
   /** `null` drops a typed price and goes back to the catalog or ERP price. */
-  unitPrice: DecimalStringSchema.nullable().optional(),
+  unitPrice: PositiveDecimalSchema.nullable().optional(),
   manualPriceReason: z.string().optional(),
   note: z.string().nullable().optional(),
 });
@@ -76,9 +76,9 @@ export const QuoteLineCreateSchema = z.object({
   rowVersion: z.number().int().positive(),
   catalogItemId: z.string().uuid().optional(),
   rawBuyerText: z.string().optional(),
-  qty: DecimalStringSchema,
+  qty: PositiveDecimalSchema,
   uom: z.string().min(1),
-  unitPrice: DecimalStringSchema.optional(),
+  unitPrice: PositiveDecimalSchema.optional(),
   note: z.string().optional(),
 });
 
@@ -92,6 +92,8 @@ export const QuoteSubmitSchema = z.object({
 });
 
 export const QuoteDecisionSchema = z.object({
+  /** The version on the manager's screen. Another one may be waiting by now. */
+  version: z.number().int().positive(),
   rowVersion: z.number().int().positive(),
   note: z.string().max(1000).optional(),
 });

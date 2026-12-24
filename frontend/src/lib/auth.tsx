@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Permission, UserRole, hasPermission } from '@cd/contracts';
 import { io } from 'socket.io-client';
 import { useToast } from '../components/ui';
-import { apiFetch, setCsrfToken } from '../api/client';
+import { ApiError, apiFetch, setCsrfToken } from '../api/client';
 
 export interface AuthMeResponse {
   productName: string;
@@ -32,6 +32,8 @@ export interface AuthMeResponse {
 interface AuthContextValue {
   session: AuthMeResponse | null;
   loading: boolean;
+  /** The server could not say whether anyone is signed in. */
+  unreachable: boolean;
   can: (perm: Permission) => boolean;
   /** Resolves once the session has been read again. */
   refetch: () => Promise<unknown>;
@@ -41,6 +43,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   session: null,
   loading: true,
+  unreachable: false,
   can: () => false,
   refetch: async () => {},
   logout: async () => {},
@@ -49,18 +52,20 @@ const AuthContext = createContext<AuthContextValue>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const { data, isLoading, refetch } = useQuery<AuthMeResponse | null>({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery<AuthMeResponse | null>({
     queryKey: ['auth', 'me'],
     queryFn: async () => {
       try {
         const res = await apiFetch<AuthMeResponse>('/v1/auth/me');
         setCsrfToken(res.csrfToken);
         return res;
-      } catch {
-        return null;
+      } catch (err) {
+        // Only the server saying "not signed in" signs someone out. A busy or unreachable server does not.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return null;
+        throw err;
       }
     },
-    retry: false,
+    retry: 2,
   });
 
   useEffect(() => {
@@ -105,7 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ session: data ?? null, loading: isLoading, can, refetch, logout }}>
+    <AuthContext.Provider value={{ session: data ?? null, loading: isLoading || (isError && isFetching && data === undefined), unreachable: isError && data === undefined, can, refetch, logout }}>
       {children}
     </AuthContext.Provider>
   );

@@ -6,7 +6,6 @@ import {
   CsvConnector,
   IntuitConnector,
   NetSuiteConnector,
-  OdooConnector,
 } from '../index.js';
 
 const ctx = { tenantId: 't1', credentials: { anything: 'x' } };
@@ -24,7 +23,6 @@ afterEach(() => vi.unstubAllGlobals());
 describe.each([
   ['INTUIT', () => new IntuitConnector()],
   ['NETSUITE', () => new NetSuiteConnector()],
-  ['ODOO', () => new OdooConnector()],
   ['ACUMATICA', () => new AcumaticaConnector()],
   ['BC_ONLINE', () => new BcOnlineConnector()],
 ] as const)('%s has no real client yet', (provider, make) => {

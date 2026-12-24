@@ -156,14 +156,33 @@ export function HeaderDialog({ version, onSave, onClose }: { version: QuoteVersi
   );
 }
 
-export function BuyerQuestionDialog({ draft, onCopy, onClose }: { draft: { subject: string; body: string }; onCopy: () => void; onClose: () => void }) {
+/** An email written for the rep to send themselves. */
+export function EmailTextDialog({
+  title,
+  draft,
+  onCopy,
+  onClose,
+}: {
+  title: string;
+  draft: { to?: string | null; subject: string; body: string };
+  onCopy: () => void;
+  onClose: () => void;
+}) {
+  const mail = `mailto:${encodeURIComponent(draft.to ?? '')}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`;
   return (
-    <Modal open onClose={onClose} title="Question for the buyer" subtitle="Copy this into your reply. Nothing has been sent." maxWidthClass="max-w-xl">
+    <Modal open onClose={onClose} title={title} subtitle="Nothing has been sent. Read it, then send it from your own email." maxWidthClass="max-w-2xl">
+      {draft.to && <div className="text-sm text-slate-600">To {draft.to}</div>}
       <div className="font-semibold">{draft.subject}</div>
       <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-100 p-4 font-sans text-sm leading-relaxed">
         {draft.body}
       </pre>
-      <div className="mt-4 flex justify-end">
+      <div className="mt-4 flex justify-end gap-2">
+        {/* Mail programs cut off longer links than this. */}
+        {mail.length < 2_000 && (
+          <a href={mail} className="btn">
+            Open in your email
+          </a>
+        )}
         <button type="button" onClick={onCopy} className="btn btn-primary">
           Copy text
         </button>

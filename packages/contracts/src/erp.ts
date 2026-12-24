@@ -59,6 +59,8 @@ export type ValidationReport = z.infer<typeof ValidationReportSchema>;
 export const ErpDocRefSchema = z.object({
   erpExternalId: z.string(),
   erpReference: z.string(),
+  /** The document is in the ERP but was not completed, such as a sales order that is still a draft. */
+  unfinished: z.boolean().optional(),
 });
 export type ErpDocRef = z.infer<typeof ErpDocRefSchema>;
 

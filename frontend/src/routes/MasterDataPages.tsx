@@ -3,13 +3,15 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Package, Scale, Search, Tags, Users } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { CatalogCheck, CatalogImport } from './CatalogTools';
+import { ListImport } from '../components/ListImport';
+import { useAuth } from '../lib/auth';
 import { EmptyState, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
-import { formatMoney } from '../lib/format';
+import { customerNumber, formatMoney } from '../lib/format';
 import { aliasSource, ruleName, specText } from '../lib/words';
 
 export function CatalogPage() {
   const qc = useQueryClient();
-  const { notify } = useToast();
   const [params] = useSearchParams();
   const wanted = params.get('q') ?? '';
   const [q, setQ] = useState(wanted);
@@ -17,11 +19,7 @@ export function CatalogPage() {
   useEffect(() => {
     if (wanted) setQ(wanted);
   }, [wanted]);
-  const [csvText, setCsvText] = useState('');
-  const [importPreview, setImportPreview] = useState<{
-    importId: string;
-    proposedMapping: Record<string, string | null>;
-  } | null>(null);
+  const { can } = useAuth();
 
   const { data } = useQuery({
     queryKey: ['catalog', 'search', q],
@@ -40,35 +38,6 @@ export function CatalogPage() {
         }>;
       }>(`/v1/catalog/search?q=${encodeURIComponent(q)}`),
   });
-
-  const startImport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await apiFetch<{ importId: string; proposedMapping: Record<string, string | null> }>(
-        '/v1/catalog/imports',
-        { method: 'POST', body: JSON.stringify({ csvText, mode: 'delta' }) },
-      );
-      setImportPreview(res);
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The CSV could not be read. Check the first row has column names.');
-    }
-  };
-
-  const confirmImport = async () => {
-    if (!importPreview) return;
-    try {
-      await apiFetch(`/v1/catalog/imports/${importPreview.importId}/confirm-mapping`, {
-        method: 'POST',
-        body: JSON.stringify({ mapping: importPreview.proposedMapping }),
-      });
-      setImportPreview(null);
-      setCsvText('');
-      notify('success', 'Items added');
-      void qc.invalidateQueries({ queryKey: ['catalog'] });
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The items were not added. Try again.');
-    }
-  };
 
   return (
     <div className="min-h-full">
@@ -91,7 +60,7 @@ export function CatalogPage() {
 
       <div className="space-y-5 p-6">
         {!data?.items.length ? (
-          <EmptyState icon={Package} title="No items found" description="Paste a catalog below, or update items from QuickBooks in Settings." />
+          <EmptyState icon={Package} title="No items found" description="Add a file below, or update items from your ERP in Settings." />
         ) : (
           <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
@@ -109,7 +78,7 @@ export function CatalogPage() {
               <tbody className="divide-y divide-slate-100">
                 {data.items.map((item) => (
                   <tr key={item.id} className="hover:bg-slate-50/60">
-                    <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">{item.sku}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-slate-900">{item.sku}</td>
                     <td className="px-4 py-2.5 text-slate-800">{item.name}</td>
                     <td className="px-4 py-2.5 font-mono">{item.base_uom}</td>
                     <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-600">
@@ -137,34 +106,13 @@ export function CatalogPage() {
           </div>
         )}
 
-        <SectionCard title="Add items from a CSV" subtitle="Items with a SKU that already exists are updated.">
-          <form onSubmit={startImport} className="space-y-3 text-xs">
-            <textarea
-              rows={4}
-              placeholder="sku,name,base_uom,list_price,standard_cost&#10;HB-100,Hex Bolt 1/2-13 x 2 304 SS,EA,1.50,0.90"
-              value={csvText}
-              onChange={(e) => setCsvText(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:border-blue-500 focus:outline-none"
-            />
-            <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">
-              Check the columns
-            </button>
-          </form>
-          {importPreview && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs">
-              <span className="font-medium text-blue-900">
-                Found {Object.values(importPreview.proposedMapping).filter(Boolean).length} columns that belong to an item.
-              </span>
-              <button
-                type="button"
-                onClick={() => void confirmImport()}
-                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
-              >
-                Add these items
-              </button>
-            </div>
-          )}
-        </SectionCard>
+        <CatalogCheck />
+
+        {can('admin:users') && (
+          <SectionCard title="Add items from a file" subtitle="An item whose SKU is already here is updated. Items not in the file stay as they are.">
+            <CatalogImport onDone={() => void qc.invalidateQueries({ queryKey: ['catalog'] })} />
+          </SectionCard>
+        )}
       </div>
     </div>
   );
@@ -173,6 +121,7 @@ export function CatalogPage() {
 export function CustomersPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
+  const { can } = useAuth();
   const [name, setName] = useState('');
   const [erpId, setErpId] = useState('');
   const [domain, setDomain] = useState('');
@@ -215,6 +164,17 @@ export function CustomersPage() {
           </form>
         </SectionCard>
 
+        {can('rules:manage') && (
+          <SectionCard title="Add customers from a file" subtitle="A customer whose number is already here is updated.">
+            <ListImport kind="customers" what={['customer', 'customers']} onDone={() => void qc.invalidateQueries({ queryKey: ['customers'] })} />
+          </SectionCard>
+        )}
+        {can('rules:manage') && (
+          <SectionCard title="Add customers’ own part numbers" subtitle="When a buyer writes their number for an item, it is found at once. New ones are also remembered from quotes you approve.">
+            <ListImport kind="part_numbers" what={['part number', 'part numbers']} onDone={() => undefined} />
+          </SectionCard>
+        )}
+
         {!data?.items.length ? (
           <EmptyState icon={Users} title="No customers yet" />
         ) : (
@@ -231,7 +191,7 @@ export function CustomersPage() {
               <tbody className="divide-y divide-slate-100">
                 {data.items.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50/60">
-                    <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">{c.erp_customer_id}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-slate-800">{customerNumber(c.erp_customer_id)}</td>
                     <td className="px-4 py-2.5 font-medium">
                       <Link to={`/customers/${c.id}`} className="text-blue-700 hover:underline">
                         {c.name}
@@ -302,7 +262,7 @@ export function AliasesPage() {
                 {data.items.map((a) => (
                   <tr key={a.id} className="hover:bg-slate-50/60">
                     <td className="px-4 py-2.5 font-medium text-slate-900">{a.raw_text_norm}</td>
-                    <td className="px-4 py-2.5 font-mono font-semibold text-blue-700">{a.catalog_item.sku}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-blue-700">{a.catalog_item.sku}</td>
                     <td className="px-4 py-2.5 text-slate-500">{aliasSource(a.source)}</td>
                     <td className="px-4 py-2.5 tabular-nums">{a.confirmations}</td>
                     <td className="px-4 py-2.5"><StatusBadge value={a.status} /></td>
@@ -330,7 +290,7 @@ export function PriceRulesPage() {
   const { data } = useQuery({
     queryKey: ['price-rules'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; rule_type: string; priority: number; rule_payload: unknown }>; fromErp: number }>('/v1/price-rules'),
+      apiFetch<{ items: Array<{ id: string; rule_type: string; priority: number; rule_payload: unknown }>; fromErp: number; fromFile: number }>('/v1/price-rules'),
   });
 
   const testRule = async () => {
@@ -360,7 +320,7 @@ export function PriceRulesPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Price rules" subtitle="Used when the ERP has no contract price for the customer." />
+      <PageHeader title="Price rules" subtitle="Used when your ERP has no price of its own for the customer." />
       <div className="mx-auto max-w-5xl space-y-5 p-6">
         <SectionCard title="Discount for everyone">
           <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -376,10 +336,17 @@ export function PriceRulesPage() {
           </div>
         </SectionCard>
 
+        <SectionCard
+          title="Prices agreed with customers"
+          subtitle="One row for each customer and item. Leave the customer empty for a price everyone gets. A price already here is replaced."
+        >
+          <ListImport kind="prices" what={['price', 'prices']} onDone={() => void qc.invalidateQueries({ queryKey: ['price-rules'] })} />
+          {Boolean(data?.fromFile) && <p className="mt-3 text-sm text-slate-600">{data!.fromFile === 1 ? 'One price from a file is in use.' : `${data!.fromFile.toLocaleString()} prices from files are in use.`}</p>}
+        </SectionCard>
+
         {Boolean(data?.fromErp) && (
           <p className="text-sm text-slate-600">
-            {data!.fromErp.toLocaleString()} prices from your QuickBooks price levels are used when QuickBooks cannot be reached. Change them in
-            QuickBooks.
+            {data!.fromErp.toLocaleString()} prices from the price levels in your ERP are used when it cannot be reached. Change them there.
           </p>
         )}
 

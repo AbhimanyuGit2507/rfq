@@ -7,6 +7,7 @@ export const LLM_TASK_NAMES = [
   'map_columns',
   'extract_lines',
   'extract_header',
+  'read_changes',
   'read_scan',
   'enrich_item',
   'rerank',
@@ -65,6 +66,8 @@ const BaseEnvSchema = z.object({
   APP_BASE_URL: z.string().url(),
   WEB_BASE_URL: z.string().url(),
   CORS_ORIGINS: z.string().min(1),
+  /** Only for an installation that runs beside its ERP: lets it be reached by http and inside the network. */
+  ERP_ALLOW_PRIVATE_HOSTS: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   /** How many proxies in front of the API add the caller's address (X-Forwarded-For). 0 = none. */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
   COOKIE_DOMAIN: z.string().optional().default(''),

@@ -35,7 +35,11 @@ export class OrdersController {
         orderBy: { created_at: 'desc' },
         take: 100,
       });
-      return { items };
+      const customers = await tx.customer.findMany({
+        where: { id: { in: items.flatMap((o) => o.customer_id ?? []) } },
+        select: { id: true, name: true },
+      });
+      return { items: items.map((o) => ({ ...o, customer: customers.find((c) => c.id === o.customer_id) ?? null })) };
     });
   }
 
@@ -53,7 +57,10 @@ export class OrdersController {
             select: { id: true, quote_number: true, rfq_id: true, status: true },
           })
         : null;
-      return { ...order, linkedQuote };
+      const customer = order.customer_id
+        ? await tx.customer.findUnique({ where: { id: order.customer_id }, select: { id: true, name: true } })
+        : null;
+      return { ...order, linkedQuote, customer };
     });
   }
 
@@ -69,6 +76,7 @@ export class OrdersController {
       orderId,
       body,
       session.userId,
+      session.permissions.includes('quote:approve_exceptions'),
     );
   }
 
@@ -87,6 +95,11 @@ export class OrdersController {
   @RequirePermission('quote:submit')
   async approve(@CurrentSession() session: AuthenticatedSession, @Param('id') orderId: string) {
     return this.orders.approveOrder(session.tenantId, orderId, session.userId);
+  }
+
+  @Get(':id/confirmation')
+  async confirmation(@CurrentSession() session: AuthenticatedSession, @Param('id') orderId: string) {
+    return this.orders.confirmation(session.tenantId, orderId);
   }
 
   @Post(':id/write')

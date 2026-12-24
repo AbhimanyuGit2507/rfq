@@ -75,7 +75,7 @@ export function WorkspaceData() {
       )}
 
       {can('admin:delete_workspace') && !session?.workspace.deleteAfter && (
-        <SectionCard title="Delete this workspace" subtitle="Removes every request, quote, customer and person. QuickBooks is not touched.">
+        <SectionCard title="Delete this workspace" subtitle="Removes every request, quote, customer and person. Your ERP is not touched.">
           <button type="button" onClick={() => setAsking(true)} className="btn border-red-300 text-red-700 hover:border-red-500">
             Delete workspace…
           </button>

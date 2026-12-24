@@ -199,7 +199,8 @@ describe('reading an email again after the model was away', () => {
       );
 
       // Reading one of them once more leaves the other alone.
-      await s.api('post', `/v1/admin/rfqs/${both[0]!.id}/replay`, { fromStage: 'understand.classify' }).expect(201);
+      // Refused while its last job is still finishing.
+      await until('the replay', async () => (await s.api('post', `/v1/admin/rfqs/${both[0]!.id}/replay`, { fromStage: 'understand.classify' })).status === 201);
       await until('the first again', async () => {
         const r = (await rfqsOf(subject))[0]!;
         return !['intake.receive', 'understand.classify'].includes(r.stage);
@@ -293,6 +294,10 @@ describe('limits', () => {
     expect(codes[0]).toBe(404);
     expect(codes.at(-1)).toBe(429);
     await s.api('get', '/v1/rfqs').expect(200);
+  });
+
+  it('do not sign out an office that opens many pages from one address', async () => {
+    for (let i = 0; i < 80; i++) await s.api('get', '/v1/auth/me').expect(200);
   });
 
   it('stop the model once the workspace has used its calls for the day', async () => {

@@ -1,12 +1,14 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { ExtractedHeader, FreightConfig, ItemPricingData, MatchResult, UomConversion } from '@cd/contracts';
-import { compareOrder, dec, OrderDiffItem } from '@cd/pricing';
+import { compareOrder, dec, OrderDiffItem, roundHalfUp } from '@cd/pricing';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { buildOrderDocument, convertOrderLine } from '../erp/erp-document.js';
 import { buildOrderErpReference, DocumentSource, DocumentTarget, ErpService } from '../erp/erp.service.js';
+import { normId } from '../catalog/normalise.js';
+import { QuotePricingService } from '../pricing/quote-pricing.service.js';
 import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
@@ -34,6 +36,9 @@ function readPoPrice(attributes: unknown): { price: string | null; uom: string |
   };
 }
 
+/** "PO-4512", "P.O. # 4512" and "4512" are one number. */
+const poNumber = (text: string) => normId(text).replace(/^(PURCHASEORDER|PO)?(NUMBER|NO|#)*:?(?=.)/, '');
+
 function needsChoice(diff: { data: unknown }): boolean {
   return Boolean((diff.data as { needsChoice?: boolean } | null)?.needsChoice);
 }
@@ -55,6 +60,7 @@ export class OrdersService {
     private readonly followups: FollowupsService,
     private readonly audit: AuditService,
     private readonly events: EventsGateway,
+    private readonly pricing: QuotePricingService,
   ) {}
 
   /** Job: orders.compare (§18) */
@@ -188,7 +194,7 @@ export class OrdersService {
     const itemIds = lines.map((l) => l.catalog_item_id).filter((id): id is string => Boolean(id));
     const rows = await tx.catalogItem.findMany({
       where: { id: { in: itemIds } },
-      select: { id: true, erp_item_id: true, sku: true, name: true, base_uom: true, uom_conversions: true, category_code: true, is_active: true },
+      select: { id: true, erp_item_id: true, sku: true, name: true, standard_cost: true, base_uom: true, uom_conversions: true, category_code: true, is_active: true },
     });
     const items = new Map(
       rows.map((r) => {
@@ -294,6 +300,15 @@ export class OrdersService {
     });
     // Without a quote there is nothing to differ from, but an uncertain item still needs a person
     const wanted = quote ? all : all.filter((d) => d.data?.needsChoice);
+    const twice = await this.samePurchaseOrder(tx, order);
+    if (twice) {
+      wanted.push({
+        kind: 'DUPLICATE_PO',
+        severity: 'critical',
+        message: `Purchase order ${order.buyer_po_number} already came in on ${twice.created_at.toISOString().slice(0, 10)}. Approve this one only if it is a second order.`,
+        data: { orderId: twice.id },
+      });
+    }
 
     const stored = await tx.orderDifference.findMany({ where: { order_id: order.id } });
     const settled = stored.filter((d) => d.resolved_at);
@@ -315,6 +330,18 @@ export class OrdersService {
     }
   }
 
+  /** An earlier order from this customer with the same number, however it was typed. */
+  private async samePurchaseOrder(tx: TenantTx, order: InboundOrder): Promise<InboundOrder | null> {
+    const number = order.buyer_po_number ? poNumber(order.buyer_po_number) : '';
+    if (!number || !order.customer_id) return null;
+    const earlier = await tx.inboundOrder.findMany({
+      where: { customer_id: order.customer_id, id: { not: order.id }, buyer_po_number: { not: null }, status: { not: 'cancelled' }, created_at: { lt: order.created_at } },
+      orderBy: { created_at: 'desc' },
+      take: 5_000,
+    });
+    return earlier.find((o) => poNumber(o.buyer_po_number!) === number) ?? null;
+  }
+
   /** The order, if it can still be changed. Changing an approved order means it is approved again. */
   private async editableOrder(tx: TenantTx, orderId: string): Promise<InboundOrder> {
     const order = await tx.inboundOrder.findUnique({ where: { id: orderId } });
@@ -331,6 +358,8 @@ export class OrdersService {
     orderId: string,
     input: { diffId: string; resolution: string; catalogItemId?: string },
     userId: string,
+    /** Whether this person may agree to a price under the lowest margin. */
+    canApprove: boolean,
   ) {
     return this.tenancy.withTenant(tenantId, async (tx) => {
       const diff = await tx.orderDifference.findFirst({ where: { id: input.diffId, order_id: orderId } });
@@ -355,6 +384,10 @@ export class OrdersService {
         if (same > 1) throw invalid('This item is on more than one PO line, so the quoted quantity cannot be used for one of them');
       }
 
+      if (resolution === ACCEPT_PO && !canApprove && (diff.kind === 'PRICE_BELOW_QUOTE' || diff.kind === 'NEW_LINE')) {
+        await this.refuseUnderFloor(tx, order, diff.order_line_id);
+      }
+
       const updated = await tx.orderDifference.update({
         where: { id: diff.id },
         data: { resolution, resolved_at: new Date(), resolved_by: userId },
@@ -367,6 +400,22 @@ export class OrdersService {
       }
       return updated;
     });
+  }
+
+  /** The same limit a quote has: a price under the lowest margin takes a manager. */
+  private async refuseUnderFloor(tx: TenantTx, order: InboundOrder, orderLineId: string | null): Promise<void> {
+    const line = (await this.loadOrder(tx, order)).lines.find((l) => l.row.id === orderLineId);
+    if (!line?.item?.standard_cost || !line.poPrice || !line.priceFactor) return;
+    const { marginFloor, categoryMarginFloors } = await this.pricing.loadThresholds(tx);
+    const floor = categoryMarginFloors[line.item.category_code ?? ''] ?? marginFloor;
+    const price = dec(line.poPrice);
+    const margin = price.gt(0) ? price.sub(dec(line.item.standard_cost.toFixed()).mul(line.priceFactor)).div(price) : dec(-1);
+    if (margin.gte(floor)) return;
+    throw new AppError(
+      'FORBIDDEN',
+      `This price leaves less than your lowest margin of ${dec(floor).mul(100).toFixed(1)}%. Only a manager can accept it.`,
+      HttpStatus.FORBIDDEN,
+    );
   }
 
   /** Links an order to the quote it answers and compares the two. */
@@ -455,16 +504,56 @@ export class OrdersService {
     return res;
   }
 
+  /** An email telling the buyer what their order was taken as, from the same lines the sales order gets. */
+  async confirmation(tenantId: string, orderId: string): Promise<{ to: string | null; subject: string; body: string }> {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const { doc } = await this.buildSalesOrder(tx, tenantId, orderId, { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false }, true);
+      const order = await tx.inboundOrder.findUniqueOrThrow({ where: { id: orderId } });
+      const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, include: { message: true } });
+      const items = await tx.catalogItem.findMany({ where: { erp_item_id: { in: doc.lines.map((l) => l.erpItemId) } }, select: { erp_item_id: true, sku: true } });
+      const sku = new Map(items.map((i) => [i.erp_item_id, i.sku]));
+      const money = (v: ReturnType<typeof dec>, places = 2) => `$${v.toNumber().toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: places })}`;
+      let total = dec(doc.freight?.amount ?? 0);
+      const lines = doc.lines.map((l) => {
+        const extended = dec(roundHalfUp(dec(l.qty).mul(l.unitPrice), 2));
+        total = total.add(extended);
+        return `- ${[`${dec(l.qty).toFixed()} ${l.uom}`, sku.get(l.erpItemId), l.description].filter(Boolean).join('  ')} at ${money(dec(l.unitPrice), 6)}, ${money(extended)}`;
+      });
+      const name = rfq?.message.sender_name?.trim().split(/\s+/)[0];
+      const number = order.buyer_po_number;
+      return {
+        to: rfq?.message.sender_address ?? null,
+        subject: number ? `Your order ${number} is confirmed` : 'Your order is confirmed',
+        body: [
+          `Hello${name ? ` ${name}` : ''},`,
+          '',
+          `Thank you for your order${number ? ` ${number}` : ''}. This is what we have:`,
+          '',
+          ...lines,
+          '',
+          ...(doc.freight ? [`Freight: ${money(dec(doc.freight.amount))}`] : []),
+          `Total before tax: ${money(total)}`,
+          ...(doc.shipToRef ? [`Ship to: ${doc.shipToRef}`] : []),
+          '',
+          'If anything is not right, please reply to this email.',
+          '',
+        ].join('\n'),
+      };
+    });
+  }
+
   private async buildSalesOrder(
     tx: TenantTx,
     tenantId: string,
     orderId: string,
     target: DocumentTarget,
+    /** To tell the buyer about it, not to write it. */
+    toRead = false,
   ): Promise<DocumentSource & { idempotencyKey: string }> {
     const order = await tx.inboundOrder.findUnique({ where: { id: orderId }, include: { differences: true } });
     if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
-    if (order.status !== 'approved') {
-      throw new AppError('INVALID_TRANSITION', 'Approve order before ERP write-back', HttpStatus.CONFLICT);
+    if (order.status !== 'approved' && !(toRead && order.status === 'written')) {
+      throw new AppError('INVALID_TRANSITION', 'Approve the order first', HttpStatus.CONFLICT);
     }
     const { quote, lines, uomSynonyms } = await this.loadOrder(tx, order);
     if (!order.quote_id || !quote) {
@@ -486,7 +575,7 @@ export class OrdersService {
     if (!LINKABLE.includes(quote.status) && quote.status !== 'superseded') {
       throw new AppError('INVALID_TRANSITION', 'The linked quote was never approved', HttpStatus.CONFLICT);
     }
-    await assertNotAlreadyWritten(tx, tenantId, order);
+    if (!toRead) await assertNotAlreadyWritten(tx, tenantId, order);
     const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id } }) : null;
     if (!customer) {
       throw new AppError('VALIDATION_FAILED', 'Customer is required for ERP write-back', HttpStatus.BAD_REQUEST);

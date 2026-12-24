@@ -40,7 +40,8 @@ export class PriceRulesController {
       });
       // Rules read from the ERP are replaced on every sync, so they are counted here and changed there.
       const fromErp = await tx.customerPriceRule.count({ where: { source: 'ERP_IMPORT' } });
-      return { items, fromErp };
+      const fromFile = await tx.customerPriceRule.count({ where: { source: 'FILE_IMPORT' } });
+      return { items, fromErp, fromFile };
     });
   }
 

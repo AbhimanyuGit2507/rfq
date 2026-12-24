@@ -56,7 +56,7 @@ export function TodayPage() {
   });
   const { data: orders } = useQuery({
     queryKey: ['orders', 'badge'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string; status: string; buyer_po_number?: string | null; header?: { source?: string; acceptedBy?: string | null } }> }>(
+    queryFn: () => apiFetch<{ items: Array<{ id: string; status: string; buyer_po_number?: string | null; customer?: { name: string } | null; header?: { source?: string; acceptedBy?: string | null } }> }>(
         '/v1/orders',
       ),
   });
@@ -134,6 +134,7 @@ export function TodayPage() {
                       : o.buyer_po_number
                         ? `Order ${o.buyer_po_number}`
                         : 'Order without a PO number'}</span>
+                  {o.customer && <span className="text-slate-600">{o.customer.name}</span>}
                 </Link>
               </li>
             ))}

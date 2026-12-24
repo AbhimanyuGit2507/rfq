@@ -73,6 +73,7 @@ class BaseSimulatedErpConnector implements ErpConnector {
       items[id] = {
         erpItemId: id,
         unitPrice: it.listPrice ?? undefined,
+        priceKind: 'standard',
         priceUom: it.baseUom,
         unitCost: it.standardCost ?? undefined,
         qtyAvailable: it.qtyAvailable ?? undefined,
@@ -144,26 +145,6 @@ export class NetSuiteConnector extends BaseSimulatedErpConnector {
         webhooks: false,
         customerPrices: 'per_item',
         maxTenantConcurrency: 2,
-      },
-      bench,
-    );
-  }
-}
-
-export class OdooConnector extends BaseSimulatedErpConnector {
-  constructor(bench?: GenericErpBench) {
-    super(
-      'ODOO',
-      {
-        livePrice: true,
-        liveStock: true,
-        liveCredit: true,
-        writeEstimate: true,
-        writeSalesOrder: true,
-        dryRun: 'native',
-        webhooks: false,
-        customerPrices: 'price_levels',
-        maxTenantConcurrency: 3,
       },
       bench,
     );

@@ -87,7 +87,7 @@ export class QuotePricingService {
     params: {
       tenantId: string;
       customerId: string | null;
-      header: { shipTo: string | null; requestedDate: string | null; fileProblems?: string[] };
+      header: { shipTo: string | null; requestedDate: string | null; fileProblems?: string[]; requirements?: string[] };
       freight: FreightConfig | null;
       live: LiveCommercialSnapshot | null;
       lines: RecomputeLineInput[];
@@ -147,7 +147,7 @@ export class QuotePricingService {
       priority: r.priority,
       effectiveFrom: r.effective_from ? r.effective_from.toISOString().slice(0, 10) : null,
       effectiveTo: r.effective_to ? r.effective_to.toISOString().slice(0, 10) : null,
-      source: r.source as 'ADMIN' | 'ERP_IMPORT',
+      source: r.source as PriceRuleInput['source'],
       createdAt: r.created_at.toISOString(),
     }));
 
