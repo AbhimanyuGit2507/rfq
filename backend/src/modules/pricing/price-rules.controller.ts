@@ -35,9 +35,12 @@ export class PriceRulesController {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const items = await tx.customerPriceRule.findMany({
         orderBy: [{ priority: 'asc' }, { created_at: 'desc' }],
+        where: { source: 'ADMIN' },
         take: 200,
       });
-      return { items };
+      // Rules read from the ERP are replaced on every sync, so they are counted here and changed there.
+      const fromErp = await tx.customerPriceRule.count({ where: { source: 'ERP_IMPORT' } });
+      return { items, fromErp };
     });
   }
 

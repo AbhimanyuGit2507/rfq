@@ -42,7 +42,7 @@ export function CatalogPage() {
       );
       setImportPreview(res);
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'CSV preview failed');
+      notify('error', err instanceof ApiError ? err.message : 'The CSV could not be read. Check the first row has column names.');
     }
   };
 
@@ -55,24 +55,24 @@ export function CatalogPage() {
       });
       setImportPreview(null);
       setCsvText('');
-      notify('success', 'Catalog CSV imported and enriched');
+      notify('success', 'Items added');
       void qc.invalidateQueries({ queryKey: ['catalog'] });
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'Catalog import failed');
+      notify('error', err instanceof ApiError ? err.message : 'The items were not added. Try again.');
     }
   };
 
   return (
     <div className="min-h-full">
       <PageHeader
-        title="Product Catalog"
-        subtitle="Shadow inventory items with normalized units, pricing, and extracted engineering specs"
+        title="Catalog"
+        subtitle="The items quotes are drawn from, and what was read from each name."
         actions={
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
             <input
               type="search"
-              placeholder="Search SKUs, MPNs, specs..."
+              placeholder="SKU, part number or size"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               className="w-64 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs focus:border-blue-500 focus:bg-white focus:outline-none"
@@ -83,11 +83,11 @@ export function CatalogPage() {
 
       <div className="space-y-5 p-6">
         {!data?.items.length ? (
-          <EmptyState icon={Package} title="No matching catalog items" description="Import a catalog CSV below or sync from your ERP connector." />
+          <EmptyState icon={Package} title="No items found" description="Paste a catalog below, or update items from QuickBooks in Settings." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
                   <th className="px-4 py-2.5">SKU</th>
                   <th className="px-4 py-2.5">Description</th>
@@ -116,7 +116,7 @@ export function CatalogPage() {
                         {Object.entries(item.specs ?? {})
                           .filter(([k]) => k !== '_src')
                           .map(([k, v]) => (
-                            <span key={k} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            <span key={k} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-600">
                               {k}={String(v)}
                             </span>
                           ))}
@@ -129,7 +129,7 @@ export function CatalogPage() {
           </div>
         )}
 
-        <SectionCard title="Quick CSV Catalog Import" subtitle="Paste header + rows for delta upsert and automatic spec extraction">
+        <SectionCard title="Add items from a CSV" subtitle="Items with a SKU that already exists are updated.">
           <form onSubmit={startImport} className="space-y-3 text-xs">
             <textarea
               rows={4}
@@ -190,15 +190,15 @@ export function CustomersPage() {
       notify('success', 'Customer added');
       void qc.invalidateQueries({ queryKey: ['customers'] });
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'Failed to create customer');
+      notify('error', err instanceof ApiError ? err.message : 'The customer was not added. Try again.');
     }
   };
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Customers" subtitle="Buyer accounts, matching email domains, and ERP customer IDs" />
+      <PageHeader title="Customers" subtitle="A buyer is recognized by their email domain." />
       <div className="mx-auto max-w-5xl space-y-5 p-6">
-        <SectionCard title="Add Customer">
+        <SectionCard title="Add a customer">
           <form onSubmit={create} className="flex flex-wrap gap-2.5 text-xs">
             <input required placeholder="ERP ID (e.g. C-200)" value={erpId} onChange={(e) => setErpId(e.target.value)} className="w-40 rounded-lg border border-slate-300 px-3 py-1.5" />
             <input required placeholder="Company Name" value={name} onChange={(e) => setName(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-1.5" />
@@ -208,11 +208,11 @@ export function CustomersPage() {
         </SectionCard>
 
         {!data?.items.length ? (
-          <EmptyState icon={Users} title="No customers loaded" />
+          <EmptyState icon={Users} title="No customers yet" />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
                   <th className="px-4 py-2.5">ERP ID</th>
                   <th className="px-4 py-2.5">Name</th>
@@ -260,26 +260,26 @@ export function AliasesPage() {
   const setStatus = async (id: string, status: 'active' | 'retired') => {
     try {
       await apiFetch(`/v1/aliases/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
-      notify('success', `Alias marked ${status}`);
+      notify('success', status === 'retired' ? 'Wording retired' : 'Wording approved');
       void qc.invalidateQueries({ queryKey: ['aliases'] });
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'Failed to update alias');
+      notify('error', err instanceof ApiError ? err.message : 'The change was not saved. Try again.');
     }
   };
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Learned Buyer Aliases" subtitle="Buyer part-number and description mappings learned from confirmed quotes" />
+      <PageHeader title="Remembered wording" subtitle="What buyers call an item, learned from quotes you approved. Retire anything that is wrong." />
       <div className="mx-auto max-w-6xl p-6">
         {!data?.items.length ? (
-          <EmptyState icon={Tags} title="No learned aliases yet" description="Aliases are learned automatically when quotes are approved or line swaps are confirmed." />
+          <EmptyState icon={Tags} title="Nothing remembered yet" description="Approve a quote and its wording is remembered for that customer." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
-                  <th className="px-4 py-2.5">Buyer Wording</th>
-                  <th className="px-4 py-2.5">Mapped SKU</th>
+                  <th className="px-4 py-2.5">Buyer writes</th>
+                  <th className="px-4 py-2.5">Means</th>
                   <th className="px-4 py-2.5">Source</th>
                   <th className="px-4 py-2.5">Conf / Uses</th>
                   <th className="px-4 py-2.5">Status</th>
@@ -318,7 +318,7 @@ export function PriceRulesPage() {
   const { data } = useQuery({
     queryKey: ['price-rules'],
     queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; rule_type: string; priority: number; rule_payload: unknown }> }>('/v1/price-rules'),
+      apiFetch<{ items: Array<{ id: string; rule_type: string; priority: number; rule_payload: unknown }>; fromErp: number }>('/v1/price-rules'),
   });
 
   const testRule = async () => {
@@ -329,7 +329,7 @@ export function PriceRulesPage() {
       });
       setTestResult(`${res.unitPrice} (${res.explanation})`);
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'Rule test failed');
+      notify('error', err instanceof ApiError ? err.message : 'The rule could not be tested. Try again.');
     }
   };
 
@@ -339,18 +339,18 @@ export function PriceRulesPage() {
         method: 'POST',
         body: JSON.stringify({ ruleType: 'PCT_OFF_LIST', rulePayload: { pct }, priority: 100 }),
       });
-      notify('success', 'Pricing rule saved');
+      notify('success', 'Price rule saved');
       void qc.invalidateQueries({ queryKey: ['price-rules'] });
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'Failed to save pricing rule');
+      notify('error', err instanceof ApiError ? err.message : 'The rule was not saved. Try again.');
     }
   };
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Pricing Rules & Simulator" subtitle="Deterministic discount, margin, and customer-contract rules applied after ERP snapshots" />
+      <PageHeader title="Price rules" subtitle="Used when the ERP has no contract price for the customer." />
       <div className="mx-auto max-w-5xl space-y-5 p-6">
-        <SectionCard title="Rule Builder & Tester">
+        <SectionCard title="Discount for everyone">
           <div className="flex flex-wrap items-center gap-3 text-xs">
             <span className="font-medium text-slate-700">Tenant Default % Off List:</span>
             <input value={pct} onChange={(e) => setPct(e.target.value)} className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono" />
@@ -364,12 +364,19 @@ export function PriceRulesPage() {
           </div>
         </SectionCard>
 
+        {Boolean(data?.fromErp) && (
+          <p className="text-sm text-slate-600">
+            {data!.fromErp.toLocaleString()} prices from your QuickBooks price levels are used when QuickBooks cannot be reached. Change them in
+            QuickBooks.
+          </p>
+        )}
+
         {!data?.items.length ? (
-          <EmptyState icon={Scale} title="No custom pricing rules configured" description="Default list price / ERP contract price applies automatically until custom rules are added." />
+          <EmptyState icon={Scale} title="No price rules" description="Quotes use the contract price from the ERP, or the list price." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="overflow-x-auto rounded-xl border border-slate-200/90 bg-white">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                 <tr>
                   <th className="px-4 py-2.5">Rule Type</th>
                   <th className="px-4 py-2.5">Priority</th>

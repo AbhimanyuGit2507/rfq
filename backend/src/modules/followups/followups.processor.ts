@@ -15,15 +15,10 @@ export class FollowupsProcessor extends WorkerHost implements OnModuleInit {
   }
 
   async onModuleInit(): Promise<void> {
-    await this.queue.add(
-      'followups.tick',
-      {},
-      {
-        repeat: { every: 15 * 60 * 1000 },
-        jobId: 'followups:tick:schedule',
-        removeOnComplete: true,
-        removeOnFail: 20,
-      },
+    await this.queue.upsertJobScheduler(
+      'followups-tick',
+      { every: 15 * 60 * 1000 },
+      { name: 'followups.tick', opts: { removeOnComplete: true, removeOnFail: 20 } },
     );
   }
 

@@ -1,14 +1,51 @@
 import crypto from 'node:crypto';
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Post, Req } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { getConfig } from '../../common/config.js';
-import { constantTimeEqual } from '../../common/crypto.js';
-import { AppError } from '../../common/errors.js';
 import { CurrentSession, Public, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { verifyWebhook } from '../intake/webhook-auth.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+
+/** Stripe signs the time it sent the event; an old capture cannot be replayed later. */
+const SIGNATURE_MAX_AGE_SECONDS = 300;
+
+type StripeEvent = {
+  type?: string;
+  data?: { object?: { customer?: string; subscription?: string; status?: string; plan?: string } };
+};
+
+/** The subscription status an event implies, or null when the event says nothing about it. */
+function statusFromEvent(event: StripeEvent): 'trialing' | 'active' | 'grace' | 'cancelled' | null {
+  switch (event.type) {
+    case 'invoice.payment_failed':
+      return 'grace';
+    case 'invoice.paid':
+    case 'invoice.payment_succeeded':
+      return 'active';
+    case 'customer.subscription.deleted':
+      return 'cancelled';
+    case 'customer.subscription.created':
+    case 'customer.subscription.updated':
+      switch (event.data?.object?.status) {
+        case 'trialing':
+          return 'trialing';
+        case 'active':
+          return 'active';
+        case 'past_due':
+        case 'unpaid':
+          return 'grace';
+        case 'canceled':
+          return 'cancelled';
+        default:
+          return null;
+      }
+    default:
+      return null;
+  }
+}
 
 @Controller('v1')
 export class BillingController {
@@ -45,36 +82,26 @@ export class BillingController {
   async stripeWebhook(
     @Headers('stripe-signature') stripeSig: string | undefined,
     @Req() req: RawBodyRequest<Request>,
-    @Body() payload: { type?: string; data?: { object?: { customer?: string; subscription?: string; status?: string; plan?: string } } },
+    @Body() payload: StripeEvent,
   ) {
-    const secret = getConfig().STRIPE_WEBHOOK_SECRET;
-    if (secret) {
-      const parts = Object.fromEntries(
-        (stripeSig ?? '').split(',').map((p) => {
-          const idx = p.indexOf('=');
-          return idx > 0 ? [p.slice(0, idx).trim(), p.slice(idx + 1).trim()] : ['', ''];
-        }),
-      );
-      if (!parts.t || !parts.v1) {
-        throw new AppError('UNAUTHENTICATED', 'Missing Stripe webhook signature', HttpStatus.UNAUTHORIZED);
-      }
-      const raw = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(payload ?? {});
-      const expected = crypto.createHmac('sha256', secret).update(`${parts.t}.${raw}`).digest('hex');
-      if (!constantTimeEqual(expected, parts.v1)) {
-        throw new AppError('UNAUTHENTICATED', 'Invalid Stripe webhook signature', HttpStatus.UNAUTHORIZED);
-      }
-    }
+    const parts = Object.fromEntries(
+      (stripeSig ?? '').split(',').map((p) => {
+        const idx = p.indexOf('=');
+        return idx > 0 ? [p.slice(0, idx).trim(), p.slice(idx + 1).trim()] : ['', ''];
+      }),
+    ) as Record<string, string | undefined>;
+    const raw = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(payload ?? {});
+    const fresh = Math.abs(Date.now() / 1000 - Number(parts.t ?? NaN)) <= SIGNATURE_MAX_AGE_SECONDS;
+    verifyWebhook('Billing', getConfig().STRIPE_WEBHOOK_SECRET, fresh ? parts.v1 : undefined, (secret) =>
+      crypto.createHmac('sha256', secret).update(`${parts.t}.${raw}`).digest('hex'),
+    );
+
+    const nextStatus = statusFromEvent(payload);
+    if (!nextStatus) return { ok: true, ignored: true };
     const extCustomerId = payload.data?.object?.customer;
     if (!extCustomerId) return { ok: true, ignored: true };
     const tenantId = await this.platform.resolveExternal('billing', extCustomerId);
     if (!tenantId) return { ok: true, unknownCustomer: true };
-
-    const nextStatus =
-      payload.type === 'invoice.payment_failed'
-        ? 'grace'
-        : payload.type === 'customer.subscription.deleted'
-          ? 'cancelled'
-          : 'active';
 
     await this.tenancy.withTenant(tenantId, async (tx) => {
       await tx.billingSubscription.upsert({

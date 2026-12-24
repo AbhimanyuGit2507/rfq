@@ -102,7 +102,7 @@ def test_quote_pdf_render():
     )
     assert pages == 1
     assert len(sha) == 64
-    assert ver == "v1"
+    assert ver == "v2"
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     txt = doc[0].get_text()
     assert "Q-2026-000001" in txt
@@ -128,3 +128,100 @@ def test_ocr_layout_boxes_pdf_and_image():
     img_boxes = extract_ocr_layout_boxes(img_buf.getvalue(), [1])
     assert len(img_boxes) == 1
     assert img_boxes[0]["bbox"] == [0.05, 0.05, 0.95, 0.95]
+
+
+def _quote_model(**extra):
+    line = dict(line_no=1, sku="S", description="d", qty="1", uom="EA", unit_price="0.0375", extended_price="0.04", note=None)
+    return dict(quoteNumber="Q-1", quoteDate="2026-01-01", validUntil="", customerName="c", lines=[line],
+                subtotal="1.00", freightAmount="0.00", total="1.00", **extra)
+
+
+def _pdf_text(model):
+    import pymupdf
+
+    from app.pdf.renderer import render_quote_pdf_bytes
+
+    with pymupdf.open(stream=render_quote_pdf_bytes(model)[0], filetype="pdf") as doc:
+        return "".join(p.get_text() for p in doc)
+
+
+def test_draft_pdf_is_marked_and_final_is_not():
+    assert "DRAFT" in _pdf_text(_quote_model(draft=True))
+    assert "DRAFT" not in _pdf_text(_quote_model(draft=False))
+
+
+def test_branding_colour_cannot_load_a_url(monkeypatch):
+    from app.pdf import renderer
+
+    asked = []
+    monkeypatch.setattr(renderer, "_inline_only", lambda url, *a, **k: asked.append(url) or {"string": b""})
+    assert "Q-1" in _pdf_text(_quote_model(primaryColor="red; background: url(http://127.0.0.1/x)"))
+    assert asked == []
+
+
+ID = "11111111-1111-1111-1111-111111111111"
+ROWS = [
+    ["1", "100", "EA", "1/2-13 x 2 hex bolt 304 stainless"],
+    ["2", "50", "BX", "3/8 flat washer zinc"],
+    ["3", "25", "EA", "5/16-18 hex nut grade 8"],
+]
+
+
+def _rfq_page(doc, rows, ruled, before=(), after=()):
+    page = doc.new_page()
+    y = 72
+    for line in before:
+        page.insert_text((72, y), line)
+        y += 16
+    y += 14
+    xs = [72, 120, 170, 220, 520]
+    for row in rows:
+        for x, cell in zip(xs, row):
+            page.insert_text((x + 3, y + 11), cell)
+        if ruled:
+            for left, right in zip(xs, xs[1:]):
+                page.draw_rect(fitz.Rect(left, y, right, y + 16))
+        y += 16
+    y += 30
+    for line in after:
+        page.insert_text((72, y), line)
+        y += 14
+
+
+BEFORE = ["Acme Industrial Supply - Request for Quotation 8812", "Please quote the parts below, delivered to Dayton OH by March 3."]
+AFTER = [
+    "Also please quote 40 ea 1/4-20 x 1 socket head cap screws.",
+    "Substitutes are fine on the washers. Call with any questions about this request.",
+]
+HEADER = ["Item", "Qty", "UOM", "Description"]
+
+
+def test_pdf_text_around_a_table_is_kept_and_the_table_is_not_repeated():
+    doc = fitz.open()
+    _rfq_page(doc, [HEADER, *ROWS], ruled=True, before=BEFORE, after=AFTER)
+    parsed = parse_pdf(ID, doc.tobytes())
+    assert [t["headers"] for t in parsed["tables"]] == [HEADER]
+    assert parsed["tables"][0]["rows"] == ROWS
+    assert parsed["textBlocks"][0]["text"].split("\n") == [*BEFORE, *AFTER]
+
+
+def test_pdf_table_without_lines_keeps_every_word_of_a_row():
+    doc = fitz.open()
+    _rfq_page(doc, [HEADER, *ROWS], ruled=False, before=BEFORE, after=AFTER)
+    parsed = parse_pdf(ID, doc.tobytes())
+    assert parsed["tables"] == []
+    lines = [" ".join(line.split()) for line in parsed["textBlocks"][0]["text"].split("\n")]
+    assert lines == [*BEFORE, " ".join(HEADER), *(" ".join(r) for r in ROWS), *AFTER]
+
+
+def test_pdf_table_that_runs_on_to_the_next_page_keeps_its_first_row():
+    doc = fitz.open()
+    _rfq_page(doc, [HEADER, *ROWS], ruled=True, before=BEFORE, after=AFTER)
+    more = [["4", "10", "EA", "5/8-11 x 3 hex bolt grade 5"], ["5", "12", "EA", "M10 lock washer"]]
+    _rfq_page(doc, more, ruled=True, after=AFTER * 2)
+    _rfq_page(doc, [HEADER, ["6", "7", "EA", "M8 nut"]], ruled=True, after=AFTER * 2)
+    tables = parse_pdf(ID, doc.tobytes())["tables"]
+    assert [t["headers"] for t in tables] == [HEADER] * 3
+    assert tables[1]["rows"] == more
+    assert [r["row"] for r in tables[1]["rowRefs"]] == [1, 2]
+    assert tables[2]["rows"] == [["6", "7", "EA", "M8 nut"]]

@@ -1,9 +1,11 @@
 import { Body, Controller, Get, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { BLOCKING_CODES } from '@cd/pricing';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { isLimitedToOwn } from '../auth/request-visibility.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { QuotationsService } from './quotations.service.js';
@@ -27,26 +29,34 @@ export class RfqsController {
   ) {
     const limit = Math.min(100, Math.max(1, Number(limitRaw) || 50));
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
-      const repRestricted = session.role === 'rep' && !(settings?.rep_view_all ?? false);
+      const repRestricted = await isLimitedToOwn(tx, session);
 
+      // The queue a request is in depends on its quote, so the filter has to run in the database.
+      // Filtering after LIMIT hid older open requests behind newer sent ones.
+      const like = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const found = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT r.id
+        FROM public.rfqs r
+        JOIN public.messages m ON m.tenant_id = r.tenant_id AND m.id = r.message_id
+        LEFT JOIN public.quotations q ON q.tenant_id = r.tenant_id AND q.rfq_id = r.id
+        WHERE r.tenant_id = ${session.tenantId}::uuid
+          AND (${!repRestricted} OR r.owner_user_id IS NULL OR r.owner_user_id = ${session.userId}::uuid)
+          AND (${search === ''} OR m.subject ILIKE ${like} OR m.sender_address ILIKE ${like} OR q.quote_number ILIKE ${like})
+          AND CASE ${tab}::text
+            WHEN 'to_review' THEN r.status NOT IN ('failed', 'closed', 'needs_buyer')
+              AND coalesce(q.status, 'draft') IN ('draft', 'in_review', 'approved')
+            WHEN 'awaiting_approval' THEN q.status = 'awaiting_approval'
+            WHEN 'sent' THEN q.status = 'sent'
+            WHEN 'needs_buyer' THEN r.status = 'needs_buyer'
+            WHEN 'failed' THEN r.status = 'failed'
+            WHEN 'duplicates' THEN r.status = 'closed' AND r.failure_code = 'duplicate'
+            ELSE true
+          END
+        ORDER BY r.received_at DESC
+        LIMIT ${limit}
+      `;
       const rfqs = await tx.rfq.findMany({
-        where: {
-          ...(repRestricted ? { OR: [{ owner_user_id: session.userId }, { owner_user_id: null }] } : {}),
-          ...(tab === 'failed' ? { status: 'failed' } : {}),
-          ...(tab === 'needs_buyer' ? { status: 'needs_buyer' } : {}),
-          ...(tab === 'duplicates' ? { status: 'closed', failure_code: 'duplicate' } : {}),
-          ...(search
-            ? {
-                message: {
-                  OR: [
-                    { subject: { contains: search, mode: 'insensitive' } },
-                    { sender_address: { contains: search, mode: 'insensitive' } },
-                  ],
-                },
-              }
-            : {}),
-        },
+        where: { id: { in: found.map((f) => f.id) } },
         include: {
           message: {
             select: {
@@ -59,7 +69,6 @@ export class RfqsController {
           lines: { select: { id: true } },
         },
         orderBy: { received_at: 'desc' },
-        take: limit,
       });
 
       const rfqIds = rfqs.map((r) => r.id);
@@ -70,7 +79,7 @@ export class RfqsController {
               versions: {
                 orderBy: { version: 'desc' },
                 take: 1,
-                include: { exceptions: { select: { severity: true } } },
+                include: { exceptions: { select: { severity: true, code: true, line_id: true, message: true } } },
               },
             },
           })
@@ -109,22 +118,13 @@ export class RfqsController {
             blendedMargin: v?.blended_margin ? v.blended_margin.toString() : null,
             total: v?.total ? v.total.toString() : null,
             criticalCount,
+            reasons: v?.exceptions.filter((e) => e.severity === 'critical').map((e) => e.message) ?? [],
+            /** Lines that cannot go out until someone settles them. */
+            openLineCount: new Set(
+              v?.exceptions.filter((e) => e.line_id && BLOCKING_CODES.has(e.code) && e.severity === 'critical').map((e) => e.line_id),
+            ).size,
             warningCount,
           };
-        })
-        .filter((item) => {
-          if (tab === 'to_review') {
-            return (
-              item.status !== 'failed' &&
-              item.status !== 'closed' &&
-              item.status !== 'needs_buyer' &&
-              item.quoteStatus !== 'awaiting_approval' &&
-              item.quoteStatus !== 'sent'
-            );
-          }
-          if (tab === 'awaiting_approval') return item.quoteStatus === 'awaiting_approval';
-          if (tab === 'sent') return item.quoteStatus === 'sent';
-          return true;
         });
 
       return { items: enriched };

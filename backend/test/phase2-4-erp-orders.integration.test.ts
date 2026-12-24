@@ -1,0 +1,314 @@
+import crypto from 'node:crypto';
+import type { QbdBenchState } from '@cd/connectors';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ErpService } from '../src/modules/erp/erp.service.js';
+import { PlatformService } from '../src/modules/platform/platform.service.js';
+import { TenancyService, TenantTx } from '../src/modules/tenancy/tenancy.service.js';
+import { startStack, Stack, TENANT } from './harness.js';
+
+const GRAPH_STATE = 'graph-test-state';
+
+describe('ERP write-back and purchase orders', () => {
+  let stack: Stack;
+  let api: Stack['api'];
+  let erp: ErpService;
+  let tenancy: TenancyService;
+  let customerId: string;
+  let boltId: string;
+
+  const item = (erpItemId: string, sku: string, name: string, listPrice: string) => ({
+    erpItemId,
+    sku,
+    name,
+    baseUom: 'EA',
+    uomConversions: [{ uom: 'EA', factor: '1', sellable: true }],
+    listPrice,
+    standardCost: '1.10',
+    qtyOnHand: '250',
+    qtyAvailable: '250',
+    isActive: true,
+  });
+  /** Stands in for the tenant's QuickBooks company file. */
+  const qb: QbdBenchState = {
+    online: true,
+    items: [
+      item('QBD-304', 'HB-050-13-200-304', '1/2-13 x 2 Hex Bolt 304 SS', '2.50'),
+      item('QBD-316', 'HB-050-13-200-316', '1/2-13 x 2 Hex Bolt 316 SS', '3.20'),
+    ],
+    customers: [{ erpCustomerId: 'C-100', name: 'BuyerCo', emailDomains: ['buyerco.test'], isActive: true }],
+    chargeItems: [
+      { erpItemId: 'QBD-FREIGHT', name: 'Freight' },
+      { erpItemId: 'QBD-MISC', name: 'Non-stock' },
+    ],
+    docs: [],
+  };
+
+  const errorOf = (res: request.Response) => (res.body.error ?? res.body) as { code: string; message: string; details?: Record<string, unknown> };
+  const inTenant = <T>(work: (tx: TenantTx) => Promise<T>) => tenancy.withTenant(TENANT, work);
+
+  let seq = 900;
+  /** An approved quote for 100 bolts at 2.00, plus whatever else is given. */
+  const approvedQuote = async (over: { freight?: string; extraLine?: { text: string; qty: string; uom: string; price: string } } = {}) => {
+    seq += 1;
+    const number = `Q-2026-000${seq}`;
+    const id = crypto.randomUUID();
+    const versionId = crypto.randomUUID();
+    await inTenant(async (tx) => {
+      await tx.quotation.create({
+        data: { id, tenant_id: TENANT, quote_number: number, customer_id: customerId, status: 'approved', current_version: 1 },
+      });
+      await tx.quoteVersion.create({
+        data: {
+          id: versionId,
+          tenant_id: TENANT,
+          quotation_id: id,
+          version: 1,
+          status: 'approved',
+          header: {},
+          freight: over.freight ? { mode: 'flat', value: over.freight, label: 'Freight' } : undefined,
+          freight_amount: over.freight ?? null,
+        },
+      });
+      const line = { tenant_id: TENANT, version_id: versionId, price_source: 'MANUAL', extended_price: '0' };
+      await tx.quoteLine.create({
+        data: { ...line, line_no: 1, catalog_item_id: boltId, sku_snapshot: 'HB', description_snapshot: 'Bolt', qty: '100', uom: 'EA', base_qty: '100', unit_price: '2.00' },
+      });
+      if (over.extraLine) {
+        const x = over.extraLine;
+        await tx.quoteLine.create({
+          data: { ...line, line_no: 2, raw_buyer_text: x.text, description_snapshot: x.text, qty: x.qty, uom: x.uom, base_qty: x.qty, unit_price: x.price },
+        });
+      }
+    });
+    return { id, number };
+  };
+
+  const write = (quoteId: string, docType = 'ESTIMATE') => api('post', `/v1/quotes/${quoteId}/write`, { docType });
+  const logOf = async (quoteId: string) => (await api('get', `/v1/quotes/${quoteId}/writes`).expect(200)).body.items[0];
+  const connection = () => inTenant((tx) => tx.erpConnection.findFirstOrThrow({ where: { status: { not: 'disconnected' } } }));
+
+  /** Sends a purchase order email and waits until it has been compared. */
+  const receivePo = async (po: string, from: string, body: string) => {
+    const known = new Set((await api('get', '/v1/orders').expect(200)).body.items.map((o: { id: string }) => o.id));
+    await request(stack.app.getHttpServer())
+      .post('/v1/webhooks/graph')
+      .send({ value: [{ subscriptionId: 'sub-1', clientState: GRAPH_STATE, resourceData: { id: `msg-${po}`, from, subject: `Purchase Order ${po}`, body } }] })
+      .expect(200);
+    for (let i = 0; i < 100; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const { items } = (await api('get', '/v1/orders').expect(200)).body;
+      const order = items.find((o: { id: string }) => !known.has(o.id));
+      if (order) return order as { id: string; quote_id: string | null; lines: Array<{ id: string; raw_text: string }> };
+    }
+    throw new Error(`Purchase order ${po} was not processed`);
+  };
+  type Diff = { id: string; kind: string; severity: string; order_line_id: string | null; resolved_at: string | null; data: { needsChoice?: boolean } | null };
+  const openDiffs = async (orderId: string): Promise<Diff[]> =>
+    (await api('get', `/v1/orders/${orderId}`).expect(200)).body.differences.filter((d: Diff) => !d.resolved_at);
+
+  beforeAll(async () => {
+    stack = await startStack({ GRAPH_WEBHOOK_CLIENT_STATE: GRAPH_STATE });
+    api = stack.api;
+    erp = stack.get(ErpService);
+    tenancy = stack.get(TenancyService);
+    await stack.get(PlatformService).registerExternalRoute('graph', 'sub-1', TENANT);
+  });
+  afterAll(() => stack?.close());
+
+  it('refuses to connect an ERP without a real client, or one that does not answer', async () => {
+    for (const provider of ['INTUIT', 'NETSUITE', 'ODOO', 'ACUMATICA', 'BC_ONLINE']) {
+      const res = await api('post', `/v1/erp/connect/${provider}`, { credentials: { token: 'x' } }).expect(501);
+      expect(errorOf(res).message).toContain('not available yet');
+    }
+    await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: {} }).expect(400);
+    expect(await inTenant((tx) => tx.erpConnection.count())).toBe(0);
+    expect((await api('get', '/v1/erp/health').expect(200)).body).toMatchObject({ provider: 'CSV' });
+
+    erp.setBenchState(TENANT, qb);
+    qb.online = false;
+    await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: {} }).expect(502);
+    expect(await inTenant((tx) => tx.erpConnection.count())).toBe(0);
+    qb.online = true;
+  });
+
+  it('refuses Intuit webhooks when no verifier token is configured', async () => {
+    await request(stack.app.getHttpServer())
+      .post('/v1/webhooks/intuit')
+      .send({ eventNotifications: [{ realmId: 'r' }] })
+      .expect(401);
+  });
+
+  it('syncs the catalog with attributes and takes over an item imported from a file', async () => {
+    const imported = await inTenant((tx) =>
+      tx.catalogItem.create({
+        data: {
+          tenant_id: TENANT,
+          erp_item_id: 'HB-050-13-200-304',
+          sku: 'HB-050-13-200-304',
+          sku_norm: 'HB05013200304',
+          name: 'old name',
+          specs: { finish: 'zinc', _src: { finish: 'manual' } },
+        },
+      }),
+    );
+    await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: { conductorApiKey: 'k', endUserId: 'u' } }).expect(201);
+    for (let i = 0; i < 2; i++) {
+      const res = await api('post', '/v1/erp/sync', { entity: 'catalog', mode: 'full' }).expect(201);
+      expect(res.body.upserted).toBe(2);
+    }
+    await api('post', '/v1/erp/sync', { entity: 'customers', mode: 'full' }).expect(201);
+
+    const rows = await inTenant((tx) => tx.catalogItem.findMany({ select: { id: true, erp_item_id: true, name: true, specs: true } }));
+    expect(rows).toHaveLength(2);
+    const bolt = rows.find((r) => r.erp_item_id === 'QBD-304')!;
+    expect(bolt.id).toBe(imported.id);
+    expect(bolt.name).toBe('1/2-13 x 2 Hex Bolt 304 SS');
+    const specs = bolt.specs as Record<string, unknown>;
+    expect(specs.finish).toBe('zinc'); // set by a person, so a sync leaves it alone
+    expect(Object.keys(specs).filter((k) => k !== '_src' && k !== 'finish').length).toBeGreaterThan(1);
+
+    boltId = bolt.id;
+    customerId = await inTenant(async (tx) => (await tx.customer.findFirstOrThrow({ where: { erp_customer_id: 'C-100' } })).id);
+  });
+
+  it('writes an estimate once, under a number QuickBooks can hold', async () => {
+    const quote = await approvedQuote();
+    qb.simulateTimeoutAfterCommit = true;
+    const res = await write(quote.id).expect(201);
+    expect(res.body).toMatchObject({ status: 'SUCCESS', erp_reference: `Q26000${seq}-1` });
+    await write(quote.id).expect(201);
+    expect(qb.docs).toHaveLength(1);
+    expect(qb.docs[0]!.doc.lines).toEqual([expect.objectContaining({ erpItemId: 'QBD-304', qty: '100', uom: 'EA', unitPrice: '2' })]);
+  });
+
+  it('keeps an offline ERP as the provider, never falls back to CSV, and recovers', async () => {
+    const quote = await approvedQuote();
+    const before = qb.docs.length;
+    qb.online = false;
+    for (let i = 0; i < 2; i++) expect(errorOf(await write(quote.id).expect(502)).code).toBe('ERP_UNAVAILABLE');
+    expect(await connection()).toMatchObject({ provider: 'QBD_CONDUCTOR', status: 'offline' });
+    expect((await logOf(quote.id)).status).toBe('PENDING');
+    expect((await api('get', '/v1/erp/health').expect(200)).body).toMatchObject({ provider: 'QBD_CONDUCTOR', ok: false });
+    expect(await erp.fetchLiveSnapshot(TENANT, 'C-100', ['QBD-304'])).toMatchObject({ live: false, items: {} });
+
+    // A sync that cannot read QuickBooks must not make items look deleted
+    await api('post', '/v1/erp/sync', { entity: 'catalog', mode: 'full' }).expect(502);
+    expect(await inTenant((tx) => tx.catalogItem.count({ where: { is_active: true } }))).toBe(2);
+
+    qb.online = true;
+    expect((await api('get', '/v1/erp/health').expect(200)).body).toMatchObject({ provider: 'QBD_CONDUCTOR', ok: true });
+    expect((await connection()).status).toBe('connected');
+    expect((await write(quote.id).expect(201)).body.status).toBe('SUCCESS');
+    expect(qb.docs).toHaveLength(before + 1);
+    const snap = await erp.fetchLiveSnapshot(TENANT, 'C-100', ['QBD-304']);
+    expect(snap).toMatchObject({ live: true, items: { 'QBD-304': { unitPrice: '2.50' } } });
+  });
+
+  it('checks before writing again when QuickBooks saved the document and then dropped out', async () => {
+    const quote = await approvedQuote();
+    const before = qb.docs.length;
+    qb.offlineAfterCommit = true;
+    await write(quote.id).expect(502);
+    expect(qb.docs).toHaveLength(before + 1);
+    expect((await logOf(quote.id)).status).toBe('NEEDS_REVIEW');
+
+    await write(quote.id).expect(502);
+    expect((await logOf(quote.id)).status).toBe('NEEDS_REVIEW');
+
+    qb.online = true;
+    const res = await write(quote.id).expect(201);
+    expect(res.body).toMatchObject({ status: 'SUCCESS', erp_external_id: qb.docs[before]!.externalId });
+    expect(qb.docs).toHaveLength(before + 1);
+  });
+
+  it('stops when freight or a non-catalog line has no ERP item, and writes both once they are mapped', async () => {
+    const quote = await approvedQuote({ freight: '35.00', extraLine: { text: 'Cut to length', qty: '3', uom: 'FT', price: '4.00' } });
+    const before = qb.docs.length;
+    const { message } = errorOf(await write(quote.id).expect(400));
+    expect(message).toContain('Cut to length');
+    expect(message).toContain('Freight of $35.00');
+    expect(qb.docs).toHaveLength(before);
+
+    expect((await api('get', '/v1/erp/charge-mapping').expect(200)).body.candidates).toHaveLength(2);
+    await api('post', '/v1/erp/charge-mapping', { freightItemId: 'NOPE' }).expect(400);
+    await api('post', '/v1/erp/charge-mapping', { freightItemId: 'QBD-FREIGHT', miscItemId: 'QBD-MISC' }).expect(201);
+
+    await write(quote.id).expect(201);
+    const { doc } = qb.docs[before]!;
+    expect(doc.freight).toEqual({ erpItemId: 'QBD-FREIGHT', amount: '35.00' });
+    expect(doc.lines[1]).toMatchObject({ erpItemId: 'QBD-MISC', qty: '3', unitPrice: '4', description: 'Cut to length (priced per FT)' });
+  });
+
+  it('writes what each PO ordered, and gives two POs on one quote a sales order each', async () => {
+    const quote = await approvedQuote();
+    const before = qb.docs.length;
+    const written = [];
+    for (const [po, qty] of [['PO-1', '10'], ['PO-2', '25']] as const) {
+      const order = await receivePo(po, 'buyer@buyerco.test', `Against ${quote.number}\n${qty} ea 1/2-13 x 2 304 SS hex bolt`);
+      expect(order.quote_id).toBe(quote.id);
+      // The text parser reads the first sentence as a line too. It has no item, so a person removes it.
+      const stray = order.lines.find((l) => l.raw_text.startsWith('Against'))!;
+      for (const d of await openDiffs(order.id)) {
+        const resolution = d.order_line_id === stray.id ? 'remove_line' : 'accept_po';
+        await api('post', `/v1/orders/${order.id}/resolve`, { diffId: d.id, resolution }).expect(201);
+      }
+      await api('post', `/v1/orders/${order.id}/approve`).expect(201);
+      expect((await api('post', `/v1/orders/${order.id}/write`).expect(201)).body.status).toBe('SUCCESS');
+      await api('post', `/v1/orders/${order.id}/write`).expect(409);
+      await api('post', `/v1/orders/${order.id}/approve`).expect(409);
+      written.push(qty);
+    }
+    const docs = qb.docs.slice(before);
+    expect(docs.map((d) => d.doc.lines.length)).toEqual([1, 1]);
+    expect(docs.map((d) => [d.docType, d.doc.lines[0]!.qty, d.doc.lines[0]!.unitPrice])).toEqual(written.map((q) => ['SALES_ORDER', q, '2']));
+    expect(new Set(docs.map((d) => d.reference)).size).toBe(2);
+    await write(quote.id, 'SALES_ORDER').expect(409);
+  });
+
+  it('takes an unlinked PO with an uncertain item to a sales order, one decision at a time', async () => {
+    const quote = await approvedQuote();
+    const order = await receivePo('PO-7001', 'someone@unknown.test', 'Please ship\n10 ea 1/2-13 x 2 304 SS hex bolt');
+    expect(order.quote_id).toBeNull();
+    const url = `/v1/orders/${order.id}`;
+
+    // As when the matcher is not sure of the item, and the buyer wrote a lower price than quoted
+    await inTenant(async (tx) => {
+      await tx.orderDifference.deleteMany({ where: { order_id: order.id } });
+      await tx.inboundOrderLine.update({ where: { id: order.lines[0]!.id }, data: { catalog_item_id: null, unit_price: '1.75' } });
+      await tx.inboundOrder.update({ where: { id: order.id }, data: { status: 'approved' } });
+    });
+    expect(errorOf(await api('post', `${url}/write`).expect(400)).details).toMatchObject({ reason: 'ORDER_NOT_LINKED' });
+
+    expect((await api('post', `${url}/link`, { quotationId: quote.id }).expect(201)).body.status).toBe('pending_review');
+    const choice = (await openDiffs(order.id)).find((d) => d.data?.needsChoice)!;
+    expect(choice).toMatchObject({ kind: 'NEW_LINE', severity: 'critical' });
+    await api('post', `${url}/approve`).expect(400);
+    await api('post', `${url}/resolve`, { diffId: choice.id, resolution: 'accept_po' }).expect(400);
+    await api('post', `${url}/resolve`, { diffId: choice.id, catalogItemId: boltId }).expect(201);
+
+    const diffs = await openDiffs(order.id);
+    expect(diffs.map((d) => d.kind).sort()).toEqual(['PRICE_BELOW_QUOTE', 'QTY_CHANGED']);
+    for (const d of diffs) await api('post', `${url}/resolve`, { diffId: d.id, resolution: 'accept_po' }).expect(201);
+    await api('post', `${url}/approve`).expect(201);
+
+    const before = qb.docs.length;
+    const res = await api('post', `${url}/write`).expect(201);
+    expect(res.body).toMatchObject({ status: 'SUCCESS', target_doc_type: 'SALES_ORDER', quotation_id: quote.id });
+    expect(qb.docs.slice(before).map((d) => d.doc.lines)).toEqual([
+      [expect.objectContaining({ erpItemId: 'QBD-304', qty: '10', uom: 'EA', unitPrice: '1.75' })],
+    ]);
+  });
+
+  it('exports instead of claiming a write when no ERP is connected', async () => {
+    const quote = await approvedQuote({ freight: '35.00' });
+    await inTenant((tx) => tx.erpConnection.updateMany({ data: { status: 'disconnected' } }));
+    const before = qb.docs.length;
+    const res = await write(quote.id).expect(201);
+    expect(res.body).toMatchObject({ status: 'EXPORTED', mode: 'csv_export', erp_external_id: null });
+    expect(res.body.csv).toContain('35.00');
+    expect(await logOf(quote.id)).toBeUndefined(); // so a later ERP connection can still write it
+    expect(qb.docs).toHaveLength(before);
+    expect((await erp.fetchLiveSnapshot(TENANT, 'C-100', ['QBD-304'])).live).toBe(false);
+  });
+});

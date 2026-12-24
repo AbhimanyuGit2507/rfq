@@ -7,6 +7,7 @@ import { apiFetch, setCsrfToken } from '../api/client';
 export interface AuthMeResponse {
   productName: string;
   csrfToken: string;
+  workspace: { name: string; deleteAfter: string | null };
   user: {
     id: string;
     tenantId: string;
@@ -30,7 +31,8 @@ interface AuthContextValue {
   session: AuthMeResponse | null;
   loading: boolean;
   can: (perm: Permission) => boolean;
-  refetch: () => void;
+  /** Resolves once the session has been read again. */
+  refetch: () => Promise<unknown>;
   logout: () => Promise<void>;
 }
 
@@ -38,7 +40,7 @@ const AuthContext = createContext<AuthContextValue>({
   session: null,
   loading: true,
   can: () => false,
-  refetch: () => {},
+  refetch: async () => {},
   logout: async () => {},
 });
 

@@ -12,7 +12,7 @@ import {
   SyncCursor,
   ValidationReport,
 } from '@cd/contracts';
-import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
+import { ConnCtx, ErpConnector, ErpConnectorError, notImplemented } from './interface.js';
 
 export interface GenericErpBench {
   online: boolean;
@@ -26,11 +26,17 @@ class BaseSimulatedErpConnector implements ErpConnector {
   constructor(
     readonly provider: ErpProvider,
     readonly capabilities: ErpConnector['capabilities'],
-    private readonly bench?: GenericErpBench,
+    private readonly testBench?: GenericErpBench,
   ) {}
 
+  /** There is no real client yet: without a test bench every call is refused. */
+  private get bench(): GenericErpBench {
+    if (!this.testBench) throw notImplemented(this.provider);
+    return this.testBench;
+  }
+
   async health(_ctx: ConnCtx): Promise<HealthReport> {
-    const ok = this.bench ? this.bench.online : true;
+    const ok = this.bench.online;
     return {
       ok,
       status: ok ? 'healthy' : 'offline',
@@ -41,7 +47,7 @@ class BaseSimulatedErpConnector implements ErpConnector {
 
   async *syncCatalog(_ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<CatalogPage> {
     yield {
-      items: this.bench?.items ?? [],
+      items: this.bench.items,
       nextCursor: new Date().toISOString(),
       isFullSync: !cursor?.cursor,
     };
@@ -49,7 +55,7 @@ class BaseSimulatedErpConnector implements ErpConnector {
 
   async *syncCustomers(_ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<CustomerPage> {
     yield {
-      customers: this.bench?.customers ?? [],
+      customers: this.bench.customers,
       nextCursor: new Date().toISOString(),
       isFullSync: !cursor?.cursor,
     };
@@ -59,10 +65,10 @@ class BaseSimulatedErpConnector implements ErpConnector {
     _ctx: ConnCtx,
     req: { erpCustomerId: string; erpItemIds: string[] },
   ): Promise<LiveCommercialSnapshot> {
-    const cust = this.bench?.customers.find((c) => c.erpCustomerId === req.erpCustomerId);
+    const cust = this.bench.customers.find((c) => c.erpCustomerId === req.erpCustomerId);
     const items: LiveCommercialSnapshot['items'] = {};
     for (const id of req.erpItemIds) {
-      const it = this.bench?.items.find((x) => x.erpItemId === id);
+      const it = this.bench.items.find((x) => x.erpItemId === id);
       if (!it) continue;
       items[id] = {
         erpItemId: id,
@@ -76,7 +82,7 @@ class BaseSimulatedErpConnector implements ErpConnector {
     }
     return {
       at: new Date().toISOString(),
-      live: Boolean(this.bench?.online ?? true),
+      live: this.bench.online,
       items,
       customer: cust
         ? {
@@ -89,9 +95,10 @@ class BaseSimulatedErpConnector implements ErpConnector {
   }
 
   async dryRun(_ctx: ConnCtx, doc: DraftErpDocument): Promise<ValidationReport> {
+    const { items } = this.bench;
     const errors: ValidationReport['errors'] = [];
     doc.lines.forEach((l, idx) => {
-      const it = this.bench?.items.find((x) => x.erpItemId === l.erpItemId);
+      const it = items.find((x) => x.erpItemId === l.erpItemId);
       if (it && !it.isActive) {
         errors.push({ code: 'ITEM_INACTIVE', message: `Item ${l.erpItemId} inactive`, lineIndex: idx });
       }
@@ -103,14 +110,14 @@ class BaseSimulatedErpConnector implements ErpConnector {
   }
 
   async findByReference(_ctx: ConnCtx, docType: DocType, reference: string): Promise<ErpDocRef | null> {
-    const found = this.bench?.docs.find((d) => d.docType === docType && d.reference === reference);
+    const found = this.bench.docs.find((d) => d.docType === docType && d.reference === reference);
     return found ? { erpExternalId: found.externalId, erpReference: found.reference } : null;
   }
 
   async write(_ctx: ConnCtx, doc: DraftErpDocument, _idempotencyKey: string): Promise<ErpWriteResult> {
     const externalId = `${this.provider.toLowerCase()}-${doc.docType.toLowerCase()}-${doc.reference}`;
-    this.bench?.docs.push({ docType: doc.docType, reference: doc.reference, externalId, doc });
-    if (this.bench?.simulateTimeoutAfterCommit) {
+    this.bench.docs.push({ docType: doc.docType, reference: doc.reference, externalId, doc });
+    if (this.bench.simulateTimeoutAfterCommit) {
       this.bench.simulateTimeoutAfterCommit = false;
       throw new ErpConnectorError('RETRYABLE', `${this.provider}_TIMEOUT`, 'Simulated timeout after ERP write');
     }

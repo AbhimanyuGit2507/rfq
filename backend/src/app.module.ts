@@ -1,14 +1,19 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import type { ConnectionOptions } from 'bullmq';
+import { APP_FILTER, APP_GUARD, DiscoveryModule } from '@nestjs/core';
 import { BullModule } from '@nestjs/bullmq';
 import { getConfig } from './common/config.js';
 import { GlobalExceptionFilter } from './common/errors.js';
+import { redisConnectionFromUrl } from './common/redis-connection.js';
 import { AdminController } from './modules/admin/admin.controller.js';
+import { ExportsProcessor } from './modules/admin/exports.processor.js';
+import { MaintenanceProcessor } from './modules/admin/maintenance.processor.js';
 import { ExportsService } from './modules/admin/exports.service.js';
 import { PartnersController } from './modules/admin/partners.controller.js';
 import { SettingsController } from './modules/admin/settings.controller.js';
 import { AuditService } from './modules/audit/audit.service.js';
 import { AuthController } from './modules/auth/auth.controller.js';
+import { RequestVisibilityGuard } from './modules/auth/request-visibility.js';
 import { SessionAuthGuard } from './modules/auth/auth.guard.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { SsoController } from './modules/auth/sso.controller.js';
@@ -22,6 +27,7 @@ import { CustomersController } from './modules/customers/customers.controller.js
 import { CustomersProcessor } from './modules/customers/customers.processor.js';
 import { CustomersService } from './modules/customers/customers.service.js';
 import { ErpController } from './modules/erp/erp.controller.js';
+import { ErpSyncProcessor } from './modules/erp/erp-sync.processor.js';
 import { ErpService } from './modules/erp/erp.service.js';
 import { EventsGateway } from './modules/events/events.gateway.js';
 import { FollowupsController } from './modules/followups/followups.controller.js';
@@ -59,6 +65,7 @@ import { SourcingService } from './modules/sourcing/sourcing.service.js';
 import { StorageService } from './modules/storage/storage.service.js';
 import { TenancyService } from './modules/tenancy/tenancy.service.js';
 import { QUEUES } from './modules/understanding/pipeline.constants.js';
+import { PipelineFailureService } from './modules/understanding/pipeline-failure.service.js';
 import { SidecarClient } from './modules/understanding/sidecar.client.js';
 import { UnderstandingProcessor } from './modules/understanding/understanding.processor.js';
 import { UnderstandingService } from './modules/understanding/understanding.service.js';
@@ -76,22 +83,18 @@ const workerProviders =
         NotifyProcessor,
         OrdersProcessor,
         FollowupsProcessor,
+        ErpSyncProcessor,
+        ExportsProcessor,
+        MaintenanceProcessor,
+        PipelineFailureService,
       ];
 
 @Module({
   imports: [
+    DiscoveryModule,
     BullModule.forRootAsync({
       useFactory: () => {
-        const cfg = getConfig();
-        const url = new URL(cfg.REDIS_URL);
-        return {
-          connection: {
-            host: url.hostname,
-            port: Number(url.port || 6379),
-            ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
-            maxRetriesPerRequest: null,
-          },
-        };
+        return { connection: redisConnectionFromUrl(getConfig().REDIS_URL) as ConnectionOptions };
       },
     }),
     BullModule.registerQueue(
@@ -105,6 +108,9 @@ const workerProviders =
       { name: QUEUES.ORDERS },
       { name: QUEUES.SOURCING },
       { name: QUEUES.FOLLOWUPS },
+      { name: QUEUES.ERP_SYNC },
+      { name: QUEUES.EXPORT },
+      { name: QUEUES.MAINTENANCE },
     ),
   ],
   controllers: [
@@ -159,6 +165,7 @@ const workerProviders =
     ...workerProviders,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     { provide: APP_GUARD, useClass: SessionAuthGuard },
+    { provide: APP_GUARD, useClass: RequestVisibilityGuard },
   ],
   exports: [
     PlatformService,

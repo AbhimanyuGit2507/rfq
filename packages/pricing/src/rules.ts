@@ -23,7 +23,11 @@ export interface LineRuleContext {
   line: PricedLine;
   item: ItemPricingData | null;
   matchConfidence: number | null;
-  hasAttributeConflict: boolean;
+  /** Attributes where the chosen item differs from what the buyer wrote. */
+  conflicts: Array<{ attribute: string; requested: string | null; item: string | null }>;
+  /** Items offered to the rep on a line that has none chosen. */
+  suggestionCount: number;
+  matchReason: string | null;
   sourceVia: 'table' | 'free_text' | 'scan' | null;
   customerAvgQty: string | null;
   customerOrderCount: number;
@@ -147,13 +151,32 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       });
     }
 
+    const checkMargin = (floorStr: string) => {
+      if (line.margin === null || !dec(line.margin).lt(dec(floorStr))) return;
+      out.push({
+        code: 'MARGIN_FLOOR_BREACH',
+        severity: 'critical',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: dec(line.margin).lt(0)
+          ? 'The price is below cost'
+          : `Margin is ${dec(line.margin).mul(100).toFixed(1)}%, under your lowest of ${dec(floorStr).mul(100).toFixed(1)}%`,
+        data: { margin: line.margin, floor: floorStr },
+      });
+    };
     if (!item || !line.catalogItemId) {
+      // Bought in for this quote: there is no catalog item to choose, but the margin rule still holds.
+      if (line.priceSource === 'VENDOR_QUOTE') {
+        checkMargin(thresholds.marginFloor);
+        continue;
+      }
       out.push({
         code: 'UNMATCHED_LINE',
         severity: 'critical',
         lineId: line.lineId,
         lineNo: line.lineNo,
-        message: 'No matching catalog SKU found',
+        message: ctx.matchReason ?? 'No matching catalog item found',
+        data: { suggestions: ctx.suggestionCount },
       });
       continue;
     }
@@ -184,36 +207,40 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       });
     }
 
-    if (ctx.hasAttributeConflict || (ctx.matchConfidence !== null && ctx.matchConfidence < thresholds.confidenceGreen)) {
-      const severity = ctx.hasAttributeConflict ? 'critical' : 'warning';
+    if (ctx.conflicts.length > 0) {
+      const text = ctx.conflicts
+        .map((c) => `${c.attribute.replaceAll('_', ' ')} ${(c.requested ?? '').replaceAll('_', ' ')}, item is ${(c.item ?? '').replaceAll('_', ' ')}`)
+        .join('; ');
       out.push({
         code: 'LOW_SKU_CONFIDENCE',
-        severity,
+        severity: 'critical',
         lineId: line.lineId,
         lineNo: line.lineNo,
-        message: ctx.hasAttributeConflict
-          ? 'Matched SKU has an attribute conflict with buyer request'
-          : `Match confidence (${ctx.matchConfidence}) below threshold (${thresholds.confidenceGreen})`,
-        data: { confidence: ctx.matchConfidence, conflict: ctx.hasAttributeConflict },
+        message: `Not what the buyer asked for: ${text}`,
+        data: { conflicts: ctx.conflicts },
+      });
+    } else if (ctx.matchConfidence !== null && ctx.matchConfidence < thresholds.confidenceGreen) {
+      out.push({
+        code: 'LOW_SKU_CONFIDENCE',
+        severity: 'warning',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: `Match confidence (${ctx.matchConfidence}) below threshold (${thresholds.confidenceGreen})`,
+        data: { confidence: ctx.matchConfidence },
       });
     }
 
-    // Margin floor check (category floor else tenant floor)
-    if (line.margin !== null) {
-      const floorStr =
-        (item.categoryCode ? thresholds.categoryMarginFloors[item.categoryCode] : undefined) ??
-        thresholds.marginFloor;
-      if (dec(line.margin).lt(dec(floorStr))) {
-        out.push({
-          code: 'MARGIN_FLOOR_BREACH',
-          severity: 'critical',
-          lineId: line.lineId,
-          lineNo: line.lineNo,
-          message: `Line margin ${dec(line.margin).mul(100).toFixed(1)}% is below floor ${dec(floorStr).mul(100).toFixed(1)}%`,
-          data: { margin: line.margin, floor: floorStr },
-        });
-      }
+    if (live?.live && !liveItem) {
+      out.push({
+        code: 'PRICES_NOT_LIVE',
+        severity: 'info',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: 'Priced from the saved catalog; the ERP returned no price for this item',
+      });
     }
+
+    checkMargin((item.categoryCode ? thresholds.categoryMarginFloors[item.categoryCode] : undefined) ?? thresholds.marginFloor);
 
     // Stale cost alert
     if (item.costUpdatedAt && item.categoryCode && thresholds.volatileCategories.includes(item.categoryCode)) {
@@ -266,7 +293,8 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
   return out;
 }
 
-const BLOCKING_WITHOUT_APPROVAL = new Set([
+/** Problems that stop a quote until someone fixes them. A manager cannot approve past these. */
+export const BLOCKING_CODES: ReadonlySet<string> = new Set([
   'CUSTOMER_UNKNOWN',
   'NO_PRICE',
   'UOM_UNKNOWN',
@@ -288,7 +316,7 @@ export function classifySubmission(exceptions: RuleException[]): {
   blockingCodes: string[];
 } {
   const unresolvedCritical = exceptions.filter((e) => e.severity === 'critical');
-  const blocking = unresolvedCritical.filter((e) => BLOCKING_WITHOUT_APPROVAL.has(e.code));
+  const blocking = unresolvedCritical.filter((e) => BLOCKING_CODES.has(e.code));
   const managerOnly = unresolvedCritical.filter((e) => REQUIRES_MANAGER_APPROVAL.has(e.code));
   return {
     canSubmit: blocking.length === 0,

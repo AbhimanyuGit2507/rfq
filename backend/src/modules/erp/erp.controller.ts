@@ -5,11 +5,11 @@ import type { Request } from 'express';
 import { DocTypeSchema, ErpProviderSchema } from '@cd/contracts';
 import { z } from 'zod';
 import { getConfig } from '../../common/config.js';
-import { constantTimeEqual } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, Public, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { verifyWebhook } from '../intake/webhook-auth.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { ErpService } from './erp.service.js';
@@ -20,7 +20,7 @@ const ConnectSchema = z.object({
 });
 
 const SyncReqSchema = z.object({
-  entity: z.enum(['catalog', 'customers']).default('catalog'),
+  entity: z.enum(['catalog', 'customers', 'price_rules']).default('catalog'),
   mode: z.enum(['full', 'delta']).default('delta'),
 });
 
@@ -28,6 +28,11 @@ const WriteQuoteSchema = z.object({
   docType: DocTypeSchema.default('ESTIMATE'),
   buyerPo: z.string().optional(),
   retryFailed: z.boolean().optional(),
+});
+
+const ChargeMappingSchema = z.object({
+  freightItemId: z.string().min(1).nullable().optional(),
+  miscItemId: z.string().min(1).nullable().optional(),
 });
 
 @Controller('v1')
@@ -75,13 +80,37 @@ export class ErpController {
   async listSyncRuns(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const items = await tx.syncRun.findMany({ orderBy: { started_at: 'desc' }, take: 50 });
-      return { items };
+      const conn = await tx.erpConnection.findFirst({
+        where: { status: { not: 'disconnected' } },
+        orderBy: { updated_at: 'desc' },
+        select: { id: true },
+      });
+      const lastSuccess = conn
+        ? await tx.syncCursor.findMany({ where: { connection_id: conn.id }, select: { entity: true, last_success_at: true } })
+        : [];
+      return { items, lastSuccess };
     });
   }
 
   @Get('erp/health')
   async health(@CurrentSession() session: AuthenticatedSession) {
     return this.erp.checkHealth(session.tenantId);
+  }
+
+  /** ERP items for freight and for lines that are not in the catalog. */
+  @Get('erp/charge-mapping')
+  @RequirePermission('admin:connectors')
+  async getChargeMapping(@CurrentSession() session: AuthenticatedSession) {
+    return this.erp.getChargeMapping(session.tenantId);
+  }
+
+  @Post('erp/charge-mapping')
+  @RequirePermission('admin:connectors')
+  async setChargeMapping(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(ChargeMappingSchema)) body: z.infer<typeof ChargeMappingSchema>,
+  ) {
+    return this.erp.setChargeMapping(session.tenantId, session.userId, body);
   }
 
   @Post('quotes/:id/write')
@@ -120,14 +149,10 @@ export class ErpController {
     @Req() req: RawBodyRequest<Request>,
     @Body() payload: { eventNotifications?: Array<{ realmId?: string }> },
   ) {
-    const token = getConfig().INTUIT_WEBHOOK_VERIFIER_TOKEN;
-    if (token) {
-      const raw = req.rawBody ?? Buffer.from(JSON.stringify(payload ?? {}));
-      const expected = crypto.createHmac('sha256', token).update(raw).digest('base64');
-      if (!intuitSig || !constantTimeEqual(expected, intuitSig)) {
-        throw new AppError('UNAUTHENTICATED', 'Invalid Intuit webhook signature', HttpStatus.UNAUTHORIZED);
-      }
-    }
+    const raw = req.rawBody ?? Buffer.from(JSON.stringify(payload ?? {}));
+    verifyWebhook('Intuit', getConfig().INTUIT_WEBHOOK_VERIFIER_TOKEN, intuitSig, (secret) =>
+      crypto.createHmac('sha256', secret).update(raw).digest('base64'),
+    );
     const realmId = payload.eventNotifications?.[0]?.realmId;
     if (!realmId) return { ok: true, ignored: true };
     const tenantId = await this.platform.resolveExternal('intuit', realmId);

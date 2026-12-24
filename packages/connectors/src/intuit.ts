@@ -11,7 +11,7 @@ import {
   SyncCursor,
   ValidationReport,
 } from '@cd/contracts';
-import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
+import { ConnCtx, ErpConnector, ErpConnectorError, notImplemented } from './interface.js';
 
 export interface IntuitBenchState {
   online: boolean;
@@ -40,14 +40,20 @@ export class IntuitConnector implements ErpConnector {
     maxTenantConcurrency: 3,
   };
 
-  constructor(private readonly bench?: IntuitBenchState) {}
+  constructor(private readonly testBench?: IntuitBenchState) {}
+
+  /** There is no Intuit API client yet: without a test bench every call is refused. */
+  private get bench(): IntuitBenchState {
+    if (!this.testBench) throw notImplemented(this.provider);
+    return this.testBench;
+  }
 
   private recordRead(n = 1): void {
-    this.bench?.onRead?.(n);
+    this.bench.onRead?.(n);
   }
 
   async health(_ctx: ConnCtx): Promise<HealthReport> {
-    const ok = this.bench ? this.bench.online : true;
+    const ok = this.bench.online;
     return {
       ok,
       status: ok ? 'healthy' : 'offline',
@@ -59,7 +65,7 @@ export class IntuitConnector implements ErpConnector {
   async *syncCatalog(_ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<CatalogPage> {
     this.recordRead(1);
     yield {
-      items: this.bench?.items ?? [],
+      items: this.bench.items,
       nextCursor: new Date().toISOString(),
       isFullSync: !cursor?.cursor,
     };
@@ -68,7 +74,7 @@ export class IntuitConnector implements ErpConnector {
   async *syncCustomers(_ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<CustomerPage> {
     this.recordRead(1);
     yield {
-      customers: this.bench?.customers ?? [],
+      customers: this.bench.customers,
       nextCursor: new Date().toISOString(),
       isFullSync: !cursor?.cursor,
     };
@@ -79,10 +85,10 @@ export class IntuitConnector implements ErpConnector {
     req: { erpCustomerId: string; erpItemIds: string[] },
   ): Promise<LiveCommercialSnapshot> {
     this.recordRead(2); // 1 batched item query + 1 customer query (§17.7)
-    const cust = this.bench?.customers.find((c) => c.erpCustomerId === req.erpCustomerId);
+    const cust = this.bench.customers.find((c) => c.erpCustomerId === req.erpCustomerId);
     const items: LiveCommercialSnapshot['items'] = {};
     for (const id of req.erpItemIds) {
-      const it = this.bench?.items.find((x) => x.erpItemId === id);
+      const it = this.bench.items.find((x) => x.erpItemId === id);
       if (!it) continue;
       items[id] = {
         erpItemId: id,
@@ -96,7 +102,7 @@ export class IntuitConnector implements ErpConnector {
     }
     return {
       at: new Date().toISOString(),
-      live: Boolean(this.bench?.online ?? true),
+      live: this.bench.online,
       items,
       customer: cust
         ? {
@@ -109,9 +115,10 @@ export class IntuitConnector implements ErpConnector {
   }
 
   async dryRun(_ctx: ConnCtx, doc: DraftErpDocument): Promise<ValidationReport> {
+    const { items } = this.bench;
     const errors: ValidationReport['errors'] = [];
     doc.lines.forEach((l, idx) => {
-      const it = this.bench?.items.find((x) => x.erpItemId === l.erpItemId);
+      const it = items.find((x) => x.erpItemId === l.erpItemId);
       if (it && !it.isActive) {
         errors.push({ code: 'ITEM_INACTIVE', message: `Item ${l.erpItemId} inactive`, lineIndex: idx });
       }
@@ -124,14 +131,14 @@ export class IntuitConnector implements ErpConnector {
 
   async findByReference(_ctx: ConnCtx, docType: DocType, reference: string): Promise<ErpDocRef | null> {
     this.recordRead(1);
-    const found = this.bench?.docs.find((d) => d.docType === docType && d.reference === reference);
+    const found = this.bench.docs.find((d) => d.docType === docType && d.reference === reference);
     return found ? { erpExternalId: found.externalId, erpReference: found.reference } : null;
   }
 
   async write(_ctx: ConnCtx, doc: DraftErpDocument, _idempotencyKey: string): Promise<ErpWriteResult> {
     const externalId = `qbo-${doc.docType.toLowerCase()}-${doc.reference}`;
-    this.bench?.docs.push({ docType: doc.docType, reference: doc.reference, externalId, doc });
-    if (this.bench?.simulateTimeoutAfterCommit) {
+    this.bench.docs.push({ docType: doc.docType, reference: doc.reference, externalId, doc });
+    if (this.bench.simulateTimeoutAfterCommit) {
       this.bench.simulateTimeoutAfterCommit = false;
       throw new ErpConnectorError('RETRYABLE', 'INTUIT_TIMEOUT', 'Simulated timeout after Intuit write');
     }

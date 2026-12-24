@@ -86,10 +86,11 @@ export const QtyBreakPayloadSchema = z.object({
     .min(1),
 });
 
-export const PriceLevelPayloadSchema = z.object({
-  level: z.string().min(1),
-  pct: DecimalStringSchema,
-});
+/** What customers on a price level pay: a change from list price ("-10" is 10% less), or a price per base unit. */
+export const PriceLevelPayloadSchema = z.union([
+  z.object({ level: z.string().min(1), pct: DecimalStringSchema }).strict(),
+  z.object({ level: z.string().min(1), unit_price: DecimalStringSchema }).strict(),
+]);
 
 export const RulePayloadByType = {
   FIXED_PRICE: FixedPricePayloadSchema,

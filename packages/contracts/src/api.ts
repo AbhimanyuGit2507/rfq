@@ -66,7 +66,8 @@ export const QuoteLinePatchSchema = z.object({
   rowVersion: z.number().int().positive(),
   qty: DecimalStringSchema.optional(),
   uom: z.string().min(1).optional(),
-  unitPrice: DecimalStringSchema.optional(),
+  /** `null` drops a typed price and goes back to the catalog or ERP price. */
+  unitPrice: DecimalStringSchema.nullable().optional(),
   manualPriceReason: z.string().optional(),
   note: z.string().nullable().optional(),
 });

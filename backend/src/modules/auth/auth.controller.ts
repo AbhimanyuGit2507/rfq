@@ -3,6 +3,7 @@ import { LoginRequestSchema, MfaVerifyRequestSchema, PRODUCT_NAME } from '@cd/co
 import type { Response } from 'express';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { CurrentSession, Public } from './auth.guard.js';
 import type { RequestWithSession } from './auth.guard.js';
@@ -13,13 +14,19 @@ import { setSessionCookie } from './session-cookie.js';
 const MfaConfirmSchema = z.object({
   secretBase32: z.string().min(16),
   code: z.string().length(6),
+  /** Code from the authenticator already in use; required when there is one. */
+  currentCode: z.string().length(6).optional(),
 });
+
+const LinkTokenSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
+const SetPasswordSchema = LinkTokenSchema.extend({ password: z.string().min(10).max(128) });
 
 @Controller('v1/auth')
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly tenancy: TenancyService,
+    private readonly platform: PlatformService,
   ) {}
 
   @Public()
@@ -87,6 +94,20 @@ export class AuthController {
     };
   }
 
+  @Public()
+  @Post('password-link/check')
+  @HttpCode(200)
+  async checkPasswordLink(@Body(new ZodValidationPipe(LinkTokenSchema)) body: z.infer<typeof LinkTokenSchema>) {
+    return this.auth.checkPasswordLink(body.token);
+  }
+
+  @Public()
+  @Post('password-link/use')
+  @HttpCode(200)
+  async usePasswordLink(@Body(new ZodValidationPipe(SetPasswordSchema)) body: z.infer<typeof SetPasswordSchema>) {
+    return this.auth.usePasswordLink(body.token, body.password);
+  }
+
   @Post('logout')
   @HttpCode(200)
   async logout(@Req() req: RequestWithSession, @Res({ passthrough: true }) res: Response) {
@@ -101,8 +122,10 @@ export class AuthController {
     const settings = await this.tenancy.withTenant(session.tenantId, async (tx) => {
       return tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
     });
+    const workspace = await this.platform.getWorkspace(session.tenantId);
     return {
       productName: PRODUCT_NAME,
+      workspace: { name: workspace?.name ?? '', deleteAfter: workspace?.delete_after ?? null },
       csrfToken: session.csrfToken,
       user: {
         id: session.userId,
@@ -136,13 +159,12 @@ export class AuthController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(MfaConfirmSchema)) body: z.infer<typeof MfaConfirmSchema>,
   ) {
-    await this.auth.confirmMfa(
-      session.userId,
-      session.tenantId,
-      session.email,
-      body.secretBase32,
-      body.code,
-    );
+    await this.auth.confirmMfa({
+      userId: session.userId,
+      tenantId: session.tenantId,
+      email: session.email,
+      ...body,
+    });
     return { ok: true };
   }
 }

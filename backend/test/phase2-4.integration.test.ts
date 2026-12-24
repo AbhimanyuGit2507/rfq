@@ -112,6 +112,7 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     process.env.INTERNAL_API_KEY = 'test-internal-api-key-123456';
     process.env.INTAKE_DOMAIN = 'in.test.local';
     process.env.INBOUND_MAIL_WEBHOOK_SECRET = 'test-webhook-secret';
+    process.env.GRAPH_WEBHOOK_CLIENT_STATE = 'test-graph-state';
     process.env.LLM_PRIMARY_PROVIDER = 'mock';
     process.env.LLM_FALLBACK_PROVIDER = 'mock';
     process.env.DISABLE_SINGLETON_GUARD = 'true';
@@ -308,12 +309,13 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
       .send({
         value: [
           {
+            clientState: 'test-graph-state',
             subscriptionId: 'sub-acme-1',
             resourceData: {
               id: 'msg-graph-1',
               from: 'buyer@buyerco.test',
               subject: 'Quote Request Plant 2',
-              body: 'Hi team\nShip To: Plant 2 Dock\n20 ea 1/2-13 x 2 304 SS hex bolt',
+              body: 'Hi team\nShip To: Plant 2 Dock\n20 ea 1/2-13 x 2 304 SS hex bolt\n100 ea 1/2-13 x 2 316 SS hex bolt',
             },
           },
         ],
@@ -359,13 +361,13 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
       .post(`/v1/vendor-quotes/${vqRes.body.id}/apply`)
       .set('Cookie', cookieA)
       .set('X-CSRF-Token', csrfA)
-      .send({ markupPct: '25' })
+      .send({ markupPct: '30' })
       .expect(201);
 
     const postVendorApply = await request(server).get(`/v1/quotes/${quoteId}`).set('Cookie', cookieA).expect(200);
     const appliedLine = postVendorApply.body.version.lines.find((l: { id: string }) => l.id === firstLineId);
     expect(appliedLine.price_source).toBe('VENDOR_QUOTE');
-    expect(Number(appliedLine.margin)).toBeCloseTo(0.2, 4);
+    expect(Number(appliedLine.margin)).toBeCloseTo(0.2308, 4); // above the 22% floor, so no approval is needed
     expect(Number(postVendorApply.body.version.blended_margin)).toBeGreaterThan(0);
     expect(Number(postVendorApply.body.version.blended_margin)).toBeLessThan(0.56);
 
@@ -423,12 +425,13 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
       .send({
         value: [
           {
+            clientState: 'test-graph-state',
             subscriptionId: 'sub-acme-1',
             resourceData: {
               id: 'msg-po-1',
               from: 'buyer@buyerco.test',
               subject: 'Purchase Order PO-9901',
-              body: `Please ship against ${rfqInbox!.quoteNumber}\nShip To: Plant 2 Dock\n10 ea 1/2-13 x 2 304 SS hex bolt`,
+              body: `Please ship against ${rfqInbox!.quoteNumber}\nShip To: Plant 2 Dock\n10 ea 1/2-13 x 2 304 SS hex bolt\n100 ea 1/2-13 x 2 316 SS hex bolt`,
             },
           },
         ],

@@ -4,12 +4,18 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import {
   BILLING_UNIT_LINES,
+  Evidence,
   ExtractedHeader,
   FreightConfig,
+  LiveCommercialSnapshot,
+  MatchDecision,
   MatchResult,
   QuoteVersionStatus,
 } from '@cd/contracts';
 import { classifySubmission } from '@cd/pricing';
+import { Prisma, QuoteLine } from '@prisma/client';
+import { loadDefaultPack } from '@cd/vertical-packs';
+import { Decimal } from 'decimal.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ErpService } from '../erp/erp.service.js';
@@ -17,6 +23,7 @@ import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
 import { LlmService } from '../llm/llm.service.js';
 import { DraftClarificationOutput } from '../llm/llm.types.js';
+import { evidenceFor } from '../matching/match-inputs.js';
 import { MatchingService } from '../matching/matching.service.js';
 import { QuotePricingService, RecomputeLineInput } from '../pricing/quote-pricing.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -32,6 +39,47 @@ const ALLOWED_TRANSITIONS: Record<QuoteVersionStatus, QuoteVersionStatus[]> = {
   sent: ['superseded'],
   superseded: [],
 };
+
+/** A price a person or a vendor set stays put when the quote is repriced; catalog and ERP prices follow their source. */
+function fixedPriceOf(l: {
+  price_source: string;
+  price_source_ref: string | null;
+  unit_price: unknown;
+  unit_cost: unknown;
+  cost_source: string | null;
+}): RecomputeLineInput['fixedPrice'] {
+  if (l.price_source === 'MANUAL' && Number(l.unit_price) > 0) return { source: 'MANUAL', unitPrice: String(l.unit_price) };
+  if (l.price_source === 'VENDOR_QUOTE') {
+    return {
+      source: 'VENDOR_QUOTE',
+      unitPrice: String(l.unit_price),
+      unitCost: l.unit_cost === null ? null : String(l.unit_cost),
+      costSource: l.cost_source,
+      ref: l.price_source_ref,
+    };
+  }
+  return null;
+}
+
+/** A line carried into a new version, with everything it was matched and priced on. */
+function copyLine(line: QuoteLine, versionId: string): Prisma.QuoteLineCreateManyInput {
+  const { id: _id, created_at: _created, updated_at: _updated, ...rest } = line;
+  return {
+    ...rest,
+    version_id: versionId,
+    alternatives: (line.alternatives ?? undefined) as Prisma.InputJsonValue | undefined,
+    match_evidence: (line.match_evidence ?? undefined) as Prisma.InputJsonValue | undefined,
+  };
+}
+
+/** Fastener prices go below a cent, so a unit price is printed in full: 0.0375, but 1.50. */
+export function printUnitPrice(value: { toString(): string } | string): string {
+  const [whole, frac = ''] = new Decimal(value.toString()).toFixed(6).split('.');
+  return `${whole}.${frac.replace(/0+$/, '').padEnd(2, '0')}`;
+}
+
+const escapeHtml = (v: unknown) =>
+  String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 @Injectable()
 export class QuotationsService {
@@ -143,7 +191,9 @@ export class QuotationsService {
           requestedUom: l.uom_raw,
           matchStage: mr?.chosen?.stage ?? null,
           matchConfidence: mr?.confidence ?? 0,
-          hasAttributeConflict: Boolean(mr?.chosen?.conflicts && mr.chosen.conflicts.length > 0),
+          matchDecision: mr?.decision ?? (mr?.chosen ? 'matched' : 'no_match'),
+          matchReason: mr?.reason ?? null,
+          matchEvidence: mr?.chosen?.evidence ?? null,
           sourceVia: src.via ?? 'table',
           alternatives: mr?.alternatives ?? [],
         };
@@ -210,6 +260,7 @@ export class QuotationsService {
           blended_margin: computed.pricedQuote.blendedMargin,
           prices_live: live.live,
           live_snapshot_at: new Date(live.at),
+          live_snapshot: live as object,
         },
       });
 
@@ -243,6 +294,10 @@ export class QuotationsService {
             match_stage: det.input.matchStage,
             match_confidence: det.input.matchConfidence?.toFixed(3) ?? null,
             alternatives: (det.input.alternatives ?? []) as object,
+            match_decision: det.input.matchDecision,
+            match_reason: det.input.matchReason,
+            match_evidence: (det.input.matchEvidence ?? undefined) as object | undefined,
+            source_via: det.input.sourceVia,
             is_freight: det.priced.isFreight,
             note: det.input.note ?? null,
           },
@@ -303,7 +358,6 @@ export class QuotationsService {
         tenantId: params.tenantId,
         quotation,
         version,
-        live: null,
         incrementRowVersion: false,
       });
 
@@ -374,6 +428,16 @@ export class QuotationsService {
     this.events.emitToTenant(params.tenantId, 'rfq.new', { id: params.rfqId });
   }
 
+  /** Reprice and re-check an open version after something outside this service changed its lines. */
+  async repriceInTx(tx: TenantTx, tenantId: string, versionId: string): Promise<void> {
+    const version = await tx.quoteVersion.findUniqueOrThrow({
+      where: { id: versionId },
+      include: { lines: { orderBy: { line_no: 'asc' } } },
+    });
+    const quotation = await tx.quotation.findUniqueOrThrow({ where: { id: version.quotation_id } });
+    await this.recomputeVersionInTx(tx, { tenantId, quotation, version, incrementRowVersion: true });
+  }
+
   private async recomputeVersionInTx(
     tx: TenantTx,
     params: {
@@ -384,6 +448,7 @@ export class QuotationsService {
         row_version: number;
         header: unknown;
         freight: unknown;
+        live_snapshot: unknown;
         lines: Array<{
           id: string;
           line_no: number;
@@ -394,6 +459,13 @@ export class QuotationsService {
           requested_uom: string | null;
           unit_price: unknown;
           price_source: string;
+          price_source_ref: string | null;
+          unit_cost: unknown;
+          cost_source: string | null;
+          match_decision: string | null;
+          match_reason: string | null;
+          match_evidence: unknown;
+          source_via: string | null;
           match_stage: string | null;
           match_confidence: unknown;
           alternatives: unknown;
@@ -401,12 +473,14 @@ export class QuotationsService {
           note: string | null;
         }>;
       };
-      live: Awaited<ReturnType<ErpService['fetchLiveSnapshot']>> | null;
+      /** Fresh ERP prices. When absent, the ones the version was last priced with are used again. */
+      live?: LiveCommercialSnapshot;
       incrementRowVersion: boolean;
     },
   ) {
     const hdr = (params.version.header ?? {}) as { shipTo?: string | null; requestedDate?: string | null };
     const freight = (params.version.freight ?? null) as FreightConfig | null;
+    const live = params.live ?? (params.version.live_snapshot as LiveCommercialSnapshot | null);
 
     const lineInputs: RecomputeLineInput[] = params.version.lines.map((l) => ({
       lineId: l.id,
@@ -416,12 +490,13 @@ export class QuotationsService {
       catalogItemId: l.catalog_item_id,
       requestedQty: l.requested_qty !== null ? String(l.requested_qty) : null,
       requestedUom: l.requested_uom,
-      manualUnitPrice: l.price_source === 'MANUAL' ? String(l.unit_price) : null,
-      priceSourceOverride: l.price_source === 'MANUAL' ? 'MANUAL' : null,
+      fixedPrice: fixedPriceOf(l),
       matchStage: l.match_stage,
       matchConfidence: l.match_confidence !== null ? Number(l.match_confidence) : null,
-      hasAttributeConflict: false,
-      sourceVia: null,
+      matchDecision: l.match_decision as MatchDecision | null,
+      matchReason: l.match_reason,
+      matchEvidence: l.match_evidence as Evidence[] | null,
+      sourceVia: l.source_via as RecomputeLineInput['sourceVia'],
       alternatives: l.alternatives,
       isFreight: l.is_freight,
       note: l.note,
@@ -432,7 +507,7 @@ export class QuotationsService {
       customerId: params.quotation.customer_id,
       header: { shipTo: hdr.shipTo ?? null, requestedDate: hdr.requestedDate ?? null },
       freight,
-      live: params.live,
+      live,
       lines: lineInputs,
     });
 
@@ -485,7 +560,13 @@ export class QuotationsService {
         total: computed.pricedQuote.total,
         blended_margin: computed.pricedQuote.blendedMargin,
         ...(params.incrementRowVersion ? { row_version: params.version.row_version + 1 } : {}),
-        ...(params.live ? { prices_live: params.live.live, live_snapshot_at: new Date(params.live.at) } : {}),
+        prices_live: computed.allPricesLive,
+        ...(params.live
+          ? { live_snapshot: params.live as object, live_snapshot_at: new Date(params.live.at) }
+          : {}),
+        // A rendered PDF shows the numbers from before this change.
+        pdf_key: null,
+        pdf_sha256: null,
         updated_at: new Date(),
       },
     });
@@ -569,7 +650,11 @@ export class QuotationsService {
       freight?: FreightConfig | null;
     };
   }) {
-    const updated = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const live =
+      params.patch.customerId !== undefined
+        ? await this.livePrices(params.tenantId, params.quotationId, { customerId: params.patch.customerId })
+        : undefined;
+    await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const { quotation, version } = await this.loadEditableVersion(
         tx,
         params.tenantId,
@@ -624,13 +709,11 @@ export class QuotationsService {
         tenantId: params.tenantId,
         quotation: { id: quotation.id, customer_id: nextCustomerId },
         version: { ...version, header: hdr, freight: nextFreight, lines: refreshedLines },
-        live: null,
+        live,
         incrementRowVersion: true,
       });
 
-      return true;
     });
-    void updated;
     this.events.emitToTenant(params.tenantId, 'quote.updated', { id: params.quotationId });
     return this.getFullQuote(params.tenantId, params.quotationId);
   }
@@ -643,7 +726,7 @@ export class QuotationsService {
     patch: {
       qty?: string;
       uom?: string;
-      unitPrice?: string;
+      unitPrice?: string | null;
       manualPriceReason?: string;
       note?: string | null;
     };
@@ -663,7 +746,8 @@ export class QuotationsService {
         data: {
           ...(params.patch.qty !== undefined ? { requested_qty: params.patch.qty } : {}),
           ...(params.patch.uom !== undefined ? { requested_uom: params.patch.uom } : {}),
-          ...(params.patch.unitPrice !== undefined
+          ...(params.patch.unitPrice === null ? { price_source: 'CATALOG_BASE' } : {}),
+          ...(typeof params.patch.unitPrice === 'string'
             ? {
                 unit_price: params.patch.unitPrice,
                 price_source: 'MANUAL',
@@ -687,13 +771,55 @@ export class QuotationsService {
         tenantId: params.tenantId,
         quotation,
         version: { ...version, lines: refreshedLines },
-        live: null,
         incrementRowVersion: true,
       });
     });
 
     this.events.emitToTenant(params.tenantId, 'quote.updated', { id: params.quotationId });
     return this.getFullQuote(params.tenantId, params.quotationId);
+  }
+
+  /**
+   * ERP prices for the current version, fetched outside any transaction (§8.2).
+   * `addItemId` tops up the stored prices; a different customer replaces them, since prices are per customer.
+   */
+  private async livePrices(
+    tenantId: string,
+    quotationId: string,
+    change: { addItemId?: string; customerId?: string | null },
+  ): Promise<LiveCommercialSnapshot | undefined> {
+    const pre = await this.tenancy.withTenant(tenantId, async (tx) => {
+      const q = await tx.quotation.findUnique({ where: { id: quotationId } });
+      if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
+      const v = await tx.quoteVersion.findUnique({
+        where: {
+          tenant_id_quotation_id_version: { tenant_id: tenantId, quotation_id: q.id, version: q.current_version },
+        },
+        include: { lines: { select: { catalog_item_id: true } } },
+      });
+      const newCustomer = change.customerId !== undefined && change.customerId !== q.customer_id;
+      const customerId = newCustomer ? change.customerId : q.customer_id;
+      const customer = customerId ? await tx.customer.findUnique({ where: { id: customerId } }) : null;
+      const wanted = newCustomer ? (v?.lines ?? []).map((l) => l.catalog_item_id) : [change.addItemId ?? null];
+      const items = await tx.catalogItem.findMany({
+        where: { id: { in: wanted.filter((id): id is string => Boolean(id)) } },
+        select: { erp_item_id: true },
+      });
+      return {
+        newCustomer,
+        stored: (v?.live_snapshot ?? null) as LiveCommercialSnapshot | null,
+        erpCustomerId: customer?.erp_customer_id ?? null,
+        erpItemIds: items.map((i) => i.erp_item_id),
+      };
+    });
+    const known = pre.newCustomer ? {} : (pre.stored?.items ?? {});
+    const missing = pre.erpItemIds.filter((id) => !known[id]);
+    if (!pre.newCustomer && missing.length === 0) return undefined;
+
+    const fresh = await this.erp.fetchLiveSnapshot(tenantId, pre.erpCustomerId, missing);
+    if (pre.newCustomer) return fresh;
+    if (!fresh.live) return undefined;
+    return { ...fresh, items: { ...known, ...fresh.items }, customer: fresh.customer ?? pre.stored?.customer };
   }
 
   async swapLineItem(params: {
@@ -703,6 +829,7 @@ export class QuotationsService {
     rowVersion: number;
     catalogItemId: string;
   }) {
+    const live = await this.livePrices(params.tenantId, params.quotationId, { addItemId: params.catalogItemId });
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const { quotation, version } = await this.loadEditableVersion(
         tx,
@@ -713,15 +840,31 @@ export class QuotationsService {
       const item = await tx.catalogItem.findUnique({ where: { id: params.catalogItemId } });
       if (!item) throw new AppError('NOT_FOUND', 'Catalog item not found', HttpStatus.NOT_FOUND);
 
+      const target = version.lines.find((l) => l.id === params.lineId);
+      if (!target) throw new AppError('NOT_FOUND', 'Line not found', HttpStatus.NOT_FOUND);
+      const asked = target.rfq_line_id
+        ? await tx.rfqLine.findUnique({ where: { id: target.rfq_line_id } })
+        : null;
+      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
+      const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+      const evidence = evidenceFor((asked?.attributes ?? {}) as Record<string, unknown>, item, pack);
+
       await tx.quoteLine.update({
-        where: { id: params.lineId },
+        where: { id: target.id },
         data: {
           catalog_item_id: item.id,
           match_stage: 'MANUAL',
           match_confidence: '1.000',
+          match_decision: 'matched',
+          match_reason: 'Chosen by a rep',
+          match_evidence: evidence as object,
           price_source: 'CATALOG_BASE',
         },
       });
+      if (version.status === 'draft') {
+        await tx.quoteVersion.update({ where: { id: version.id }, data: { status: 'in_review' } });
+        await tx.quotation.update({ where: { id: quotation.id }, data: { status: 'in_review' } });
+      }
 
       const refreshedLines = await tx.quoteLine.findMany({
         where: { version_id: version.id },
@@ -731,7 +874,7 @@ export class QuotationsService {
         tenantId: params.tenantId,
         quotation,
         version: { ...version, lines: refreshedLines },
-        live: null,
+        live,
         incrementRowVersion: true,
       });
     });
@@ -746,6 +889,9 @@ export class QuotationsService {
     rowVersion: number;
     body: { catalogItemId?: string; rawBuyerText?: string; qty: string; uom: string; unitPrice?: string; note?: string };
   }) {
+    const live = params.body.catalogItemId
+      ? await this.livePrices(params.tenantId, params.quotationId, { addItemId: params.body.catalogItemId })
+      : undefined;
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const { quotation, version } = await this.loadEditableVersion(
         tx,
@@ -771,6 +917,8 @@ export class QuotationsService {
           extended_price: '0.00',
           match_stage: params.body.catalogItemId ? 'MANUAL' : null,
           match_confidence: params.body.catalogItemId ? '1.000' : '0.000',
+          match_decision: params.body.catalogItemId ? 'matched' : 'no_match',
+          match_reason: params.body.catalogItemId ? 'Added by a rep' : null,
           note: params.body.note ?? null,
         },
       });
@@ -782,7 +930,7 @@ export class QuotationsService {
         tenantId: params.tenantId,
         quotation,
         version: { ...version, lines: refreshedLines },
-        live: null,
+        live,
         incrementRowVersion: true,
       });
     });
@@ -808,7 +956,6 @@ export class QuotationsService {
         tenantId: params.tenantId,
         quotation,
         version: { ...version, lines: refreshedLines },
-        live: null,
         incrementRowVersion: true,
       });
     });
@@ -854,32 +1001,12 @@ export class QuotationsService {
       });
 
       if (nextStatus === 'approved') {
-        const draftRun = quotation.rfq_id
-          ? await tx.stageRun.findFirst({
-              where: { rfq_id: quotation.rfq_id, stage: 'match.lines', status: 'ok' },
-            })
-          : null;
-        const matchList = (draftRun?.output ?? []) as unknown as MatchResult[];
-        const rfqLines = quotation.rfq_id
-          ? await tx.rfqLine.findMany({ where: { rfq_id: quotation.rfq_id } })
-          : [];
-        const rfqLineById = new Map(rfqLines.map((rl) => [rl.id, rl]));
-
         await this.matching.recordApprovalLearning(tx, {
           tenantId: params.tenantId,
           customerId: quotation.customer_id,
           userId: params.userId,
-          lines: version.lines.map((ql) => {
-            const mr = matchList.find((m) => m.lineNo === ql.line_no);
-            const rl = ql.rfq_line_id ? rfqLineById.get(ql.rfq_line_id) : undefined;
-            return {
-              rawBuyerText: ql.raw_buyer_text,
-              finalCatalogItemId: ql.catalog_item_id,
-              matchStage: ql.match_stage,
-              draftCatalogItemId: mr?.chosen?.catalogItemId ?? null,
-              partNumberRaw: rl?.part_number_raw ?? null,
-            };
-          }),
+          rfqId: quotation.rfq_id,
+          lines: version.lines,
         });
       }
 
@@ -943,12 +1070,8 @@ export class QuotationsService {
           tenantId: params.tenantId,
           customerId: q.customer_id,
           userId: params.userId,
-          lines: v.lines.map((ql) => ({
-            rawBuyerText: ql.raw_buyer_text,
-            finalCatalogItemId: ql.catalog_item_id,
-            matchStage: ql.match_stage,
-            draftCatalogItemId: ql.catalog_item_id,
-          })),
+          rfqId: q.rfq_id,
+          lines: v.lines,
         });
         await this.audit.log(tx, {
           tenantId: params.tenantId,
@@ -983,44 +1106,10 @@ export class QuotationsService {
             blended_margin: v.blended_margin,
             prices_live: v.prices_live,
             live_snapshot_at: v.live_snapshot_at,
+            live_snapshot: (v.live_snapshot ?? undefined) as object | undefined,
           },
         });
-        for (const line of v.lines) {
-          await tx.quoteLine.create({
-            data: {
-              tenant_id: params.tenantId,
-              version_id: newVerId,
-              line_no: line.line_no,
-              rfq_line_id: line.rfq_line_id,
-              raw_buyer_text: line.raw_buyer_text,
-              catalog_item_id: line.catalog_item_id,
-              sku_snapshot: line.sku_snapshot,
-              mpn_snapshot: line.mpn_snapshot,
-              description_snapshot: line.description_snapshot,
-              requested_qty: line.requested_qty,
-              requested_uom: line.requested_uom,
-              qty: line.qty,
-              uom: line.uom,
-              conversion_factor: line.conversion_factor,
-              base_qty: line.base_qty,
-              unit_price: line.unit_price,
-              price_source: line.price_source,
-              price_source_ref: line.price_source_ref,
-              price_explanation: line.price_explanation,
-              unit_cost: line.unit_cost,
-              cost_source: line.cost_source,
-              extended_price: line.extended_price,
-              margin: line.margin,
-              lead_time_days: line.lead_time_days,
-              stock_available: line.stock_available,
-              match_stage: line.match_stage,
-              match_confidence: line.match_confidence,
-              alternatives: line.alternatives as object,
-              is_freight: line.is_freight,
-              note: line.note,
-            },
-          });
-        }
+        await tx.quoteLine.createMany({ data: v.lines.map((line) => copyLine(line, newVerId)) });
         await tx.quotation.update({
           where: { id: q.id },
           data: { current_version: newVerNum, status: 'in_review' },
@@ -1078,42 +1167,12 @@ export class QuotationsService {
           freight_amount: v.freight_amount,
           total: v.total,
           blended_margin: v.blended_margin,
+          prices_live: v.prices_live,
+          live_snapshot_at: v.live_snapshot_at,
+          live_snapshot: (v.live_snapshot ?? undefined) as object | undefined,
         },
       });
-      for (const line of v.lines) {
-        await tx.quoteLine.create({
-          data: {
-            tenant_id: tenantId,
-            version_id: newVerId,
-            line_no: line.line_no,
-            rfq_line_id: line.rfq_line_id,
-            raw_buyer_text: line.raw_buyer_text,
-            catalog_item_id: line.catalog_item_id,
-            sku_snapshot: line.sku_snapshot,
-            mpn_snapshot: line.mpn_snapshot,
-            description_snapshot: line.description_snapshot,
-            requested_qty: line.requested_qty,
-            requested_uom: line.requested_uom,
-            qty: line.qty,
-            uom: line.uom,
-            conversion_factor: line.conversion_factor,
-            base_qty: line.base_qty,
-            unit_price: line.unit_price,
-            price_source: line.price_source,
-            price_source_ref: line.price_source_ref,
-            price_explanation: line.price_explanation,
-            unit_cost: line.unit_cost,
-            cost_source: line.cost_source,
-            extended_price: line.extended_price,
-            margin: line.margin,
-            match_stage: line.match_stage,
-            match_confidence: line.match_confidence,
-            alternatives: line.alternatives as object,
-            is_freight: line.is_freight,
-            note: line.note,
-          },
-        });
-      }
+      await tx.quoteLine.createMany({ data: v.lines.map((line) => copyLine(line, newVerId)) });
       await tx.quotation.update({ where: { id: q.id }, data: { current_version: nextVer, status: 'draft' } });
       await this.audit.log(tx, {
         tenantId,
@@ -1215,8 +1274,10 @@ export class QuotationsService {
       return { q, v, settings, tenantName: tenantRow[0]?.name ?? 'Distributor' };
     });
 
-    const pdfKey = `quotes/${tenantId}/${data.q.id}/v${data.v.version}.pdf`;
-    if (data.v.frozen_at && data.v.pdf_key) {
+    // Only an approved quote has a final PDF. Anything earlier is a marked draft that is never reused.
+    const isFinal = Boolean(data.v.approved_at);
+    const pdfKey = `quotes/${tenantId}/${data.q.id}/v${data.v.version}${isFinal ? '' : '-draft'}.pdf`;
+    if (isFinal && data.v.pdf_key) {
       const url = await this.storage.getPresignedGetUrl(data.v.pdf_key, 900);
       return { url, pdfKey: data.v.pdf_key, sha256: data.v.pdf_sha256 };
     }
@@ -1234,6 +1295,7 @@ export class QuotationsService {
         accentColor: branding.accentColor ?? '#2563eb',
         footerNote: branding.footerNote ?? 'Thank you for your business.',
         termsText: branding.termsText ?? '',
+        draft: !isFinal,
         quoteNumber: data.q.quote_number,
         version: data.v.version,
         quoteDate: data.v.created_at.toISOString().slice(0, 10),
@@ -1251,7 +1313,7 @@ export class QuotationsService {
           description: l.description_snapshot ?? l.raw_buyer_text ?? '',
           qty: Number(l.qty).toString(),
           uom: l.uom,
-          unit_price: Number(l.unit_price).toFixed(2),
+          unit_price: printUnitPrice(l.unit_price),
           extended_price: Number(l.extended_price).toFixed(2),
           note: l.note,
         })),
@@ -1263,16 +1325,18 @@ export class QuotationsService {
       },
     });
 
-    await this.tenancy.withTenant(tenantId, async (tx) => {
-      await tx.quoteVersion.update({
-        where: { id: data.v.id },
-        data: {
-          pdf_key: pdfKey,
-          pdf_sha256: rendered.sha256,
-          pdf_template_ver: rendered.templateVersion,
-        },
+    if (isFinal) {
+      await this.tenancy.withTenant(tenantId, async (tx) => {
+        await tx.quoteVersion.update({
+          where: { id: data.v.id },
+          data: {
+            pdf_key: pdfKey,
+            pdf_sha256: rendered.sha256,
+            pdf_template_ver: rendered.templateVersion,
+          },
+        });
       });
-    });
+    }
 
     const url = await this.storage.getPresignedGetUrl(pdfKey, 900);
     return { url, pdfKey, sha256: rendered.sha256, pages: rendered.pages };
@@ -1295,9 +1359,13 @@ export class QuotationsService {
       'Let us know if you have any questions or would like to proceed.',
     ].join('\n');
 
-    const html = `<p>Hi ${hdr.contactName || 'there'},</p><p>Please find attached Quote <strong>${quotation.quote_number}</strong> (v${version.version}) for ${lineCount} line(s), totaling <strong>$${Number(version.total ?? 0).toFixed(2)}</strong> (valid until ${hdr.validUntil ?? 'TBD'}).</p>${
-      notes.length > 0 ? `<p>Please note:</p><ul>${notes.map((n) => `<li>${n}</li>`).join('')}</ul>` : ''
-    }<p>Let us know if you have any questions or would like to proceed.</p>`;
+    const total = `$${Number(version.total ?? 0).toFixed(2)}`;
+    const html = [
+      `<p>Hi ${escapeHtml(hdr.contactName || 'there')},</p>`,
+      `<p>Please find attached Quote <strong>${escapeHtml(quotation.quote_number)}</strong> (v${version.version}) for ${lineCount} line(s), totaling <strong>${total}</strong> (valid until ${escapeHtml(hdr.validUntil ?? 'TBD')}).</p>`,
+      ...(notes.length > 0 ? [`<p>Please note:</p><ul>${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>`] : []),
+      '<p>Let us know if you have any questions or would like to proceed.</p>',
+    ].join('');
 
     return { text, html, subject: `Re: Quote ${quotation.quote_number}` };
   }

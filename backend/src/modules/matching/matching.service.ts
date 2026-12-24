@@ -1,45 +1,47 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { MatchCandidate, MatchResult } from '@cd/contracts';
+import { Evidence, MatchCandidate, MatchResult } from '@cd/contracts';
 import { loadDefaultPack, LoadedVerticalPack } from '@cd/vertical-packs';
 import { CatalogSearchRow, CatalogService } from '../catalog/catalog.service.js';
-import { normAliasText, normId } from '../catalog/normalise.js';
+import { normId } from '../catalog/normalise.js';
 import { RerankOutput } from '../llm/llm.types.js';
 import { LlmService } from '../llm/llm.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { decideFromSearch, decideKnown, Decision, DecisionCandidate, hasConflict } from './decision.js';
+import { aliasKey, evidenceFor } from './match-inputs.js';
 
-function checkAttributeConflicts(
-  requestedAttrs: Record<string, unknown>,
-  itemSpecs: Record<string, unknown>,
+type ExactItem = {
+  id: string;
+  sku: string;
+  name: string;
+  description: string | null;
+  specs: unknown;
+  specs_overrides: unknown;
+};
+
+function toCandidate(
+  item: ExactItem,
+  requested: Record<string, unknown>,
   pack: LoadedVerticalPack,
-): Array<{ attribute: string; requested: string; item: string; reliability: string }> {
-  const conflicts: Array<{ attribute: string; requested: string; item: string; reliability: string }> = [];
-  for (const attr of pack.spec.attributes) {
-    const reqVal = requestedAttrs[attr.key];
-    const itemVal = itemSpecs[attr.key];
-    if (reqVal === undefined || reqVal === null || itemVal === undefined || itemVal === null) continue;
-    if (attr.type === 'length' && typeof reqVal === 'number' && typeof itemVal === 'number') {
-      const tol = Number(attr.tolerance) || 0.001;
-      if (Math.abs(reqVal - itemVal) > tol) {
-        conflicts.push({
-          attribute: attr.key,
-          requested: String(reqVal),
-          item: String(itemVal),
-          reliability: attr.reliability,
-        });
-      }
-    } else if (String(reqVal).toLowerCase() !== String(itemVal).toLowerCase()) {
-      conflicts.push({
-        attribute: attr.key,
-        requested: String(reqVal),
-        item: String(itemVal),
-        reliability: attr.reliability,
-      });
-    }
-  }
-  return conflicts;
+  stage: MatchCandidate['stage'],
+  score = 1,
+  tier?: number,
+): DecisionCandidate {
+  const evidence = evidenceFor(requested, item, pack);
+  return {
+    catalogItemId: item.id,
+    score,
+    stage,
+    ...(tier !== undefined ? { tier } : {}),
+    sku: item.sku,
+    name: item.name,
+    evidence,
+    conflicts: evidence
+      .filter((e) => e.state === 'conflict')
+      .map((e) => ({ attribute: e.attribute, requested: e.requested ?? '', item: e.item ?? '' })),
+  };
 }
 
 @Injectable()
@@ -75,146 +77,102 @@ export class MatchingService {
     const pack = loadDefaultPack(packId);
     const startedAt = new Date();
 
-    const intermediate: Array<{
+    type Pending = {
       lineNo: number;
       rawText: string;
       attrs: Record<string, unknown>;
-      resolved: MatchResult | null;
-      candidates: Array<CatalogSearchRow & { conflicts: Array<{ attribute: string; requested: string; item: string; reliability: string }> }>;
-      tierUsed: number;
-    }> = [];
+      decided: Decision | null;
+      candidates: DecisionCandidate[];
+      rows: CatalogSearchRow[];
+      tierUsed: number | null;
+      unknownPartNumber: string | null;
+    };
+    const pending: Pending[] = [];
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (const line of rfq.lines) {
         const attrs = (line.attributes ?? {}) as Record<string, unknown>;
         const pnRaw = line.part_number_raw?.trim() ?? '';
-        const aliasNorm = normAliasText(line.description_raw || line.raw_text, pack.spec.noise_words);
+        const entry: Pending = {
+          lineNo: line.line_no,
+          rawText: line.raw_text,
+          attrs,
+          decided: null,
+          candidates: [],
+          rows: [],
+          tierUsed: null,
+          unknownPartNumber: null,
+        };
+        pending.push(entry);
 
-        // Stage 1: Exact identifier (customer_part_numbers, sku_norm, mpn_norm, upc)
-        let exactItems: Array<{ id: string; specs: unknown; specs_overrides: unknown }> = [];
+        // Stage 1: the buyer named an item (their own part number, our SKU, the maker's number, a UPC)
+        const exact: DecisionCandidate[] = [];
         if (pnRaw) {
           const pnNorm = normId(pnRaw);
-          if (rfq.customer_id) {
-            const cpn = await tx.customerPartNumber.findFirst({
-              where: { customer_id: rfq.customer_id, part_number_norm: pnNorm },
-              include: { catalog_item: true },
-            });
-            if (cpn && cpn.catalog_item.is_active) {
-              exactItems = [cpn.catalog_item];
-            }
+          const cpn = rfq.customer_id
+            ? await tx.customerPartNumber.findFirst({
+                where: { customer_id: rfq.customer_id, part_number_norm: pnNorm },
+                include: { catalog_item: true },
+              })
+            : null;
+          const items = cpn?.catalog_item.is_active
+            ? [cpn.catalog_item]
+            : await tx.catalogItem.findMany({
+                where: { is_active: true, OR: [{ sku_norm: pnNorm }, { mpn_norm: pnNorm }, { upc: pnRaw }] },
+                take: 5,
+              });
+          exact.push(...items.map((i) => toCandidate(i, attrs, pack, 'EXACT')));
+          if (exact.length === 1) {
+            entry.decided = decideKnown(exact[0]!, 0.99, `Part number ${pnRaw} matches ${exact[0]!.sku}`);
+            continue;
           }
-          if (exactItems.length === 0) {
-            exactItems = await tx.catalogItem.findMany({
-              where: {
-                is_active: true,
-                OR: [{ sku_norm: pnNorm }, { mpn_norm: pnNorm }, { upc: pnRaw }],
-              },
-              take: 5,
-            });
+          if (exact.length > 1) {
+            entry.decided = {
+              decision: 'needs_choice',
+              chosen: null,
+              alternatives: exact,
+              confidence: 0.5,
+              reason: `Part number ${pnRaw} belongs to ${exact.length} items`,
+            };
+            continue;
           }
+          entry.unknownPartNumber = pnRaw;
         }
 
-        if (exactItems.length === 1) {
-          const item = exactItems[0]!;
-          const mergedSpecs = {
-            ...((item.specs as Record<string, unknown>) ?? {}),
-            ...((item.specs_overrides as Record<string, unknown>) ?? {}),
-          };
-          const conflicts = checkAttributeConflicts(attrs, mergedSpecs, pack);
-          const hardConflict = conflicts.some((c) => c.reliability === 'high');
-          if (!hardConflict) {
-            intermediate.push({
-              lineNo: line.line_no,
-              rawText: line.raw_text,
-              attrs,
-              resolved: {
-                lineNo: line.line_no,
-                chosen: {
-                  catalogItemId: item.id,
-                  score: 1,
-                  stage: 'EXACT',
-                  conflicts: conflicts.map(({ attribute, requested, item: it }) => ({
-                    attribute,
-                    requested,
-                    item: it,
-                  })),
-                },
-                alternatives: [],
-                confidence: conflicts.length > 0 ? 0.5 : 0.99,
-                relaxedTier: null,
-              },
-              candidates: [],
-              tierUsed: 0,
-            });
+        // Stage 2: wording a rep confirmed before, for this customer first, then for everyone
+        const key = aliasKey(line, pack);
+        const include = { catalog_item: true } as const;
+        const own = rfq.customer_id
+          ? await tx.skuAlias.findFirst({
+              where: { customer_id: rfq.customer_id, raw_text_norm: key, status: 'active' },
+              include,
+            })
+          : null;
+        const alias =
+          own ??
+          (await tx.skuAlias.findFirst({ where: { customer_id: null, raw_text_norm: key, status: 'active' }, include }));
+        if (alias?.catalog_item.is_active) {
+          const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT');
+          const neverConfirmed = alias.source === 'HISTORICAL_PDF' && alias.confirmations === 0;
+          if (neverConfirmed) {
+            entry.decided = {
+              decision: 'needs_choice',
+              chosen: null,
+              alternatives: [candidate],
+              confidence: 0.5,
+              reason: 'Same wording as a past quote, not confirmed by a rep yet',
+            };
+            continue;
+          }
+          if (own || alias.confirmations >= 2 || alias.verified_by !== null) {
+            entry.decided = own
+              ? decideKnown(candidate, 0.97, 'This customer used the same wording before')
+              : decideKnown(candidate, 0.93, 'Other customers used the same wording for this item');
             continue;
           }
         }
 
-        // Stage 2: Alias memory (customer first, then tenant-wide)
-        let aliasMatch = rfq.customer_id
-          ? await tx.skuAlias.findFirst({
-              where: { customer_id: rfq.customer_id, raw_text_norm: aliasNorm, status: 'active' },
-              include: { catalog_item: true },
-            })
-          : null;
-        let aliasStage: 'ALIAS_CUSTOMER' | 'ALIAS_TENANT' = 'ALIAS_CUSTOMER';
-
-        if (!aliasMatch) {
-          aliasMatch = await tx.skuAlias.findFirst({
-            where: { customer_id: null, raw_text_norm: aliasNorm, status: 'active' },
-            include: { catalog_item: true },
-          });
-          aliasStage = 'ALIAS_TENANT';
-        }
-
-        if (aliasMatch && aliasMatch.catalog_item.is_active) {
-          const verified =
-            aliasStage === 'ALIAS_CUSTOMER' ||
-            aliasMatch.confirmations >= 2 ||
-            aliasMatch.verified_by !== null;
-          if (verified || aliasMatch.source === 'HISTORICAL_PDF') {
-            const mergedSpecs = {
-              ...((aliasMatch.catalog_item.specs as Record<string, unknown>) ?? {}),
-              ...((aliasMatch.catalog_item.specs_overrides as Record<string, unknown>) ?? {}),
-            };
-            const conflicts = checkAttributeConflicts(attrs, mergedSpecs, pack);
-            const hardConflict = conflicts.some((c) => c.reliability === 'high');
-            if (!hardConflict) {
-              const conf =
-                aliasMatch.source === 'HISTORICAL_PDF' && aliasMatch.confirmations === 0
-                  ? 0.85
-                  : aliasStage === 'ALIAS_CUSTOMER'
-                    ? 0.97
-                    : 0.93;
-              intermediate.push({
-                lineNo: line.line_no,
-                rawText: line.raw_text,
-                attrs,
-                resolved: {
-                  lineNo: line.line_no,
-                  chosen: {
-                    catalogItemId: aliasMatch.catalog_item_id,
-                    score: 1,
-                    stage: aliasStage,
-                    conflicts: conflicts.map(({ attribute, requested, item: it }) => ({
-                      attribute,
-                      requested,
-                      item: it,
-                    })),
-                  },
-                  alternatives: [],
-                  confidence: conflicts.length > 0 ? 0.5 : conf,
-                  relaxedTier: null,
-                },
-                candidates: [],
-                tierUsed: 0,
-              });
-              continue;
-            }
-          }
-        }
-
-        // Stage 3: Tiered retrieval
+        // Stage 3: search
         const cleaned = pack.cleanQueryText(line.description_raw || line.raw_text);
         const { candidates, tierUsed } = await this.catalog.tieredRetrievalInTx(tx, {
           tenantId: params.tenantId,
@@ -223,137 +181,63 @@ export class MatchingService {
           packId,
           limit: 25,
         });
-
-        // Candidate post-processing (§14.3): penalize hard conflicts
-        const postProcessed = candidates
-          .map((c) => {
-            const mergedSpecs = { ...(c.specs ?? {}), ...(c.specs_overrides ?? {}) };
-            const conflicts = checkAttributeConflicts(attrs, mergedSpecs, pack);
-            return { ...c, conflicts };
-          })
-          .sort((a, b) => {
-            const aHard = a.conflicts.filter((c) => c.reliability === 'high').length;
-            const bHard = b.conflicts.filter((c) => c.reliability === 'high').length;
-            if (aHard !== bHard) return aHard - bHard;
-            return b.rrf - a.rrf;
-          });
-
-        intermediate.push({
-          lineNo: line.line_no,
-          rawText: line.raw_text,
-          attrs,
-          resolved: null,
-          candidates: postProcessed,
-          tierUsed,
-        });
+        entry.rows = candidates;
+        entry.tierUsed = tierUsed;
+        entry.candidates = candidates
+          .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed))
+          .sort((a, b) => a.conflicts.length - b.conflicts.length || b.score - a.score);
       }
     });
 
-    // Stage 4: Batched rerank for unresolved lines (≤ 10 lines/call, §14.4)
-    const unresolved = intermediate.filter((x) => x.resolved === null && x.candidates.length > 0);
-    const rerankMap = new Map<number, { orderedIds: string[]; conflicts: Array<{ idShort: string; attribute: string; requested: string; item: string }> }>();
-
-    for (let i = 0; i < unresolved.length; i += 10) {
-      const batch = unresolved.slice(i, i + 10);
-      const idMaps = new Map<number, Map<string, string>>();
-      const promptLines = batch.map((u) => {
-        const shortToUuid = new Map<string, string>();
-        const cands = u.candidates.slice(0, 25).map((c, idx) => {
-          const idShort = `c${idx + 1}`;
-          shortToUuid.set(idShort, c.id);
-          return { idShort, sku: c.sku, name: c.name, specs: c.specs };
-        });
-        idMaps.set(u.lineNo, shortToUuid);
-        return { lineNo: u.lineNo, rawText: u.rawText, attributes: u.attrs, candidates: cands };
-      });
-
+    // Stage 4: the model orders what search found and may raise doubts (≤ 10 lines/call, §14.4).
+    // It cannot select an item: a match is always decided by decideFromSearch.
+    const toReview = pending.filter((p) => !p.decided && p.candidates.length > 0);
+    for (let i = 0; i < toReview.length; i += 10) {
+      const batch = toReview.slice(i, i + 10);
       try {
         const { output } = await this.llm.run<RerankOutput>(
           'rerank',
-          { lines: promptLines },
+          {
+            lines: batch.map((p) => ({
+              lineNo: p.lineNo,
+              rawText: p.rawText,
+              attributes: p.attrs,
+              candidates: p.candidates.map((c, idx) => ({
+                idShort: `c${idx + 1}`,
+                sku: c.sku ?? '',
+                name: c.name ?? '',
+                specs: p.rows.find((r) => r.id === c.catalogItemId)?.specs ?? {},
+              })),
+            })),
+          },
           { tenantId: params.tenantId, rfqId: params.rfqId },
         );
         for (const r of output.results) {
-          const shortMap = idMaps.get(r.lineNo);
-          if (!shortMap) continue;
-          const validUuids = r.orderedIds
-            .map((sid) => shortMap.get(sid))
-            .filter((uid): uid is string => Boolean(uid));
-          if (validUuids.length > 0) {
-            rerankMap.set(r.lineNo, { orderedIds: validUuids, conflicts: r.conflicts });
-          }
+          const p = batch.find((x) => x.lineNo === r.lineNo);
+          if (!p) continue;
+          const byShort = new Map(p.candidates.map((c, idx) => [`c${idx + 1}`, c]));
+          const ranked = r.orderedIds.map((id) => byShort.get(id)).filter((c): c is DecisionCandidate => Boolean(c));
+          const doubted = new Set(
+            r.conflicts.map((c) => byShort.get(c.idShort)?.catalogItemId).filter((id): id is string => Boolean(id)),
+          );
+          const rest = p.candidates.filter((c) => !ranked.includes(c));
+          p.decided = decideFromSearch([...new Set(ranked), ...rest], doubted);
         }
       } catch {
-        // Deterministic fallback handled below (§14.4)
+        // The decision below needs no model; only the order of suggestions is lost.
       }
     }
 
-    const finalResults: MatchResult[] = intermediate.map((entry) => {
-      if (entry.resolved) return entry.resolved;
-      if (entry.candidates.length === 0) {
-        return {
-          lineNo: entry.lineNo,
-          chosen: null,
-          alternatives: [],
-          confidence: 0,
-          relaxedTier: entry.tierUsed,
-        };
-      }
-
-      const reranked = rerankMap.get(entry.lineNo);
-      const byId = new Map(entry.candidates.map((c) => [c.id, c]));
-      let ordered: typeof entry.candidates;
-      let usedFallback = false;
-
-      if (reranked && reranked.orderedIds.length > 0) {
-        ordered = reranked.orderedIds
-          .map((id) => byId.get(id))
-          .filter((c): c is NonNullable<typeof c> => Boolean(c));
-        for (const c of entry.candidates) {
-          if (!ordered.some((o) => o.id === c.id)) ordered.push(c);
-        }
-      } else {
-        ordered = entry.candidates;
-        usedFallback = true;
-      }
-
-      const toCandidate = (c: (typeof entry.candidates)[number]): MatchCandidate => ({
-        catalogItemId: c.id,
-        score: c.rrf,
-        stage: 'RETRIEVAL',
-        tier: c.tier ?? entry.tierUsed,
-        conflicts: c.conflicts.map(({ attribute, requested, item }) => ({
-          attribute,
-          requested,
-          item,
-        })),
-      });
-
-      const top = ordered[0]!;
-      const second = ordered[1];
-      const hasHighConflict = top.conflicts.some((c) => c.reliability === 'high');
-      const rrfGap = second ? top.rrf - second.rrf : top.rrf;
-
-      // Code-computed confidence (§14.5)
-      let confidence = 0.72;
-      if (hasHighConflict) {
-        confidence = 0.45;
-      } else if (usedFallback) {
-        confidence = Math.min(0.7, 0.55 + Math.min(0.15, rrfGap * 10));
-      } else if (top.conflicts.length === 0 && entry.tierUsed === 1 && rrfGap > 0.005) {
-        confidence = 0.89;
-      } else if (top.conflicts.length === 0) {
-        confidence = 0.82;
-      } else {
-        confidence = 0.65;
-      }
-
+    const finalResults: MatchResult[] = pending.map((p) => {
+      const d = p.decided ?? decideFromSearch(p.candidates);
       return {
-        lineNo: entry.lineNo,
-        chosen: toCandidate(top),
-        alternatives: ordered.slice(1, 4).map(toCandidate),
-        confidence: Number(confidence.toFixed(3)),
-        relaxedTier: entry.tierUsed > 1 ? entry.tierUsed : null,
+        lineNo: p.lineNo,
+        chosen: d.chosen,
+        alternatives: d.alternatives,
+        confidence: d.confidence,
+        relaxedTier: p.tierUsed !== null && p.tierUsed > 1 ? p.tierUsed : null,
+        decision: d.decision,
+        reason: p.unknownPartNumber ? `Part number ${p.unknownPartNumber} is not in the catalog. ${d.reason}` : d.reason,
       };
     });
 
@@ -393,94 +277,87 @@ export class MatchingService {
     return finalResults;
   }
 
-  /** Learning on quote approval (§14.6). Called inside transaction on approval. */
+  /**
+   * Learning on quote approval (§14.6). Called inside the approval transaction.
+   * Remembers the buyer's wording and part number for the item the rep ended up with.
+   */
   async recordApprovalLearning(
     tx: TenantTx,
     params: {
       tenantId: string;
       customerId: string | null;
       userId: string;
+      rfqId: string | null;
       lines: Array<{
-        rawBuyerText: string | null;
-        finalCatalogItemId: string | null;
-        matchStage: string | null;
-        draftCatalogItemId: string | null;
-        partNumberRaw?: string | null;
+        rfq_line_id: string | null;
+        catalog_item_id: string | null;
+        match_evidence: unknown;
       }>;
     },
   ): Promise<void> {
-    const pack = loadDefaultPack('fasteners');
+    if (!params.customerId || !params.rfqId) return;
+    const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
+    const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+    const rfqLines = new Map(
+      (await tx.rfqLine.findMany({ where: { rfq_id: params.rfqId } })).map((l) => [l.id, l]),
+    );
+    const matchRun = await tx.stageRun.findFirst({
+      where: { rfq_id: params.rfqId, stage: 'match.lines', status: 'ok' },
+      orderBy: { attempt: 'desc' },
+    });
+    const drafted = new Map(
+      ((matchRun?.output ?? []) as unknown as MatchResult[]).map((m) => [m.lineNo, m.chosen?.catalogItemId ?? null]),
+    );
 
     for (const line of params.lines) {
-      if (!line.finalCatalogItemId || !line.rawBuyerText) continue;
-      const rawNorm = normAliasText(line.rawBuyerText, pack.spec.noise_words);
-      if (!rawNorm) continue;
+      const asked = line.rfq_line_id ? rfqLines.get(line.rfq_line_id) : undefined;
+      const itemId = line.catalog_item_id;
+      if (!asked || !itemId) continue;
+      // An approved substitution is a one-off. Remembering it would turn it into the default.
+      if (hasConflict(line.match_evidence as Evidence[] | null)) continue;
 
-      const wasCorrected =
-        line.draftCatalogItemId !== null && line.draftCatalogItemId !== line.finalCatalogItemId;
-
-      if (params.customerId) {
-        if (wasCorrected) {
-          const existing = await tx.skuAlias.findFirst({
-            where: { customer_id: params.customerId, raw_text_norm: rawNorm },
-          });
-          if (existing && existing.catalog_item_id !== line.finalCatalogItemId) {
-            await tx.skuAlias.update({
-              where: { id: existing.id },
-              data: { status: 'retired' },
-            });
-          }
-          await tx.$executeRaw`
-            INSERT INTO public.sku_aliases
-              (tenant_id, customer_id, raw_text_norm, catalog_item_id, source, confidence, confirmations, verified_by, status, last_used_at)
-            VALUES
-              (${params.tenantId}::uuid, ${params.customerId}::uuid, ${rawNorm}, ${line.finalCatalogItemId}::uuid, 'REP_CORRECTION', 0.970, 1, ${params.userId}::uuid, 'active', now())
-            ON CONFLICT (tenant_id, customer_id, raw_text_norm)
-            DO UPDATE SET
-              catalog_item_id = EXCLUDED.catalog_item_id,
-              source = 'REP_CORRECTION',
-              confidence = 0.970,
-              confirmations = public.sku_aliases.confirmations + 1,
-              verified_by = EXCLUDED.verified_by,
-              status = 'active',
-              last_used_at = now(),
-              updated_at = now()
-          `;
-        } else if (line.matchStage === 'RETRIEVAL' || line.matchStage === 'ALIAS_CUSTOMER' || line.matchStage === 'ALIAS_TENANT') {
-          await tx.$executeRaw`
-            INSERT INTO public.sku_aliases
-              (tenant_id, customer_id, raw_text_norm, catalog_item_id, source, confidence, confirmations, usage_count, verified_by, status, last_used_at)
-            VALUES
-              (${params.tenantId}::uuid, ${params.customerId}::uuid, ${rawNorm}, ${line.finalCatalogItemId}::uuid, 'REP_ACCEPT', 0.950, 1, 1, ${params.userId}::uuid, 'active', now())
-            ON CONFLICT (tenant_id, customer_id, raw_text_norm)
-            DO UPDATE SET
-              confirmations = public.sku_aliases.confirmations + 1,
-              usage_count = public.sku_aliases.usage_count + 1,
-              last_used_at = now(),
-              updated_at = now()
-          `;
-        }
-
-        // Record customer part number for future Stage 1 exact lookup
-        if (line.partNumberRaw) {
-          const pnNorm = normId(line.partNumberRaw);
-          if (pnNorm) {
-            await tx.$executeRaw`
-              INSERT INTO public.customer_part_numbers
-                (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id)
-              VALUES
-                (${params.tenantId}::uuid, ${params.customerId}::uuid, ${pnNorm}, ${line.partNumberRaw}, ${line.finalCatalogItemId}::uuid)
-              ON CONFLICT (tenant_id, customer_id, part_number_norm) DO NOTHING
-            `;
-          }
-        }
+      const rawNorm = aliasKey(asked, pack);
+      const pickedByRep = drafted.get(asked.line_no) !== itemId;
+      if (rawNorm) {
+        await tx.$executeRaw`
+          INSERT INTO public.sku_aliases
+            (tenant_id, customer_id, raw_text_norm, catalog_item_id, source, confidence, confirmations, usage_count, verified_by, status, last_used_at)
+          VALUES
+            (${params.tenantId}::uuid, ${params.customerId}::uuid, ${rawNorm}, ${itemId}::uuid,
+             ${pickedByRep ? 'REP_CORRECTION' : 'REP_ACCEPT'}, ${pickedByRep ? 0.97 : 0.95}, 1, 1, ${params.userId}::uuid, 'active', now())
+          ON CONFLICT (tenant_id, customer_id, raw_text_norm)
+          DO UPDATE SET
+            confirmations = CASE WHEN public.sku_aliases.catalog_item_id = EXCLUDED.catalog_item_id
+                                 THEN public.sku_aliases.confirmations + 1 ELSE 1 END,
+            catalog_item_id = EXCLUDED.catalog_item_id,
+            source = EXCLUDED.source,
+            confidence = EXCLUDED.confidence,
+            usage_count = public.sku_aliases.usage_count + 1,
+            verified_by = EXCLUDED.verified_by,
+            status = 'active',
+            last_used_at = now(),
+            updated_at = now()
+        `;
       }
+
+      const pnNorm = asked.part_number_raw ? normId(asked.part_number_raw) : '';
+      if (pnNorm) {
+        await tx.$executeRaw`
+          INSERT INTO public.customer_part_numbers
+            (tenant_id, customer_id, part_number_norm, part_number_raw, catalog_item_id)
+          VALUES
+            (${params.tenantId}::uuid, ${params.customerId}::uuid, ${pnNorm}, ${asked.part_number_raw}, ${itemId}::uuid)
+          ON CONFLICT (tenant_id, customer_id, part_number_norm)
+          DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id
+        `;
+      }
+      if (!rawNorm) continue;
 
       // Tenant-wide promotion check (§14.6): if >= 2 distinct customers map same rawNorm -> same item
       const distinctCusts = await tx.skuAlias.findMany({
         where: {
           raw_text_norm: rawNorm,
-          catalog_item_id: line.finalCatalogItemId,
+          catalog_item_id: itemId,
           customer_id: { not: null },
           status: 'active',
         },
@@ -492,7 +369,7 @@ export class MatchingService {
           INSERT INTO public.sku_aliases
             (tenant_id, customer_id, raw_text_norm, catalog_item_id, source, confidence, confirmations, verified_by, status, last_used_at)
           VALUES
-            (${params.tenantId}::uuid, NULL, ${rawNorm}, ${line.finalCatalogItemId}::uuid, 'REP_ACCEPT', 0.930, ${distinctCusts.length}, ${params.userId}::uuid, 'active', now())
+            (${params.tenantId}::uuid, NULL, ${rawNorm}, ${itemId}::uuid, 'REP_ACCEPT', 0.930, ${distinctCusts.length}, ${params.userId}::uuid, 'active', now())
           ON CONFLICT (tenant_id, customer_id, raw_text_norm)
           DO UPDATE SET
             confirmations = GREATEST(public.sku_aliases.confirmations, EXCLUDED.confirmations),
@@ -508,15 +385,16 @@ export class MatchingService {
     tenantId: string;
     entries: Array<{ customerId?: string | null; sku: string; buyerDescription: string }>;
   }): Promise<{ created: number }> {
-    const pack = loadDefaultPack('fasteners');
     let created = 0;
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
+      const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
       for (const e of params.entries) {
         const item = await tx.catalogItem.findFirst({
           where: { sku_norm: normId(e.sku), is_active: true },
         });
         if (!item) continue;
-        const rawNorm = normAliasText(e.buyerDescription, pack.spec.noise_words);
+        const rawNorm = aliasKey({ raw_text: e.buyerDescription }, pack);
         if (!rawNorm) continue;
 
         await tx.$executeRaw`

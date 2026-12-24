@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { dec, roundHalfUp } from '@cd/pricing';
+import { dec } from '@cd/pricing';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { LlmService } from '../llm/llm.service.js';
 import { ParseVendorReplyOutput } from '../llm/llm.types.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { QuotationsService } from '../quotations/quotations.service.js';
+import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 
 @Injectable()
 export class SourcingService {
@@ -13,6 +14,7 @@ export class SourcingService {
     private readonly tenancy: TenancyService,
     private readonly llm: LlmService,
     private readonly audit: AuditService,
+    private readonly quotations: QuotationsService,
   ) {}
 
   async createVendorRequests(params: {
@@ -158,14 +160,15 @@ export class SourcingService {
         },
       });
 
+      const unplaced: string[] = [];
       for (const parsed of output.lines) {
         const reqLine =
-          vr.lines.find((l) => l.line_ref === parsed.lineRef) ??
-          vr.lines.find((l) =>
-            parsed.description ? l.description.toLowerCase().includes(parsed.description.toLowerCase().slice(0, 10)) : false,
-          ) ??
-          vr.lines[0];
-        if (!reqLine) continue;
+          vr.lines.find((l) => l.line_ref === parsed.lineRef) ?? (vr.lines.length === 1 && output.lines.length === 1 ? vr.lines[0] : undefined);
+        // A price that cannot be tied to one of our lines is left for the rep to read in the reply.
+        if (!reqLine) {
+          unplaced.push(parsed.description ?? parsed.lineRef ?? 'unnamed line');
+          continue;
+        }
 
         await tx.vendorQuoteLine.create({
           data: {
@@ -185,10 +188,11 @@ export class SourcingService {
         data: { status: 'replied', updated_at: new Date() },
       });
 
-      return tx.vendorQuote.findUnique({
+      const saved = await tx.vendorQuote.findUniqueOrThrow({
         where: { id: vqId },
         include: { lines: true },
       });
+      return { ...saved, unplacedLines: unplaced };
     });
   }
 
@@ -214,35 +218,28 @@ export class SourcingService {
         throw new AppError('INVALID_TRANSITION', 'Target quote version is frozen', HttpStatus.CONFLICT);
       }
 
+      const pct = Number(params.targetMarginPct ?? params.markupPct ?? '25');
+      if (!Number.isFinite(pct) || pct < 0 || (params.targetMarginPct !== undefined && pct >= 100)) {
+        throw new AppError('VALIDATION_FAILED', 'Markup must be 0 or more, and margin must be from 0 to below 100', HttpStatus.BAD_REQUEST);
+      }
+
       for (const vql of vq.lines) {
-        const cost = dec(vql.unit_price.toString());
-        let sellPrice = cost;
-        if (params.targetMarginPct) {
-          const marginFrac = dec(params.targetMarginPct).div(100);
-          sellPrice = cost.div(dec(1).minus(marginFrac));
-        } else {
-          const markup = dec(params.markupPct ?? '25').div(100);
-          sellPrice = cost.mul(dec(1).plus(markup));
-        }
-        const sellPriceStr = sellPrice.toFixed(6);
         const ql = await tx.quoteLine.findUnique({ where: { id: vql.vendor_request_line.quote_line_id } });
         if (!ql) continue;
 
-        const qty = dec(ql.qty.toString());
-        const extended = roundHalfUp(qty.mul(sellPrice), 2);
-        const margin = sellPrice.gt(0) ? roundHalfUp(sellPrice.minus(cost).div(sellPrice), 6) : null;
+        const cost = dec(vql.unit_price.toString()).mul(await this.vendorUnitFactor(tx, ql, vql.uom));
+        const sellPrice = params.targetMarginPct
+          ? cost.div(dec(1).minus(dec(params.targetMarginPct).div(100)))
+          : cost.mul(dec(1).plus(dec(params.markupPct ?? '25').div(100)));
 
         await tx.quoteLine.update({
           where: { id: ql.id },
           data: {
             unit_cost: cost.toFixed(6),
             cost_source: `vendor_quote:${vq.id}`,
-            unit_price: sellPriceStr,
+            unit_price: sellPrice.toFixed(6),
             price_source: 'VENDOR_QUOTE',
             price_source_ref: `vendor_quote:${vq.id}`,
-            price_explanation: `Vendor quote (${params.targetMarginPct ? `${params.targetMarginPct}% margin` : `+${params.markupPct ?? '25'}% markup`})`,
-            extended_price: extended,
-            margin,
             lead_time_days: vql.lead_time_days,
             updated_at: new Date(),
           },
@@ -250,38 +247,8 @@ export class SourcingService {
         await tx.vendorQuoteLine.update({ where: { id: vql.id }, data: { selected: true } });
       }
 
-      // Recompute version totals & blended margin deterministically
-      const allLines = await tx.quoteLine.findMany({ where: { version_id: version.id } });
-      const commercialLines = allLines.filter((l) => !l.is_freight);
-      const subtotalDec = commercialLines.reduce((acc, l) => acc.plus(dec(l.extended_price.toString())), dec(0));
-      const totalCostDec = commercialLines.reduce((acc, l) => {
-        if (!l.unit_cost) return acc;
-        return acc.plus(dec(l.qty.toString()).mul(dec(l.unit_cost.toString())));
-      }, dec(0));
-      const blendedMargin = subtotalDec.gt(0) ? roundHalfUp(subtotalDec.minus(totalCostDec).div(subtotalDec), 6) : null;
-      const freightAmt = dec(version.freight_amount?.toString() ?? '0');
-
-      const appliedLineIds = vq.lines.map((vql) => vql.vendor_request_line.quote_line_id);
-      if (appliedLineIds.length > 0) {
-        await tx.quoteException.deleteMany({
-          where: {
-            version_id: version.id,
-            line_id: { in: appliedLineIds },
-            code: { in: ['COST_MISSING', 'MARGIN_BELOW_FLOOR'] },
-          },
-        });
-      }
-
-      await tx.quoteVersion.update({
-        where: { id: version.id },
-        data: {
-          subtotal: roundHalfUp(subtotalDec, 2),
-          total: roundHalfUp(subtotalDec.plus(freightAmt), 2),
-          blended_margin: blendedMargin,
-          row_version: version.row_version + 1,
-          updated_at: new Date(),
-        },
-      });
+      // Totals, margin floor and every other check run exactly as they do for a rep's own edit.
+      await this.quotations.repriceInTx(tx, params.tenantId, version.id);
 
       await this.audit.log(tx, {
         tenantId: params.tenantId,
@@ -295,5 +262,36 @@ export class SourcingService {
       return { ok: true, quotationId: vq.vendor_request.quotation_id };
     });
   }
-}
 
+  /** How many of the vendor's units make one of the quote line's units, e.g. 0.01 when they price per hundred. */
+  private async vendorUnitFactor(
+    tx: TenantTx,
+    line: { catalog_item_id: string | null; uom: string; line_no: number },
+    vendorUom: string | null,
+  ) {
+    const want = line.uom.toUpperCase();
+    const got = (vendorUom ?? want).toUpperCase();
+    if (got === want) return dec(1);
+    const FIXED: Record<string, number> = { EA: 1, PC: 1, PCS: 1, EACH: 1, C: 100, M: 1000 };
+    const item = line.catalog_item_id ? await tx.catalogItem.findUnique({ where: { id: line.catalog_item_id } }) : null;
+    const known = new Map<string, string>();
+    if (item) {
+      known.set(item.base_uom.toUpperCase(), '1');
+      for (const c of (Array.isArray(item.uom_conversions) ? item.uom_conversions : []) as Array<{ uom: string; factor: string }>) {
+        known.set(c.uom.toUpperCase(), String(c.factor));
+      }
+    }
+    const eachBased = !item || item.base_uom.toUpperCase() === 'EA';
+    const size = (u: string) => known.get(u) ?? (eachBased && FIXED[u] ? String(FIXED[u]) : undefined);
+    const wantSize = size(want);
+    const gotSize = size(got);
+    if (!wantSize || !gotSize) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        `Vendor priced line ${line.line_no} per ${got}, but the quote sells it per ${want} and the conversion is not known`,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    return dec(wantSize).div(dec(gotSize));
+  }
+}

@@ -8,11 +8,11 @@
     "frontend"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build -w @cd/contracts -w @cd/pricing -w @cd/vertical-packs -w @cd/connectors -w @cd/eval -w @cd/backend -w @cd/frontend",
     "lint": "eslint packages backend/src frontend/src && npx depcruise backend/src packages --config .dependency-cruiser.cjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "test:unit": "vitest run packages/contracts packages/pricing packages/vertical-packs packages/connectors",
+    "test:unit": "vitest run packages/contracts packages/pricing packages/vertical-packs packages/connectors packages/eval",
     "db:migrate:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:generate": "prisma generate --schema prisma/schema.prisma",
     "db:drift-check": "node scripts/check-db-drift.mjs",
@@ -28,9 +28,19 @@
     "prisma": "^7.10.1",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.26.1",
-    "vitest": "^3.0.9"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22.0.0"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "^3.22.6"
+    },
+    "prisma": {
+      "mysql2": "^3.27.0"
+    },
+    "readdir-glob": "^4.0.0",
+    "htmlparser2": "^12.0.0"
   }
 }

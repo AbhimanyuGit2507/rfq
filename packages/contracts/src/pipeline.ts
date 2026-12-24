@@ -189,19 +189,48 @@ export const AttributeConflictSchema = z.object({
   item: z.string(),
 });
 
+export const EvidenceSchema = z.object({
+  attribute: z.string(),
+  state: z.enum([
+    'match',
+    'conflict',
+    'missing_on_item',
+    'item_less_specific',
+    'buyer_less_specific',
+    'buyer_ambiguous',
+    'not_stated',
+  ]),
+  requested: z.string().nullable(),
+  item: z.string().nullable(),
+  reliability: z.enum(['high', 'medium', 'low']),
+});
+export type Evidence = z.infer<typeof EvidenceSchema>;
+
+export const MatchDecisionSchema = z.enum(['matched', 'needs_choice', 'no_match']);
+export type MatchDecision = z.infer<typeof MatchDecisionSchema>;
+
 export const MatchCandidateSchema = z.object({
   catalogItemId: z.string().uuid(),
   score: z.number(),
   stage: z.enum(['EXACT', 'ALIAS_CUSTOMER', 'ALIAS_TENANT', 'RETRIEVAL']),
   tier: z.number().int().optional(),
   conflicts: z.array(AttributeConflictSchema),
+  sku: z.string().optional(),
+  name: z.string().optional(),
+  evidence: z.array(EvidenceSchema).optional(),
 });
 export type MatchCandidate = z.infer<typeof MatchCandidateSchema>;
 
 export const MatchResultSchema = z.object({
   lineNo: z.number().int(),
+  /** Set only when `decision` is `matched`. An unsure line never carries an item. */
   chosen: MatchCandidateSchema.nullable(),
-  alternatives: z.array(MatchCandidateSchema).max(3),
+  /** Items to offer the rep, best first. */
+  alternatives: z.array(MatchCandidateSchema).max(5),
+  /** Optional so results stored before decisions existed still parse. */
+  decision: MatchDecisionSchema.optional(),
+  /** Why the line was or was not matched, in words a rep can act on. */
+  reason: z.string().optional(),
   confidence: z.number().min(0).max(1),
   relaxedTier: z.number().int().nullable(),
 });

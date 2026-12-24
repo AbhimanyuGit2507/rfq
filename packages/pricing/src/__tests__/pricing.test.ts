@@ -195,7 +195,9 @@ describe('packages/pricing — §15.7 Test Vectors', () => {
           line,
           item,
           matchConfidence: 0.99,
-          hasAttributeConflict: false,
+          conflicts: [],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: 'table',
           customerAvgQty: null,
           customerOrderCount: 0,
@@ -245,7 +247,9 @@ describe('packages/pricing — §15.7 Test Vectors', () => {
           line,
           item: boltItem,
           matchConfidence: 0.99,
-          hasAttributeConflict: false,
+          conflicts: [],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: 'table',
           customerAvgQty: null,
           customerOrderCount: 0,
@@ -302,7 +306,9 @@ describe('packages/pricing — §15.7 Test Vectors', () => {
           line,
           item: itemEa,
           matchConfidence: 0.99,
-          hasAttributeConflict: false,
+          conflicts: [],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: 'table',
           customerAvgQty: '40',
           customerOrderCount: 5,
@@ -544,7 +550,9 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
           line: l1,
           item: noPriceItem,
           matchConfidence: 0.5,
-          hasAttributeConflict: true,
+          conflicts: [{ attribute: 'material', requested: 'stainless_316', item: 'stainless_304' }],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: 'scan',
           customerAvgQty: null,
           customerOrderCount: 0,
@@ -555,7 +563,9 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
           line: l2,
           item: null,
           matchConfidence: 0,
-          hasAttributeConflict: false,
+          conflicts: [],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: 'free_text',
           customerAvgQty: null,
           customerOrderCount: 0,
@@ -566,7 +576,9 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
           line: l3,
           item: noPriceItem,
           matchConfidence: 0.7,
-          hasAttributeConflict: false,
+          conflicts: [],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: 'table',
           customerAvgQty: null,
           customerOrderCount: 0,
@@ -577,7 +589,9 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
           line: freightLine,
           item: null,
           matchConfidence: null,
-          hasAttributeConflict: false,
+          conflicts: [],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: null,
           customerAvgQty: null,
           customerOrderCount: 0,
@@ -796,7 +810,9 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
           line: l1,
           item: { ...item, categoryCode: 'copper', costUpdatedAt: 'not-a-date' },
           matchConfidence: null,
-          hasAttributeConflict: false,
+          conflicts: [],
+          suggestionCount: 0,
+          matchReason: null,
           sourceVia: null,
           customerAvgQty: null,
           customerOrderCount: 0,
@@ -875,5 +891,43 @@ describe('packages/pricing — property tests (fast-check)', () => {
         },
       ),
     );
+  });
+});
+
+describe('price levels read from the ERP', () => {
+  const customer = { id: 'c1', priceLevel: 'Contractor' };
+  const rule = (id: string, rulePayload: Record<string, unknown>, extra: Partial<PriceRuleInput> = {}): PriceRuleInput => ({
+    id,
+    customerId: null,
+    catalogItemId: null,
+    categoryCode: null,
+    ruleType: 'PRICE_LEVEL',
+    rulePayload,
+    priority: 100,
+    effectiveFrom: null,
+    effectiveTo: null,
+    source: 'ERP_IMPORT',
+    ...extra,
+  });
+  const itemPrice = rule('item', { level: 'Contractor', unit_price: '1.10' }, { catalogItemId: boltItem.catalogItemId });
+  const percent = rule('pct', { level: 'Contractor', pct: '-10' });
+  const everyone = rule('all', { pct: '50' }, { ruleType: 'PCT_OFF_LIST', source: 'ADMIN', priority: 1 });
+  const price = (rules: PriceRuleInput[], who: typeof customer | null = customer) =>
+    resolvePrice(boltItem, who, '2', 'BX', null, rules, '2026-12-16').unitPrice;
+
+  it('takes the price for the item before the percentage, and both before the discount for everyone', () => {
+    expect(price([everyone, percent, itemPrice])).toBe('13.200000');
+    expect(price([everyone, percent])).toBe('16.200000');
+  });
+
+  it('gives a level only to its own customers', () => {
+    expect(price([percent, itemPrice], { id: 'c2', priceLevel: 'Retail' })).toBe('18.000000');
+    expect(price([percent, itemPrice], null)).toBe('18.000000');
+    expect(price([rule('x', { level: 'Contractor', unit_price: '0.01' }, { catalogItemId: 'another-item' })])).toBe('18.000000');
+  });
+
+  it('lets a price agreed with the customer in the app win', () => {
+    const agreed = rule('own', { unit_price: '1.00', uom: 'EA' }, { ruleType: 'FIXED_PRICE', customerId: 'c1', source: 'ADMIN' });
+    expect(price([itemPrice, agreed])).toBe('12.000000');
   });
 });

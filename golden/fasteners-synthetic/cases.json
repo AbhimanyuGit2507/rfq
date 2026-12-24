@@ -1,0 +1,201 @@
+[
+  {
+    "id": "clear-inch",
+    "via": "body",
+    "content": "Hi, please quote:\n100 ea 3/8-16 x 1-1/2 hex cap screw grade 8\n25 pcs 1/2-13 x 2-1/2 316 hex bolt\n200 1/4-20 x 3/4 gr 5 zinc hex bolts\n50 ea 1/2-13 hex nut 304\n40 ea 5/8\" flat washer 316 ss\n12 ea 5/8-11 x 3 HHCS 18-8 stainless\n75 ea .375-16 x 2.00 gr8 hex cap screw\n30 ea 5/16-18 X 1 GR 5 HCS\n\nThanks",
+    "lines": [
+      {
+        "text": "100 ea 3/8-16 x 1-1/2 hex cap screw grade 8",
+        "expect": "HCS-038-150-G8Y"
+      },
+      {
+        "text": "25 pcs 1/2-13 x 2-1/2 316 hex bolt",
+        "expect": "HCS-050-250-316"
+      },
+      {
+        "text": "200 1/4-20 x 3/4 gr 5 zinc hex bolts",
+        "expect": "HCS-025-075-G5Z"
+      },
+      {
+        "text": "50 ea 1/2-13 hex nut 304",
+        "expect": "HN-050-304"
+      },
+      {
+        "text": "40 ea 5/8\" flat washer 316 ss",
+        "expect": "FW-063-316"
+      },
+      {
+        "text": "12 ea 5/8-11 x 3 HHCS 18-8 stainless",
+        "expect": "HCS-063-300-304"
+      },
+      {
+        "text": "75 ea .375-16 x 2.00 gr8 hex cap screw",
+        "expect": "HCS-038-200-G8Y"
+      },
+      {
+        "text": "30 ea 5/16-18 X 1 GR 5 HCS",
+        "expect": "HCS-031-100-G5Z"
+      }
+    ]
+  },
+  {
+    "id": "clear-metric",
+    "via": "body",
+    "content": "Hi, please quote:\n40 ea M8x1.25x30 SHCS 12.9\n60 ea M6-1.0 x 20 socket head cap screw 316\n10 ea M12 x 50 socket cap screw A4-80\n15 ea M10x1.5x40mm shcs A2-70\n\nThanks",
+    "lines": [
+      {
+        "text": "40 ea M8x1.25x30 SHCS 12.9",
+        "expect": "SHCS-M8-30-129"
+      },
+      {
+        "text": "60 ea M6-1.0 x 20 socket head cap screw 316",
+        "expect": "SHCS-M6-20-A4"
+      },
+      {
+        "text": "10 ea M12 x 50 socket cap screw A4-80",
+        "expect": "SHCS-M12-50-A4"
+      },
+      {
+        "text": "15 ea M10x1.5x40mm shcs A2-70",
+        "expect": "SHCS-M10-40-A2"
+      }
+    ]
+  },
+  {
+    "id": "under-specified",
+    "via": "body",
+    "content": "Hi, please quote:\n50 ea 1/2-13 x 2 hex bolt\n20 ea 1/4-20 x 1 ss hex bolt\n100 ea 3/8 x 2 grade 5 hex bolt\n50 ea 1/2-13 grade 8 hex bolt\n30 ea M8 socket head cap screw 12.9\n24 ea 1/2 stainless washers\n25 ea 1/2-13 x 2 gr 5 zinc hex cap screw\n10 ea 3/4-10 x 3 grade 8 hex cap screw\n\nThanks",
+    "lines": [
+      {
+        "text": "50 ea 1/2-13 x 2 hex bolt",
+        "expect": "choose",
+        "offers": [
+          "HCS-050-200-G5Z"
+        ]
+      },
+      {
+        "text": "20 ea 1/4-20 x 1 ss hex bolt",
+        "expect": "choose",
+        "offers": [
+          "HCS-025-100-304",
+          "HCS-025-100-316"
+        ]
+      },
+      {
+        "text": "100 ea 3/8 x 2 grade 5 hex bolt",
+        "expect": "choose",
+        "offers": [
+          "HCS-038-200-G5Z"
+        ]
+      },
+      {
+        "text": "50 ea 1/2-13 grade 8 hex bolt",
+        "expect": "choose"
+      },
+      {
+        "text": "30 ea M8 socket head cap screw 12.9",
+        "expect": "choose"
+      },
+      {
+        "text": "24 ea 1/2 stainless washers",
+        "expect": "choose",
+        "offers": [
+          "FW-050-304",
+          "FW-050-316"
+        ]
+      },
+      {
+        "text": "25 ea 1/2-13 x 2 gr 5 zinc hex cap screw",
+        "expect": "choose",
+        "offers": [
+          "HCS-050-200-G5Z",
+          "HCS-050-200-G5Z-DOM"
+        ]
+      },
+      {
+        "text": "10 ea 3/4-10 x 3 grade 8 hex cap screw",
+        "expect": "choose",
+        "offers": [
+          "HCS-075-300"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "not-stocked",
+    "via": "body",
+    "content": "Hi, please quote:\n25 ea 1/2-20 x 2 gr 5 hex bolt\n25 ea 1/2-13 x 2-1/4 grade 8 hex bolt\n10 ea M8x1.0x30 shcs 12.9\n10 ea 1/2-13 left hand hex nut 316\n16 ea 5/8-11 x 3 B7 stud\n6 ea 1/2 cobalt drill bit\n40 ea 1/2-13 x 2 brass hex bolt\n12 ea M8x30 button head screw 316\n\nThanks",
+    "lines": [
+      {
+        "text": "25 ea 1/2-20 x 2 gr 5 hex bolt",
+        "expect": "none"
+      },
+      {
+        "text": "25 ea 1/2-13 x 2-1/4 grade 8 hex bolt",
+        "expect": "none"
+      },
+      {
+        "text": "10 ea M8x1.0x30 shcs 12.9",
+        "expect": "none"
+      },
+      {
+        "text": "10 ea 1/2-13 left hand hex nut 316",
+        "expect": "none"
+      },
+      {
+        "text": "16 ea 5/8-11 x 3 B7 stud",
+        "expect": "none"
+      },
+      {
+        "text": "6 ea 1/2 cobalt drill bit",
+        "expect": "none"
+      },
+      {
+        "text": "40 ea 1/2-13 x 2 brass hex bolt",
+        "expect": "none"
+      },
+      {
+        "text": "12 ea M8x30 button head screw 316",
+        "expect": "none"
+      }
+    ]
+  },
+  {
+    "id": "bom",
+    "via": "csv",
+    "content": "Qty,UOM,Part Number,Description\n24,EA,HCS-050-150-304,1/2-13 x 1-1/2 304 hex bolt\n10,EA,HCS-050-150-304,1/2-13 x 1-1/2 316 hex bolt\n5,EA,BUYER-77,\"3/8\"\"-16 x 3\"\" 316 SS hex cap screw\"\n2,BX,,5/16-18 hex nut gr 8\n8,EA,HN-050-316,\n8,EA,,\"Screw, socket hd cap, M6 x 16, 12.9\"\n8,EA,,misc shop supplies 2024\n",
+    "lines": [
+      {
+        "text": "24,EA,HCS-050-150-304,1/2-13 x 1-1/2 304 hex bolt",
+        "expect": "HCS-050-150-304"
+      },
+      {
+        "text": "10,EA,HCS-050-150-304,1/2-13 x 1-1/2 316 hex bolt",
+        "expect": "choose",
+        "offers": [
+          "HCS-050-150-304"
+        ]
+      },
+      {
+        "text": "5,EA,BUYER-77,\"3/8\"\"-16 x 3\"\" 316 SS hex cap screw\"",
+        "expect": "HCS-038-300-316"
+      },
+      {
+        "text": "2,BX,,5/16-18 hex nut gr 8",
+        "expect": "HN-031-G8Y"
+      },
+      {
+        "text": "8,EA,HN-050-316,",
+        "expect": "HN-050-316"
+      },
+      {
+        "text": "8,EA,,\"Screw, socket hd cap, M6 x 16, 12.9\"",
+        "expect": "SHCS-M6-16-129"
+      },
+      {
+        "text": "8,EA,,misc shop supplies 2024",
+        "expect": "none"
+      }
+    ]
+  }
+]

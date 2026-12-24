@@ -1,16 +1,23 @@
 import 'reflect-metadata';
-import crypto from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
-import cookieParser from 'cookie-parser';
-import helmet from 'helmet';
-import type { NextFunction, Request, Response } from 'express';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import { loadConfig } from './common/config.js';
+import { refuseDefaultPasswords } from './common/default-passwords.js';
+import { reportError } from './common/error-tracking.js';
+import { HTTP_APP_OPTIONS, configureHttp } from './common/http-setup.js';
 import { logJson } from './common/logger.js';
 import { RedisIoAdapter } from './modules/events/redis-io.adapter.js';
 
 async function bootstrap() {
   const cfg = loadConfig();
+  if (cfg.NODE_ENV === 'production') await refuseDefaultPasswords(cfg.DATABASE_URL);
+  const crash = (where: string) => (err: unknown) => {
+    logJson('error', 'The process stopped on an unhandled error', { where, err: err instanceof Error ? err.message : String(err) });
+    void reportError(err, { where }).finally(() => process.exit(1));
+  };
+  process.on('unhandledRejection', crash('unhandledRejection'));
+  process.on('uncaughtException', crash('uncaughtException'));
 
   if (cfg.MODE === 'worker') {
     const appCtx = await NestFactory.createApplicationContext(AppModule, { bufferLogs: true });
@@ -19,26 +26,12 @@ async function bootstrap() {
     return;
   }
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, HTTP_APP_OPTIONS);
   const redisAdapter = new RedisIoAdapter(app, cfg.REDIS_URL);
   await redisAdapter.connectToRedis();
   app.useWebSocketAdapter(redisAdapter);
 
-  app.use(helmet());
-  app.use(cookieParser());
-  app.use((req: Request & { requestId?: string }, res: Response, next: NextFunction) => {
-    const rid = (req.headers['x-request-id'] as string | undefined) ?? crypto.randomUUID();
-    req.requestId = rid;
-    res.setHeader('X-Request-Id', rid);
-    next();
-  });
-
-  const origins = cfg.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean);
-  app.enableCors({
-    origin: origins,
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key', 'X-Request-Id'],
-  });
+  configureHttp(app, cfg);
 
   await app.listen(cfg.PORT);
   logJson('info', `Backend listening on port ${cfg.PORT}`, { mode: cfg.MODE });
@@ -48,5 +41,5 @@ bootstrap().catch((err) => {
   logJson('error', 'Failed to boot backend', {
     err: err instanceof Error ? err.message : String(err),
   });
-  process.exit(1);
+  void reportError(err, { where: 'startup' }).finally(() => process.exit(1));
 });

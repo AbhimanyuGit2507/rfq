@@ -1,30 +1,155 @@
+@import "@fontsource-variable/atkinson-hyperlegible-next";
 @import "tailwindcss";
 
+/*
+ * Colours come from the shop: galvanized grey for surfaces, layout blue (the dye machinists scribe
+ * into) for anything you can act on, and inspection-tag yellow, red and green for a line's status
+ * only. The Tailwind scale names are kept so every page draws from the same set.
+ */
+@theme {
+  --font-sans: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  /* SKUs and figures use the same face. It was drawn so 0/O and 1/l/I cannot be mixed up. */
+  --font-mono: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+
+  --color-slate-50: #f4f6f5;
+  --color-slate-100: #e8eceb;
+  --color-slate-200: #d3dad8;
+  --color-slate-300: #b4bfbc;
+  --color-slate-400: #66736f;
+  --color-slate-500: #55625e;
+  --color-slate-600: #44504d;
+  --color-slate-700: #33403c;
+  --color-slate-800: #232e2b;
+  --color-slate-900: #15201d;
+  --color-slate-950: #0c1412;
+
+  --color-blue-50: #eef0fa;
+  --color-blue-100: #dce0f5;
+  --color-blue-200: #bac2ea;
+  --color-blue-300: #909ddb;
+  --color-blue-400: #6373c8;
+  --color-blue-500: #4152b4;
+  --color-blue-600: #2c3a9b;
+  --color-blue-700: #232f80;
+  --color-blue-800: #1c2668;
+  --color-blue-900: #161d50;
+  --color-indigo-50: #eef0fa;
+  --color-indigo-200: #bac2ea;
+  --color-indigo-700: #232f80;
+
+  --color-amber-50: #fff8dd;
+  --color-amber-100: #ffeeae;
+  --color-amber-200: #fbdc72;
+  --color-amber-300: #f7cc3f;
+  --color-amber-400: #f2bd18;
+  --color-amber-500: #d59f00;
+  --color-amber-600: #957000;
+  --color-amber-700: #735600;
+  --color-amber-800: #5a4400;
+
+  --color-red-50: #fdf0ee;
+  --color-red-100: #fadcd8;
+  --color-red-200: #f0b8b0;
+  --color-red-500: #cf4133;
+  --color-red-600: #b52f22;
+  --color-red-700: #96251a;
+  --color-red-800: #7a1f16;
+
+  --color-emerald-50: #ecf5ef;
+  --color-emerald-100: #d6eadd;
+  --color-emerald-200: #aed4bc;
+  --color-emerald-500: #2f8a55;
+  --color-emerald-600: #267347;
+  --color-emerald-700: #1f5f3b;
+  --color-emerald-800: #194d30;
+  --color-teal-50: #ecf5ef;
+  --color-teal-200: #aed4bc;
+  --color-teal-700: #1f5f3b;
+
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 5px;
+  --radius-2xl: 6px;
+}
+
 @layer base {
+  html {
+    background: var(--color-slate-100);
+  }
+
   body {
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    font-size: 13.5px;
+    font-family: var(--font-sans);
+    font-size: 0.9375rem;
     line-height: 1.45;
+    color: var(--color-slate-900);
   }
 
-  code, pre, .font-mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  .font-mono,
+  .tabular-nums,
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:not(:disabled),
+  [role="button"],
+  select {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-blue-600);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-amber-200);
   }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:border-slate-400 disabled:cursor-not-allowed disabled:opacity-55;
+  }
+
+  .btn-primary {
+    @apply border-blue-600 bg-blue-600 font-semibold text-white hover:border-blue-700 hover:bg-blue-700;
+  }
+
+  .btn-quiet {
+    @apply border-transparent bg-transparent text-blue-700 hover:border-transparent hover:underline;
+  }
+
+  .field {
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400;
+  }
+
+  .label {
+    @apply mb-1 block text-xs font-medium text-slate-700;
+  }
 }
 
-/* Native <dialog> scroll containment per Modern Web Guidance */
 dialog:modal {
   overscroll-behavior: contain;
 }
 
 dialog::backdrop {
-  background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(2px);
-  overflow: hidden;
+  background: rgb(21 32 29 / 0.5);
   overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

@@ -66,6 +66,9 @@ export const ErpWriteResultSchema = z.object({
   erpExternalId: z.string(),
   erpReference: z.string(),
   rawResponse: z.unknown().optional(),
+  /** `csv_export` means nothing was written to an accounting system; `exportCsv` holds the file to import. */
+  mode: z.enum(['erp', 'csv_export']).optional(),
+  exportCsv: z.string().optional(),
 });
 export type ErpWriteResult = z.infer<typeof ErpWriteResultSchema>;
 
@@ -86,6 +89,8 @@ export interface CatalogPage {
   items: Array<{
     erpItemId: string;
     sku: string;
+    /** Name that is unique in the ERP, when `sku` alone may repeat (QuickBooks sub-items). */
+    fullName?: string | null;
     mpn?: string | null;
     upc?: string | null;
     itemType?: 'inventory' | 'non_inventory' | 'assembly' | 'group' | 'service';

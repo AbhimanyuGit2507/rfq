@@ -17,6 +17,7 @@ export class UnderstandingProcessor extends WorkerHost {
       requestId: string;
       relatedQuoteId?: string | null;
       presetCustomerId?: string | null;
+      replayRfqId?: string | null;
     }>,
   ): Promise<unknown> {
     logJson('info', `Processing ${job.name}`, {
@@ -34,6 +35,7 @@ export class UnderstandingProcessor extends WorkerHost {
           requestId: job.data.requestId,
           relatedQuoteId: job.data.relatedQuoteId,
           presetCustomerId: job.data.presetCustomerId,
+          replayRfqId: job.data.replayRfqId,
         });
       case 'understand.parse':
         return this.understanding.runParse({

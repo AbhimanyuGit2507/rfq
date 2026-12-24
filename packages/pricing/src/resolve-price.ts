@@ -151,6 +151,10 @@ function evaluateRule(
     case 'PRICE_LEVEL': {
       const payload = PriceLevelPayloadSchema.parse(rule.rulePayload);
       if (!customer?.priceLevel || customer.priceLevel !== payload.level) return null;
+      if ('unit_price' in payload) {
+        const unitPrice = dec(payload.unit_price).mul(sellFactor);
+        return { unitPrice, explanation: `Price level ${payload.level}: $${roundHalfUp(unitPrice, 2)}/${sellUom}` };
+      }
       if (!listPriceSell) return null;
       const unitPrice = listPriceSell.mul(dec(1).plus(dec(payload.pct).div(100)));
       return {
@@ -273,6 +277,19 @@ export function resolvePrice(
       'LOCAL_RULE',
     );
     if (hit4) return hit4;
+
+    // 4b. The customer's price level as last read from the ERP, used while the ERP cannot answer
+    const hitLevel = tryBucket(
+      activeRules.filter(
+        (r) =>
+          r.customerId === null &&
+          r.source === 'ERP_IMPORT' &&
+          r.ruleType === 'PRICE_LEVEL' &&
+          (r.catalogItemId === item.catalogItemId || (!r.catalogItemId && !r.categoryCode)),
+      ),
+      'LOCAL_RULE',
+    );
+    if (hitLevel) return hitLevel;
   }
 
   // 5. Local rule, tenant default (ADMIN rules with customer_id NULL)

@@ -65,6 +65,7 @@ export class CopilotController {
     return this.copilot.chat({
       tenantId: session.tenantId,
       userId: session.userId,
+      role: session.role,
       conversationId: body.conversationId,
       question: body.question,
     });

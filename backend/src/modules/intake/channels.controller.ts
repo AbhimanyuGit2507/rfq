@@ -1,17 +1,16 @@
 import crypto from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, Post, Query, Req, Res } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { Queue } from 'bullmq';
 import { getConfig } from '../../common/config.js';
-import { constantTimeEqual } from '../../common/crypto.js';
 import { Public } from '../auth/auth.guard.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
-import { AppError } from '../../common/errors.js';
+import { verifyWebhook } from './webhook-auth.js';
 
 @Controller('v1/webhooks')
 export class ChannelsController {
@@ -33,6 +32,19 @@ export class ChannelsController {
   }) {
     const tenantId = await this.platform.resolveExternal(params.provider, params.externalKey);
     if (!tenantId) return { ok: true, ignored: true };
+
+    // Providers deliver again after an error or a timeout. The message is then already saved, and
+    // what may be missing is only its place in the queue.
+    const known = await this.tenancy.withTenant(tenantId, (tx) =>
+      tx.message.findFirst({
+        where: { channel: params.channel, external_message_id: params.externalMessageId },
+        include: { rfqs: { select: { id: true } } },
+      }),
+    );
+    if (known) {
+      if (known.rfqs.length === 0) await this.enqueueClassify(tenantId, known.id);
+      return { ok: true, messageId: known.id, tenantId, duplicate: true };
+    }
 
     const msgId = crypto.randomUUID();
     const rawKey = `raw/${tenantId}/${params.channel.toLowerCase()}/${msgId}.json`;
@@ -66,13 +78,16 @@ export class ChannelsController {
       });
     });
 
+    await this.enqueueClassify(tenantId, msgId);
+    return { ok: true, messageId: msgId, tenantId };
+  }
+
+  private async enqueueClassify(tenantId: string, messageId: string): Promise<void> {
     await this.understandQueue.add(
       'understand.classify',
-      { tenantId, entityId: msgId, requestId: crypto.randomUUID() },
-      { ...DEFAULT_JOB_OPTS, jobId: `classify:${tenantId}:${msgId}` },
+      { tenantId, entityId: messageId, requestId: crypto.randomUUID() },
+      { ...DEFAULT_JOB_OPTS, jobId: `classify:${tenantId}:${messageId}` },
     );
-
-    return { ok: true, messageId: msgId, tenantId };
   }
 
   /** Phase 2 Microsoft 365 Graph change notification (§11.6) */
@@ -85,23 +100,32 @@ export class ChannelsController {
     payload: {
       value?: Array<{ clientState?: string; subscriptionId?: string; resourceData?: { id?: string; from?: string; subject?: string; body?: string } }>;
     },
+    @Res({ passthrough: true }) res: Response,
   ) {
-    if (validationToken) return validationToken;
-    const item = payload.value?.[0];
-    const expectedState = getConfig().GRAPH_WEBHOOK_CLIENT_STATE;
-    if (expectedState && (!item?.clientState || !constantTimeEqual(expectedState, item.clientState))) {
-      throw new AppError('UNAUTHENTICATED', 'Invalid Graph clientState', HttpStatus.UNAUTHORIZED);
+    if (validationToken) {
+      // Echoed to whoever asks, so it must never be served as HTML.
+      res.type('text/plain');
+      return validationToken;
     }
-    if (!item?.subscriptionId || !item.resourceData?.body) return { ok: true };
-    return this.ingestExternalTextMessage({
-      provider: 'graph',
-      externalKey: item.subscriptionId,
-      channel: 'GRAPH',
-      externalMessageId: item.resourceData.id ?? crypto.randomUUID(),
-      senderAddress: item.resourceData.from ?? 'buyer@unknown.invalid',
-      subject: item.resourceData.subject ?? 'Microsoft 365 Message',
-      bodyText: item.resourceData.body,
-    });
+    // Checked for the whole batch first, so a batch is either taken or refused.
+    const expected = getConfig().GRAPH_WEBHOOK_CLIENT_STATE;
+    const items = payload?.value ?? [];
+    for (const item of items.length > 0 ? items : [undefined]) {
+      verifyWebhook('Graph', expected, item?.clientState, (state) => state);
+    }
+    for (const item of items) {
+      if (!item.subscriptionId || !item.resourceData?.body) continue;
+      await this.ingestExternalTextMessage({
+        provider: 'graph',
+        externalKey: item.subscriptionId,
+        channel: 'GRAPH',
+        externalMessageId: item.resourceData.id ?? crypto.randomUUID(),
+        senderAddress: item.resourceData.from ?? 'buyer@unknown.invalid',
+        subject: item.resourceData.subject ?? 'Microsoft 365 Message',
+        bodyText: item.resourceData.body,
+      });
+    }
+    return { ok: true };
   }
 
   /** Phase 3 Gmail Pub/Sub notification (§11.7) */
@@ -109,8 +133,10 @@ export class ChannelsController {
   @Post('gmail')
   @HttpCode(200)
   async gmailWebhook(
+    @Query('token') token: string | undefined,
     @Body() payload: { emailAddress?: string; messageId?: string; from?: string; subject?: string; body?: string },
   ) {
+    verifyWebhook('Gmail', getConfig().GMAIL_WEBHOOK_TOKEN, token, (expected) => expected);
     if (!payload.emailAddress || !payload.body) return { ok: true };
     return this.ingestExternalTextMessage({
       provider: 'gmail',
@@ -126,16 +152,14 @@ export class ChannelsController {
   /** Phase 3 Meta WhatsApp Cloud API verification + inbound message (§11.8) */
   @Public()
   @Get('meta')
+  @Header('Content-Type', 'text/plain')
   verifyMeta(
     @Query('hub.mode') mode: string,
     @Query('hub.verify_token') token: string,
     @Query('hub.challenge') challenge: string,
   ) {
-    const expected = getConfig().META_VERIFY_TOKEN;
-    if (mode === 'subscribe' && token && (!expected || constantTimeEqual(expected, token))) {
-      return challenge;
-    }
-    throw new AppError('FORBIDDEN', 'Invalid Meta verification challenge', HttpStatus.FORBIDDEN);
+    verifyWebhook('Meta', getConfig().META_VERIFY_TOKEN, mode === 'subscribe' ? token : undefined, (t) => t);
+    return challenge;
   }
 
   @Public()
@@ -156,35 +180,48 @@ export class ChannelsController {
       }>;
     },
   ) {
-    const appSecret = getConfig().META_APP_SECRET;
-    if (appSecret) {
-      const raw = req.rawBody ?? Buffer.from(JSON.stringify(payload ?? {}));
-      const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(raw).digest('hex')}`;
-      if (!hubSig || !constantTimeEqual(expected, hubSig)) {
-        throw new AppError('UNAUTHENTICATED', 'Invalid Meta signature', HttpStatus.UNAUTHORIZED);
+    const raw = req.rawBody ?? Buffer.from(JSON.stringify(payload ?? {}));
+    verifyWebhook(
+      'Meta',
+      getConfig().META_APP_SECRET,
+      hubSig,
+      (secret) => `sha256=${crypto.createHmac('sha256', secret).update(raw).digest('hex')}`,
+    );
+    for (const { value } of (payload.entry ?? []).flatMap((e) => e.changes ?? [])) {
+      const phoneNumberId = value?.metadata?.phone_number_id;
+      if (!phoneNumberId) continue;
+      for (const msg of value.messages ?? []) {
+        if (!msg.text?.body) continue;
+        await this.ingestExternalTextMessage({
+          provider: 'meta',
+          externalKey: phoneNumberId,
+          channel: 'META_WHATSAPP',
+          externalMessageId: msg.id,
+          senderAddress: msg.from,
+          subject: `WhatsApp from ${msg.from}`,
+          bodyText: msg.text.body,
+        });
       }
     }
-    const val = payload.entry?.[0]?.changes?.[0]?.value;
-    const phoneNumberId = val?.metadata?.phone_number_id;
-    const msg = val?.messages?.[0];
-    if (!phoneNumberId || !msg?.text?.body) return { ok: true };
-
-    return this.ingestExternalTextMessage({
-      provider: 'meta',
-      externalKey: phoneNumberId,
-      channel: 'META_WHATSAPP',
-      externalMessageId: msg.id,
-      senderAddress: msg.from,
-      subject: `WhatsApp from ${msg.from}`,
-      bodyText: msg.text.body,
-    });
+    return { ok: true };
   }
 
   /** Phase 3 Twilio SMS webhook (§11.8) */
   @Public()
   @Post('sms')
   @HttpCode(200)
-  async smsWebhook(@Body() payload: { To?: string; From?: string; MessageSid?: string; Body?: string }) {
+  async smsWebhook(
+    @Headers('x-twilio-signature') signature: string | undefined,
+    @Req() req: Request,
+    @Body() payload: { To?: string; From?: string; MessageSid?: string; Body?: string },
+  ) {
+    const cfg = getConfig();
+    // Twilio signs the public URL followed by every form field, sorted by name.
+    const fields = Object.entries(payload ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+    const signed = `${cfg.APP_BASE_URL.replace(/\/$/, '')}${req.originalUrl}${fields.map(([k, v]) => `${k}${v}`).join('')}`;
+    verifyWebhook('SMS', cfg.TWILIO_AUTH_TOKEN, signature, (secret) =>
+      crypto.createHmac('sha1', secret).update(signed).digest('base64'),
+    );
     if (!payload.To || !payload.Body) return { ok: true };
     return this.ingestExternalTextMessage({
       provider: 'sms',

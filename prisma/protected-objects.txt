@@ -39,3 +39,13 @@ platform.list_partner_tenants
 platform.resolve_buyer_link
 platform.register_buyer_link
 
+platform.password_links
+platform.issue_password_link
+platform.find_password_link
+platform.use_password_link
+platform.schedule_tenant_deletion
+platform.cancel_tenant_deletion
+platform.advance_tenant_deletions
+platform.is_being_deleted
+platform.finish_tenant_deletion
+public.delete_tenant_rows

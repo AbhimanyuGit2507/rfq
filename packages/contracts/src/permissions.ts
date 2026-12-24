@@ -20,6 +20,7 @@ export const PermissionSchema = z.enum([
   'admin:connectors',
   'admin:billing',
   'admin:export',
+  'admin:delete_workspace',
   'admin:replay',
   'audit:view',
 ]);
@@ -65,6 +66,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'admin:connectors',
     'admin:billing',
     'admin:export',
+    'admin:delete_workspace',
     'admin:replay',
     'audit:view',
   ],

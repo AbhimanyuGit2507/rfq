@@ -24,6 +24,17 @@ const PatchSettingsSchema = z.object({
   featureFlags: z.record(z.string(), z.boolean()).optional(),
 });
 
+const share = (label: string) =>
+  z.string().regex(/^(0(\.\d+)?|1(\.0+)?)$/, `${label} has to be between 0 and 1, for example 0.15 for 15%`);
+const THRESHOLD_VALUES: Record<string, z.ZodType<string>> = {
+  'confidence.green': share('Confidence'),
+  'margin.floor': share('The lowest margin'),
+  'qty.anomaly.multiplier': z.string().regex(/^[1-9]\d*(\.\d+)?$/, 'Has to be a number of at least 1'),
+  'cost.stale.days': z.string().regex(/^\d+$/, 'Has to be a whole number of days'),
+  'cost.volatile.categories': z.string(),
+};
+
+/** Only settings that pricing reads: an unknown name would be saved and then ignored. */
 const PatchThresholdsSchema = z.object({
   items: z.array(
     z.object({
@@ -31,6 +42,11 @@ const PatchThresholdsSchema = z.object({
       scope: z.enum(['tenant', 'category']).default('tenant'),
       scopeRef: z.string().default(''),
       value: z.string().min(1),
+    }).superRefine((t, ctx) => {
+      const schema = THRESHOLD_VALUES[t.key];
+      if (!schema) return ctx.addIssue({ code: 'custom', path: ['key'], message: `Unknown setting "${t.key}"` });
+      const checked = schema.safeParse(t.value);
+      if (!checked.success) ctx.addIssue({ code: 'custom', path: ['value'], message: checked.error.issues[0]!.message });
     }),
   ),
 });
@@ -160,13 +176,16 @@ export class SettingsController {
     const userId = crypto.randomUUID();
     const passHash = body.password ? await this.auth.hashPassword(body.password) : null;
 
+    const taken = () => new AppError('INVALID_TRANSITION', 'Someone already signs in with that email', HttpStatus.CONFLICT);
     const created = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const email = body.email.trim().toLowerCase();
+      if (await tx.user.findFirst({ where: { email }, select: { id: true } })) throw taken();
       const u = await tx.user.create({
         data: {
           id: userId,
           tenant_id: session.tenantId,
           name: body.name,
-          email: body.email.trim().toLowerCase(),
+          email,
           role: body.role,
           status: passHash ? 'active' : 'invited',
         },
@@ -183,8 +202,39 @@ export class SettingsController {
       return u;
     });
 
-    await this.platform.createIdentity(userId, session.tenantId, body.email, passHash);
-    return created;
+    try {
+      await this.platform.createIdentity(userId, session.tenantId, body.email, passHash);
+    } catch (err) {
+      // An email can sign in to one workspace only, and this one belongs to another.
+      await this.tenancy.withTenant(session.tenantId, (tx) => tx.user.delete({ where: { id: userId } }));
+      if (/23505|duplicate key/.test(String((err as Error).message))) throw taken();
+      throw err;
+    }
+    const passwordLink = passHash ? null : await this.auth.issuePasswordLink(session.tenantId, userId, session.userId);
+    return { ...created, passwordLink };
+  }
+
+  /** A new link for someone who lost theirs or forgot their password. */
+  @Post('users/:id/password-link')
+  @RequirePermission('admin:users')
+  async createPasswordLink(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      if (!(await tx.user.findUnique({ where: { id }, select: { id: true } }))) {
+        throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
+      }
+    });
+    const link = await this.auth.issuePasswordLink(session.tenantId, id, session.userId);
+    await this.tenancy.withTenant(session.tenantId, (tx) =>
+      this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'user.password_link',
+        entity: 'user',
+        entityId: id,
+      }),
+    );
+    return link;
   }
 
   @Patch('users/:id')
@@ -194,6 +244,10 @@ export class SettingsController {
     @Param('id') id: string,
     @Body(new ZodValidationPipe(PatchUserSchema)) body: z.infer<typeof PatchUserSchema>,
   ) {
+    // So a workspace always keeps at least the admin who is making the change.
+    if (id === session.userId && (body.status === 'disabled' || (body.role !== undefined && body.role !== session.role))) {
+      throw new AppError('VALIDATION_FAILED', 'Ask another admin to change your own access', HttpStatus.BAD_REQUEST);
+    }
     const updated = await this.tenancy.withTenant(session.tenantId, async (tx) => {
       const existing = await tx.user.findUnique({ where: { id } });
       if (!existing) throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
