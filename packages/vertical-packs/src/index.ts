@@ -9,6 +9,7 @@ import yaml from 'yaml';
 import { z } from 'zod';
 import { foldSizeText, parseFastenerSize } from './fastener-size.js';
 
+/** `fit`: a substitute must have the same value, or it will not go where the original goes. */
 const AttributeSchema = z.discriminatedUnion('type', [
   z.object({
     key: z.string(),
@@ -16,12 +17,14 @@ const AttributeSchema = z.discriminatedUnion('type', [
     base_unit: z.string(),
     tolerance: z.string(),
     reliability: z.enum(['high', 'medium', 'low']),
+    fit: z.boolean().optional(),
   }),
   z.object({
     key: z.string(),
     type: z.literal('text'),
     normalise: z.string().optional(),
     reliability: z.enum(['high', 'medium', 'low']),
+    fit: z.boolean().optional(),
   }),
   z.object({
     key: z.string(),
@@ -33,6 +36,7 @@ const AttributeSchema = z.discriminatedUnion('type', [
     /** Collect every stated value; two that disagree are reported as ambiguous. */
     collect: z.boolean().optional(),
     reliability: z.enum(['high', 'medium', 'low']),
+    fit: z.boolean().optional(),
   }),
 ]);
 
