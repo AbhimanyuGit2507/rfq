@@ -17,12 +17,68 @@ export function itemAttributes(
   return { ...fromDescription, ...fromName, ...setByHand, ...((item.specs_overrides ?? {}) as Record<string, unknown>) };
 }
 
+type Line = {
+  raw_text: string;
+  description_raw?: string | null;
+  qty?: unknown;
+  uom_raw?: string | null;
+  part_number_raw?: string | null;
+};
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The line without its quantity, so "316 ea hex nut" does not read as a 316 stainless nut. */
+export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
+  const text = line.raw_text;
+  const qty = Number(String(line.qty ?? '').replaceAll(',', ''));
+  if (line.qty == null || !Number.isFinite(qty) || qty <= 0) return text;
+  const units = [...Object.keys(pack.spec.uom_synonyms), 'pcs', 'pc', 'pieces', 'piece', 'ea', 'each', ...(line.uom_raw ? [line.uom_raw.trim().toLowerCase()] : [])]
+    .sort((a, b) => b.length - a.length)
+    .map(escape)
+    .join('|');
+  // The same number, however it is written: 1000, 1,000, 1000.0
+  const isQty = (raw: string) => Number(raw.replaceAll(',', '')) === qty;
+  const NUMBER = '(\\d[\\d,]*(?:\\.\\d+)?)';
+  const forms = [
+    new RegExp(`^\\W*${NUMBER}\\s*(?:${units})\\b\\.?`, 'i'),
+    new RegExp(`\\b(?:qty|quantity)\\W{0,3}${NUMBER}(?:\\s*(?:${units})\\b)?`, 'i'),
+    new RegExp(`(?<![\\w./-])${NUMBER}\\s*(?:${units})\\b\\.?`, 'i'),
+    new RegExp(`^\\W*${NUMBER}(?=[\\s)]|$)`),
+  ];
+  for (const form of forms) {
+    const m = form.exec(text);
+    if (m && isQty(m[1]!)) return `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`.trim();
+  }
+  return text;
+}
+
+/** Words of the line that say something about the item which nobody has checked. */
+export function unreadWords(line: Line, pack: LoadedVerticalPack): string[] {
+  const attrs = (line as { attributes?: { customerPartNumber?: unknown } | null }).attributes;
+  let text = withoutQuantity(line, pack);
+  for (const known of [line.part_number_raw, attrs?.customerPartNumber]) {
+    if (typeof known === 'string' && known.trim()) text = text.replaceAll(known.trim(), ' ');
+  }
+  return pack.unread(text);
+}
+
 export function evidenceFor(
   requested: Record<string, unknown>,
   item: Parameters<typeof itemAttributes>[0],
   pack: LoadedVerticalPack,
+  unread: readonly string[] = [],
 ): Evidence[] {
-  return compareAttributes(pack.spec, requested, itemAttributes(item, pack));
+  const evidence: Evidence[] = compareAttributes(pack.spec, requested, itemAttributes(item, pack));
+  const onItem = pack.unread(`${item.name} ${item.description ?? ''}`);
+  const notOnItem = [...new Set(unread)].filter((w) => !onItem.includes(w));
+  const variants = [...new Set(pack.unread(item.name))].filter((w) => pack.spec.variant_words.includes(w) && !unread.includes(w));
+  if (notOnItem.length > 0) {
+    evidence.push({ attribute: 'wording', state: 'buyer_adds', requested: notOnItem.join(', '), item: null, reliability: 'high' });
+  }
+  if (variants.length > 0) {
+    evidence.push({ attribute: 'wording', state: 'item_adds', requested: null, item: variants.join(', '), reliability: 'high' });
+  }
+  return evidence;
 }
 
 /**

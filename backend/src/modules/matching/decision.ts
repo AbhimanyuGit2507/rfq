@@ -41,6 +41,10 @@ export function describeEvidence(e: Evidence): string {
       return `buyer gave more than one ${a}`;
     case 'not_stated':
       return `buyer did not give the ${a}, item is ${show(e.item)}`;
+    case 'buyer_adds':
+      return `buyer wrote “${e.requested}”, the item does not mention it`;
+    case 'item_adds':
+      return `item says “${e.item}”, the buyer did not`;
   }
 }
 
@@ -55,7 +59,7 @@ function distance(c: DecisionCandidate): number {
 }
 
 /** Open questions about a candidate. A finish the buyer did not mention is shown but does not hold up a match. */
-function openQuestions(evidence: readonly Evidence[]): Evidence[] {
+export function openQuestions(evidence: readonly Evidence[]): Evidence[] {
   return evidence.filter(
     (e) => e.state !== 'match' && e.state !== 'conflict' && !(e.state === 'not_stated' && e.reliability === 'low'),
   );

@@ -11,7 +11,12 @@ export function substituteDifferences(
   pack: LoadedVerticalPack,
   original: Record<string, unknown>,
   candidate: Record<string, unknown>,
+  names?: [string, string],
 ): string[] | null {
+  if (names) {
+    const [a, b] = names.map((n) => pack.unread(n).filter((w) => pack.spec.variant_words.includes(w)).sort().join());
+    if (a !== b) return null;
+  }
   const fit = new Set(pack.spec.attributes.filter((a) => a.fit).map((a) => a.key));
   const primary = new Set(pack.spec.attributes.filter((a) => a.primary).map((a) => a.key));
   const evidence = compareAttributes(pack.spec, original, candidate);

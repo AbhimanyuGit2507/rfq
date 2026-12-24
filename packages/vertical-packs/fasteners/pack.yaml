@@ -63,6 +63,19 @@ attributes:
       nyloc nuts: lock_nut
       nylon insert lock nut: lock_nut
       nylon insert nut: lock_nut
+      nylon insert: lock_nut
+      nylon insert hex lock nut: lock_nut
+      nylon insert lock nuts: lock_nut
+      nylon insert lock: lock_nut
+      nylon insert locknut: lock_nut
+      nylon insert locknuts: lock_nut
+      lock nut nylon insert: lock_nut
+      nut nylon insert lock: lock_nut
+      nut nylon insert: lock_nut
+      nylon lock nut: lock_nut
+      nylon lock nuts: lock_nut
+      nylon locknut: lock_nut
+      nut nylon lock: lock_nut
       locknut: lock_nut
       locknuts: lock_nut
       lock nuts: lock_nut
@@ -142,6 +155,7 @@ attributes:
     type: enum
     collect: true
     values: [steel, stainless, stainless_304, stainless_316, stainless_410, brass, silicon_bronze, aluminum, nylon]
+    not_within: product
     broader:
       stainless: [stainless_304, stainless_316, stainless_410]
     synonyms:
@@ -193,9 +207,23 @@ attributes:
       socket head: socket
       socket hd: socket
       soc hd: socket
-      socket button head: button
-      socket flat head: flat
+      hex head: hex
+      hex hd: hex
+      hx hd: hex
+      hex socket head: socket
       hex socket: socket
+      pan head: pan
+      pan hd: pan
+      flat hd: flat
+      button hd: button
+      socket button head: button
+      button head socket: button
+      button socket: button
+      button socket head: button
+      flat head socket: flat
+      flat socket: flat
+      flat socket head: flat
+      socket flat head: flat
       hex washer head: hex_washer
     reliability: medium
   - key: drive
@@ -213,6 +241,12 @@ attributes:
     synonyms:
       lh: left_hand
       left-hand: left_hand
+      left hand thread: left_hand
+      left handed: left_hand
+      left thread: left_hand
+      reverse thread: left_hand
+      reverse threads: left_hand
+      reverse threaded: left_hand
       lht: left_hand
     reliability: medium
   - key: finish
@@ -234,6 +268,13 @@ attributes:
       hot-dip galvanized: hot_dip_galvanized
       hot dip galv: hot_dip_galvanized
       hot dipped galvanized: hot_dip_galvanized
+      yz: zinc_yellow
+      yel zinc: zinc_yellow
+      zinc yel: zinc_yellow
+      yellow zinc plated: zinc_yellow
+      black-oxide: black_oxide
+      black oxided: black_oxide
+      blk oxide: black_oxide
       blk ox: black_oxide
       black ox: black_oxide
     reliability: low
@@ -252,6 +293,17 @@ implications:
     in: [nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, washer, flat_washer, lock_washer, fender_washer]
     drop: [length, head, drive]
 noise_words: [please, need, asap, urgent, usual, qty, pcs, the, of, for]
+filler_words:
+  [a, an, the, of, for, and, or, to, with, w, in, at, x, by, is, are, me, my, us, our, we, i, you, your, can, could,
+   please, pls, plz, need, needs, want, quote, price, pricing, rfq, asap, urgent, usual, thanks, thank, hi, hello, qty, quantity,
+   pieces, piece, pcs, pc, item, items, line, approx, about, new, inch, inches, mm, long, lg, length, dia, diameter, size,
+   screw, screws, cap, head, heads, headed, hd, hex, thread, threads, threaded, grade, gr, class, cl, type, style, finish, finished,
+   plated, plate, plating, coated, coating, steel, unc, nc, coarse, standard, std, regular, equal, equivalent, equiv]
+variant_words:
+  [jam, thin, heavy, coupling, acorn, dome, castle, slotted, square, weld, flange, flanged, serrated, serr, drilled, dowel,
+   left, reverse, cone, oval, dog, knurled, half, tap, low, high, hi, hi-collar, hicollar, sae, uss, metal, stover, tee, tamper, security,
+   oversize, oversized, undersize, partial, full, cad, cadmium, dacromet, geomet, magni, nickel, chrome, black, ptfe, xylan, teflon,
+   patch, rubber, neoprene, epdm, bonded, structural, dti, f436, eye, hook, u-bolt, plow, step, elevator, carriage, hanger, reducing]
 abbreviations:
   ss: stainless
   galv: galvanized

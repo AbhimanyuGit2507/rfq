@@ -18,6 +18,7 @@ import {
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { withoutQuantity } from '../matching/match-inputs.js';
 import { mergeAttributes } from './line-attributes.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { SidecarClient } from './sidecar.client.js';
@@ -404,7 +405,7 @@ export class UnderstandingService {
         uomRaw: l.uomRaw,
         partNumberRaw: l.partNumberRaw,
         descriptionRaw: l.descriptionRaw,
-        attributes: mergeAttributes(pack.spec, pack.extract(l.rawText), l.attributes),
+        attributes: mergeAttributes(pack, pack.extract(withoutQuantity({ raw_text: l.rawText, qty: l.qty, uom_raw: l.uomRaw }, pack)), l.attributes),
         source,
       });
     };
@@ -474,7 +475,7 @@ export class UnderstandingService {
             uomRaw,
             partNumberRaw: pnRaw || custPnRaw || null,
             descriptionRaw: description || null,
-            attributes: mergeAttributes(pack.spec, pack.extract(`${pnRaw} ${description}`), {
+            attributes: mergeAttributes(pack, pack.extract(`${pnRaw} ${description}`), {
               ...stated,
               customerPartNumber: custPnRaw,
               unitPrice: cell(colMap.unitPrice),

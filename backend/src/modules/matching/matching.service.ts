@@ -10,8 +10,8 @@ import { RerankOutput } from '../llm/llm.types.js';
 import { LlmService } from '../llm/llm.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
-import { decideFromSearch, decideKnown, Decision, DecisionCandidate, hasConflict } from './decision.js';
-import { aliasKey, evidenceFor } from './match-inputs.js';
+import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, openQuestions } from './decision.js';
+import { aliasKey, evidenceFor, unreadWords } from './match-inputs.js';
 
 type ExactItem = {
   id: string;
@@ -29,8 +29,9 @@ function toCandidate(
   stage: MatchCandidate['stage'],
   score = 1,
   tier?: number,
+  unread: readonly string[] = [],
 ): DecisionCandidate {
-  const evidence = evidenceFor(requested, item, pack);
+  const evidence = evidenceFor(requested, item, pack, unread);
   return {
     catalogItemId: item.id,
     score,
@@ -139,6 +140,7 @@ export class MatchingService {
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       for (const line of rfq.lines) {
         const attrs = (line.attributes ?? {}) as Record<string, unknown>;
+        const unread = unreadWords(line, pack);
         const pnRaw = line.part_number_raw?.trim() ?? '';
         const entry: Pending = {
           lineNo: line.line_no,
@@ -199,7 +201,7 @@ export class MatchingService {
           own ??
           (await tx.skuAlias.findFirst({ where: { customer_id: null, raw_text_norm: key, status: 'active' }, include }));
         if (params.useWording && alias?.catalog_item.is_active) {
-          const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT');
+          const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT', 1, undefined, unread);
           const neverConfirmed = alias.source === 'HISTORICAL_PDF' && alias.confirmations === 0;
           if (neverConfirmed) {
             entry.decided = {
@@ -211,7 +213,23 @@ export class MatchingService {
             };
             continue;
           }
-          if (own || alias.confirmations >= 2 || alias.verified_by !== null) {
+          // Wording that leaves something open is only trusted where a person chose the item for it,
+          // and only for that customer: "3/8 hex bolts" means something else to the next one.
+          const open = openQuestions(candidate.evidence);
+          const trusted = own
+            ? open.length === 0 || alias.source === 'REP_CORRECTION' || alias.confirmations >= 2
+            : open.length === 0 && (alias.confirmations >= 2 || alias.verified_by !== null);
+          if (own && !trusted) {
+            entry.decided = {
+              decision: 'needs_choice',
+              chosen: null,
+              alternatives: [candidate],
+              confidence: 0.5,
+              reason: `This customer used the same wording once before, but ${describeEvidence(open[0]!)}`,
+            };
+            continue;
+          }
+          if (trusted) {
             entry.decided = own
               ? decideKnown(candidate, 0.97, 'This customer used the same wording before')
               : decideKnown(candidate, 0.93, 'Other customers used the same wording for this item');
@@ -231,7 +249,7 @@ export class MatchingService {
         entry.rows = candidates;
         entry.tierUsed = tierUsed;
         entry.candidates = candidates
-          .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed))
+          .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || b.score - a.score);
       }
     });
@@ -271,7 +289,7 @@ export class MatchingService {
           p.decided = decideFromSearch([...new Set(ranked), ...rest], doubted);
         }
       } catch {
-        // The decision below needs no model; only the order of suggestions is lost.
+        // The decision below needs no model. The order of suggestions and any doubt the model had are lost.
       }
     }
 

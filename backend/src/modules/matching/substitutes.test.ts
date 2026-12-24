@@ -15,6 +15,12 @@ describe('a substitute', () => {
     expect(diff(original, 'Hex Nut 1/2-13 304 stainless')).toBeNull();
   });
 
+  it('is refused when only one of the two is a special version', () => {
+    const words = (a: string, b: string) => substituteDifferences(pack, pack.extract(a), pack.extract(b), [a, b]);
+    expect(words('Hex Nut 1/2-13 304', 'Hex Jam Nut 1/2-13 304')).toBeNull();
+    expect(words('Hex Jam Nut 1/2-13 304', 'NUT HEX JAM 1/2-13 316SS')?.join()).toMatch(/316/);
+  });
+
   it('names every other difference', () => {
     expect(diff(original, 'Hex Cap Screw 1/2-13 x 2 316 stainless')?.join()).toMatch(/material .*316.* instead of .*304/);
   });
