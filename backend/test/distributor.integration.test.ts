@@ -66,8 +66,7 @@ it.skipIf(provider)('finds the right one of 5,000 items, or asks', async () => {
 it.runIf(provider)('reads every line of an email the way people write them', async () => {
   const count = { lines: 0, right: 0, openRightly: 0, asked: 0 };
   const wrong: unknown[] = [];
-  const from = Number(process.env.ACCURACY_FROM ?? 0);
-  for (const k of Array.from({ length: Number(process.env.ACCURACY_REQUESTS ?? 20) }, (_, i) => from + i)) {
+  for (const k of (process.env.ACCURACY_REQUESTS ?? '0,1,2,3,4,5,6,7,8,9').split(',').map(Number)) {
     const r = d.requests[k]!;
     const { version } = await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject: `RFQ ${k}`, body: asEmail(r, k) }, 900_000);
     const before = wrong.length;

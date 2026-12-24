@@ -502,7 +502,7 @@ export class UnderstandingService {
         uomRaw: l.uomRaw,
         partNumberRaw: l.partNumberRaw,
         descriptionRaw: l.descriptionRaw,
-        attributes: mergeAttributes(pack, pack.extract(text), l.attributes, text),
+        attributes: mergeAttributes(pack, pack.extract(text), l.attributes, text, l.partNumberRaw),
         source,
       });
     };
