@@ -40,7 +40,7 @@ import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { BuiltDocument, ErpChargeMapping } from './erp-document.js';
 import { documentFromQuote } from './quote-document.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
-import { ErpLock, withRenewedLock } from './erp-lock.js';
+import { ErpLock, withAnyLock } from './erp-lock.js';
 
 const LOCK_TTL_MS = 60_000;
 /** How long an offline ERP is left alone before a quote refresh tries it again. */
@@ -69,7 +69,8 @@ interface SyncParams {
 const SYNC_WAIT_MS = 20_000;
 /** A person is waiting for this one. */
 const ERP_WAIT_MS = 5_000;
-const SYNC_WAIT_STEP_MS = 250;
+
+export const isErpBusy = (err: unknown) => err instanceof AppError && err.code === 'RATE_LIMITED';
 
 type ActiveConnection = NonNullable<Awaited<ReturnType<ErpService['getActiveConnection']>>>;
 
@@ -130,15 +131,18 @@ export class ErpService {
     }
   }
 
-  private async withErpLock<T>(tenantId: string, fn: (lock: ErpLock) => Promise<T>): Promise<T> {
-    for (let waited = 0; ; waited += SYNC_WAIT_STEP_MS) {
-      const res = await withRenewedLock(this.redis.getClient(), `cd:erp:${tenantId}`, LOCK_TTL_MS, fn);
-      if (!res.busy) return res.value;
-      if (waited >= ERP_WAIT_MS) {
-        throw new AppError('RATE_LIMITED', 'An update from the ERP is running. Try again in a minute.', HttpStatus.TOO_MANY_REQUESTS);
-      }
-      await new Promise((r) => setTimeout(r, SYNC_WAIT_STEP_MS));
-    }
+  /** One thing at a time in a distributor's ERP, except price checks: as many of those as the ERP allows. */
+  private async withErpLock<T>(
+    tenantId: string,
+    fn: (lock: ErpLock) => Promise<T>,
+    read?: { atOnce: number },
+  ): Promise<T> {
+    const key = `cd:erp:${tenantId}`;
+    // The key that writes and updates need comes last, so price checks leave it free while they can.
+    const extra = Array.from({ length: (read?.atOnce ?? 1) - 1 }, (_, i) => `${key}:${i + 2}`);
+    const res = await withAnyLock(this.redis.getClient(), [...extra, key], LOCK_TTL_MS, ERP_WAIT_MS, fn);
+    if (!res.busy) return res.value;
+    throw new AppError('RATE_LIMITED', 'An update from the ERP is running. Try again in a minute.', HttpStatus.TOO_MANY_REQUESTS);
   }
 
   async connectProvider(params: {
@@ -309,9 +313,12 @@ export class ErpService {
     tenantId: string,
     erpCustomerId: string | null,
     erpItemIds: string[],
+    /** Throws when the ERP is busy with something else, for work that can come back later. */
+    orBusy = false,
   ): Promise<LiveCommercialSnapshot> {
-    const notLive = (): LiveCommercialSnapshot => ({ at: new Date().toISOString(), live: false, items: {} });
     const connRow = await this.getActiveConnection(tenantId);
+    const unchecked = Boolean(connRow && connRow.provider !== 'CSV');
+    const notLive = (): LiveCommercialSnapshot => ({ at: new Date().toISOString(), live: false, ...(unchecked ? { unchecked } : {}), items: {} });
     if (!connRow || connRow.provider === 'CSV') return notLive();
     const lastSeen = connRow.last_health_at?.getTime() ?? 0;
     if (connRow.status === 'offline' && Date.now() - lastSeen < OFFLINE_RETRY_MS) return notLive();
@@ -326,8 +333,10 @@ export class ErpService {
             { erpCustomerId: erpCustomerId ?? '', erpItemIds },
           ),
         ),
+        { atOnce: connector.capabilities.maxTenantConcurrency },
       );
     } catch (err) {
+      if (orBusy && isErpBusy(err)) throw err;
       logJson('warn', 'ERP snapshot failed; quoting from the local catalog', {
         tenantId,
         provider: connRow.provider,
@@ -415,14 +424,10 @@ export class ErpService {
 
   /** One sync at a time per tenant, saving included: two at once would each add the same new items. */
   async syncEntity(params: SyncParams) {
-    for (let waited = 0; ; waited += SYNC_WAIT_STEP_MS) {
-      const res = await withRenewedLock(this.redis.getClient(), `cd:erp-sync:${params.tenantId}`, LOCK_TTL_MS, () => this.runSync(params));
-      if (!res.busy) return res.value;
-      if (waited >= SYNC_WAIT_MS) {
-        throw new AppError('RATE_LIMITED', 'An update from the ERP is already running. Try again in a few minutes.', HttpStatus.TOO_MANY_REQUESTS);
-      }
-      await new Promise((r) => setTimeout(r, SYNC_WAIT_STEP_MS));
-    }
+    const key = `cd:erp-sync:${params.tenantId}`;
+    const res = await withAnyLock(this.redis.getClient(), [key], LOCK_TTL_MS, SYNC_WAIT_MS, () => this.runSync(params));
+    if (!res.busy) return res.value;
+    throw new AppError('RATE_LIMITED', 'An update from the ERP is already running. Try again in a few minutes.', HttpStatus.TOO_MANY_REQUESTS);
   }
 
   private async runSync(params: SyncParams) {

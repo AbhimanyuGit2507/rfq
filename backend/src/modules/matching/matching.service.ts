@@ -16,7 +16,7 @@ import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, offerRemembered, openQuestions } from './decision.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, withMaker, withoutQuantity } from './match-inputs.js';
+import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, typedNumbers, withMaker, withoutQuantity } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
@@ -169,6 +169,26 @@ export class MatchingService {
     }
   }
 
+  /** The one part number among these that the catalog or the customer's own list has. */
+  private async typedPartNumber(tx: TenantTx, typed: string[], customerId: string | null, memoryOn: boolean): Promise<string | null> {
+    const norms = typed.map(normId);
+    if (norms.length === 0) return null;
+    const items = await tx.catalogItem.findMany({
+      where: { is_active: true, OR: [{ sku_norm: { in: norms } }, { mpn_norm: { in: norms } }, { upc: { in: typed } }] },
+      select: { sku_norm: true, mpn_norm: true, upc: true },
+      take: 50,
+    });
+    const own = customerId
+      ? await tx.customerPartNumber.findMany({
+          where: { customer_id: customerId, part_number_norm: { in: norms }, ...(memoryOn ? {} : { source: 'LIST' }) },
+          select: { part_number_norm: true },
+        })
+      : [];
+    const known = new Set([...items.flatMap((i) => [i.sku_norm, i.mpn_norm, i.upc]), ...own.map((o) => o.part_number_norm)]);
+    const found = typed.filter((t) => known.has(normId(t)) || known.has(t));
+    return new Set(found.map(normId)).size === 1 ? found[0]! : null;
+  }
+
   /** What each line of a request would match, without saving anything. */
   async proposeMatches(params: {
     tenantId: string;
@@ -217,7 +237,10 @@ export class MatchingService {
     const memory = await this.memoryOf(params.tenantId, rfq.customer_id);
 
     const findItems = async (tx: TenantTx, from: number) => {
-      for (const [k, line] of rfq.lines.slice(from, from + SEARCH_LINES).entries()) {
+      for (const [k, asRead] of rfq.lines.slice(from, from + SEARCH_LINES).entries()) {
+        const line = asRead.part_number_raw?.trim()
+          ? asRead
+          : { ...asRead, part_number_raw: await this.typedPartNumber(tx, typedNumbers(asRead, pack), rfq.customer_id, memory.on) };
         const entry = pending[from + k]!;
         const attrs = entry.attrs;
         const unread = unreadWords(line, pack);

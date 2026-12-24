@@ -19,7 +19,12 @@ buyer less specific, buyer ambiguous, or not stated. `backend/src/modules/matchi
   open question are shown.
 - `no_match`: every candidate contradicts the line. The closest are shown with what differs.
 
-A part number, or wording confirmed before, matches directly unless it contradicts the description. Then it goes to
+A finish the buyer left out does not hold up a match, unless the same thing also comes in something else they left out:
+a "3/8 x 5 pipe nipple" is black, brass or stainless. An item with a word we do not know that may be short for one the
+buyer wrote ("nppl") counts as another that may fit.
+
+A part number counts wherever it stands in the line, also when the model did not mark it as one, as long as the catalog
+or the customer's list has it. It, or wording confirmed before, matches directly unless it contradicts the description. Then it goes to
 a person with both facts shown.
 
 The language model orders suggestions and may raise a doubt. It can never select an item.

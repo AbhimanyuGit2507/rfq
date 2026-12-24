@@ -194,6 +194,26 @@ describe('ERP write-back and purchase orders', () => {
     expect((await write(quote.id).expect(201)).body.status).toBe('SUCCESS');
   });
 
+  it('drafts a request that arrives during a long update when its turn comes, with the customer’s live prices', async () => {
+    const redis = stack.get(RedisService).getClient();
+    await redis.set(`cd:erp:${TENANT}`, 'a long update', 'PX', 9_000);
+    await request(stack.app.getHttpServer())
+      .post('/v1/webhooks/graph')
+      .send({ value: [{ subscriptionId: 'sub-1', clientState: GRAPH_STATE, resourceData: { id: 'msg-turn', from: 'pat@buyerco.test', subject: 'RFQ turn', body: 'Please quote:\n100 ea HB-050-13-200-304' } }] })
+      .expect(200);
+    let version: { prices_live: boolean } | null | undefined;
+    for (let i = 0; i < 100 && !version; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      version = await inTenant(async (tx) => {
+        const message = await tx.message.findFirst({ where: { subject: 'RFQ turn' } });
+        const rfq = message && (await tx.rfq.findFirst({ where: { message_id: message.id } }));
+        const quote = rfq && (await tx.quotation.findFirst({ where: { rfq_id: rfq.id } }));
+        return quote && tx.quoteVersion.findFirst({ where: { quotation_id: quote.id } });
+      });
+    }
+    expect(version).toMatchObject({ prices_live: true });
+  });
+
   it('keeps an offline ERP as the provider, never falls back to CSV, and recovers', async () => {
     const quote = await approvedQuote();
     const before = qb.docs.length;
@@ -215,6 +235,23 @@ describe('ERP write-back and purchase orders', () => {
     expect(qb.docs).toHaveLength(before + 1);
     const snap = await erp.fetchLiveSnapshot(TENANT, 'C-100', ['QBD-304']);
     expect(snap).toMatchObject({ live: true, items: { 'QBD-304': { unitPrice: '2.50' } } });
+  });
+
+  it('keeps the prices it has when a refresh gets no answer', async () => {
+    const { id } = await approvedQuote();
+    await inTenant(async (tx) => {
+      await tx.quotation.update({ where: { id }, data: { status: 'draft' } });
+      const v = await tx.quoteVersion.update({ where: { tenant_id_quotation_id_version: { tenant_id: TENANT, quotation_id: id, version: 1 } }, data: { status: 'draft' } });
+      await tx.quoteLine.updateMany({ where: { version_id: v.id }, data: { price_source: 'CATALOG_BASE' } });
+    });
+    const price = async () => Number((await api('get', `/v1/quotes/${id}`).expect(200)).body.version.lines[0].unit_price);
+    await api('post', `/v1/quotes/${id}/refresh-live`).expect(201);
+    expect(await price()).toBe(2.5);
+    qb.online = false;
+    expect(errorOf(await api('post', `/v1/quotes/${id}/refresh-live`).expect(502)).code).toBe('ERP_UNAVAILABLE');
+    qb.online = true;
+    expect(await price()).toBe(2.5);
+    await api('get', '/v1/erp/health').expect(200);
   });
 
   it('checks before writing again when QuickBooks saved the document and then dropped out', async () => {

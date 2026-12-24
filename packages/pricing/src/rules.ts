@@ -81,8 +81,10 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
   if (!live || !live.live) {
     out.push({
       code: 'PRICES_NOT_LIVE',
-      severity: 'info',
-      message: 'Prices and stock reflect local catalog snapshot (ERP live connection not active)',
+      severity: live?.unchecked ? 'warning' : 'info',
+      message: live?.unchecked
+        ? 'The ERP did not answer, so prices are from the saved catalog. This customer’s own prices may be missing. Refresh prices before you send this.'
+        : 'Prices and stock are from the saved catalog. No ERP is connected to check them.',
     });
   }
 

@@ -104,6 +104,32 @@ describe('an item that is a special version', () => {
     expect(ask(text, null, [{ sku: 'SPECIAL', name }]).chosen).toBeNull();
   });
 
+  it('is not taken for the only one that fits because its twin is black', () => {
+    const nipples = ['Black', 'Galvanized'].map((f) => ({ sku: f, name: `Pipe Nipple 1-1/2" x 4" ${f}` }));
+    expect(ask('1-1/2" x 4" pipe nipple', null, nipples).chosen).toBeNull();
+    const nuts = [{ sku: 'B', name: '1/2-13 Hex Nut Grade 5 Black' }, { sku: 'Z', name: '1/2-13 Hex Nut Grade 5 Zinc' }];
+    expect(ask('1/2-13 hex nut gr 5', null, nuts).chosen).toBeNull();
+    expect(ask('1/2-13 hex nut gr 5 blk', null, nuts).chosen?.sku).toBe('B');
+    // Black alone may mean black oxide, or not.
+    expect(ask('1/2-13 hex nut gr 5 black', null, [{ sku: 'BO', name: '1/2-13 Hex Nut Grade 5 Black Oxide' }]).chosen).toBeNull();
+  });
+
+  it('leaves the choice to the rep when the same thing comes in a material the buyer did not rule out', () => {
+    const nipples = ['Black', 'Brass', '304 Stainless Steel'].map((f) => ({ sku: f, name: `Pipe Nipple 3/8" x 5" ${f}` }));
+    expect(ask('3/8" x 5" pipe nipple', null, nipples)).toMatchObject({ chosen: null, reason: 'Buyer did not give the finish, item is black' });
+    expect(ask('3/8" x 5" pipe nipple black', null, nipples).chosen?.sku).toBe('Black');
+    // The grade says steel, so stainless is ruled out and the only finish we have is fine.
+    const nuts = [{ sku: 'Z', name: '1/2-13 Hex Nut Grade 5 Zinc' }, { sku: 'SS', name: '1/2-13 Hex Nut 304 Stainless Steel' }];
+    expect(ask('1/2-13 hex nut gr 5', null, nuts).chosen?.sku).toBe('Z');
+  });
+
+  it('leaves the choice to the rep when a twin is written short', () => {
+    const items = [{ sku: 'BLK', name: 'Pipe Nipple 3/8" x 5" Black' }, { sku: 'GAL', name: 'PIPE NPPL 3/8X5 GALV' }];
+    expect(ask('3/8" x 5" pipe nipple', null, items)).toMatchObject({ chosen: null, reason: '2 items fit everything the buyer wrote' });
+    // Another word that is not short for anything the buyer wrote changes nothing.
+    expect(ask('3/8" x 5" pipe nipple', null, [items[0]!, { sku: 'ROD', name: 'ACME BAR 3/8X5 GALV' }]).chosen?.sku).toBe('BLK');
+  });
+
   it('is noticed in the description too', () => {
     const item = { sku: 'X', name: '3/8-16 Hex Nut 316 SS', description: 'Jam, thin pattern' };
     expect(ask('3/8-16 hex nut 316 ss', null, [item])).toMatchObject({ chosen: null, reason: 'Item says “jam, thin”, the buyer did not' });

@@ -79,3 +79,30 @@ describe('compareAttributes', () => {
     expect(e[0]!.state).toBe('match');
   });
 });
+
+describe('the short words of ERP item lists', () => {
+  const pack = loadDefaultPack('fasteners');
+  it.each([
+    ['BTN HD SOC CAP SCR 1/4-20X1 304 SS', { product: 'bolt', head: 'button' }],
+    ['FLAT HD SOC CAP SCR 1/4-20X1 304 SS', { product: 'bolt', head: 'flat' }],
+    ['SOC HD CAP SCR 1/4-20X1 304 SS', { product: 'bolt', head: 'socket' }],
+    ['CARR BOLT 3/8-16X4 GR5 ZP', { product: 'bolt', head: 'carriage' }],
+    ['LAG SCR HEX 1/4 X 2 304 SS', { product: 'lag_screw', head: 'hex' }],
+    ['SPLIT LOCK WSHR 1/2 304 SS', { product: 'lock_washer' }],
+    ['FLAT WSHR 1/2 304 SS', { product: 'flat_washer' }],
+  ])('%s', (name, attrs) => {
+    expect(pack.extract(name)).toMatchObject(attrs);
+    expect(pack.unread(name)).toEqual([]);
+  });
+
+  it('reads the same word however it is shortened, and leaves out what the product always is', () => {
+    expect(pack.unread('MALL IRON 90 DEG ELL BLK NPT').sort()).toEqual(pack.unread('90 degree elbow black malleable').sort());
+    expect(pack.unread('Pipe Nipple Brass Threaded Both Ends')).toEqual(pack.unread('brass pipe nipple'));
+  });
+
+  it('still tells of the same words beside another product', () => {
+    expect(pack.unread('stud threaded both ends')).toEqual(['both', 'ends']);
+    expect(pack.unread('cast iron pipe')).toContain('iron');
+    expect(pack.unread('pipe nipple threaded one end')).toContain('one');
+  });
+});

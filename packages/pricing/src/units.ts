@@ -2,6 +2,7 @@ import {
   ItemPricingData,
   RuleException,
   UomConversion,
+  unitCode,
 } from '@cd/contracts';
 import { Decimal, dec } from './decimal.js';
 
@@ -30,6 +31,13 @@ function buildFactorMap(item: ItemPricingData): Map<string, UomConversion> {
     map.set(baseUpper, { uom: baseUpper, factor: '1', sellable: true });
   }
   return map;
+}
+
+/** What the buyer's word for a unit means for this item: the item's own unit of that name, else the usual one. */
+export function requestedUnit(item: ItemPricingData, raw: string, uomSynonyms: Record<string, string>): string {
+  const word = raw.trim();
+  const own = buildFactorMap(item).has(word.toUpperCase()) ? word : undefined;
+  return (uomSynonyms[word.toLowerCase()] ?? own ?? unitCode(word) ?? word).toUpperCase();
 }
 
 export function convertUnits(
@@ -71,7 +79,7 @@ export function convertUnits(
   }
 
   const trimmedUpper = requestedUomRaw.trim().toUpperCase();
-  const mappedUpper = (uomSynonyms[trimmedUpper.toLowerCase()] ?? trimmedUpper).toUpperCase();
+  const mappedUpper = requestedUnit(item, requestedUomRaw, uomSynonyms);
 
   // Ambiguous codes M and C resolve ONLY against the item's own unit set (§15.2)
   if (AMBIGUOUS_UOMS.has(trimmedUpper) && !factorMap.has(trimmedUpper)) {
@@ -104,7 +112,7 @@ export function convertUnits(
       severity: 'critical',
       lineId: lineMeta.lineId,
       lineNo: lineMeta.lineNo,
-      message: `Unknown unit "${requestedUomRaw}" for SKU ${item.sku ?? item.catalogItemId}`,
+      message: `Unknown unit "${requestedUomRaw}" for SKU ${item.sku ?? item.catalogItemId}. It is sold by ${[...factorMap.keys()].slice(0, 6).join(', ')}`,
       data: { requestedUom: requestedUomRaw },
     });
     return {

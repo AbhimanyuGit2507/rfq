@@ -1,6 +1,6 @@
 import type { Evidence } from '@cd/contracts';
 import { compareAttributes, LoadedVerticalPack } from '@cd/vertical-packs';
-import { normAliasText } from '../catalog/normalise.js';
+import { normAliasText, normId } from '../catalog/normalise.js';
 
 /**
  * Attributes of a catalog item: re-read from its name so a better parser helps without a
@@ -51,6 +51,17 @@ export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
     if (m && (!known || isQty(m[1]!))) return `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`.trim();
   }
   return text;
+}
+
+/**
+ * What could be a part number in a line where nobody marked one: the whole line, then each word with letters
+ * and digits that is not a size or a grade. Only one that the catalog has means anything.
+ */
+export function typedNumbers(line: Line, pack: LoadedVerticalPack): string[] {
+  const text = withoutQuantity(line, pack);
+  const words = text.split(/[\s,;:|()[\]"“”]+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ''));
+  const mixed = words.filter((w) => /[a-z]/i.test(w) && /\d/.test(w) && pack.unread(w).length > 0);
+  return [...new Set([text, ...mixed])].filter((w) => /\d/.test(w) && normId(w).length >= 5).slice(0, 20);
 }
 
 /** Words of the line that say something about the item which nobody has checked. */

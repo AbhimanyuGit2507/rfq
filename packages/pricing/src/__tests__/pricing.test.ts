@@ -1008,3 +1008,41 @@ describe('prices that are not prices, and whose price wins', () => {
     expect(classifySubmission(found).canSubmit).toBe(false);
   });
 });
+
+describe('prices the ERP did not confirm', () => {
+  const check = (live: LiveCommercialSnapshot | null) =>
+    evaluateRules({
+      quote: computeTotals([], null),
+      lineContexts: [],
+      customer: null,
+      header: { shipTo: null, requestedDate: null },
+      live,
+      thresholds: defaultThresholds,
+      todayIso: '2026-12-16',
+    }).filter((e) => e.code === 'PRICES_NOT_LIVE');
+
+  it('warns when a connected ERP gave no answer, and only notes it where there is none', () => {
+    const at = '2026-12-16T00:00:00Z';
+    expect(check({ at, live: false, unchecked: true, items: {} })).toEqual([expect.objectContaining({ severity: 'warning' })]);
+    expect(check({ at, live: false, items: {} })).toEqual([expect.objectContaining({ severity: 'info' })]);
+    expect(check(null)).toEqual([expect.objectContaining({ severity: 'info' })]);
+  });
+});
+
+describe('unit words of a buyer', () => {
+  const units = [['PR', '2'], ['DZ', '12'], ['RL', '500'], ['BX', '100']].map(([uom, factor]) => ({ uom: uom!, factor: factor!, sellable: true }));
+  const item = { ...boltItem, conversions: units };
+  it.each([['boxes', '100'], ['Pairs', '2'], ['dozen', '12'], ['roll', '500'], ['rolls.', '500'], ['pieces', '1']])('knows %s', (word, factor) => {
+    const res = convertUnits(item, '1', word);
+    expect(res.exceptions).toEqual([]);
+    expect(Number(res.conversionFactor)).toBe(Number(factor));
+  });
+
+  it('takes the item’s own unit of that name first, and still asks about a unit the item does not have', () => {
+    const own = { ...item, conversions: [...units, { uom: 'ROLL', factor: '250', sellable: true }] };
+    expect(Number(convertUnits(own, '1', 'roll').conversionFactor)).toBe(250);
+    expect(convertUnits(item, '1', 'drum').exceptions).toEqual([expect.objectContaining({ code: 'UOM_UNKNOWN' })]);
+    expect(convertUnits(item, '1', 'M').exceptions).toEqual([expect.objectContaining({ code: 'UOM_AMBIGUOUS' })]);
+    expect(convertUnits(item, '1', 'case').exceptions).toEqual([expect.objectContaining({ code: 'UOM_UNKNOWN' })]);
+  });
+});

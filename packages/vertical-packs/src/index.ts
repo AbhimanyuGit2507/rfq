@@ -77,6 +77,8 @@ export const VerticalPackSchema = z.object({
   /** Words that make an item a special version. An item with one is never matched to a line without it. */
   variant_words: z.array(z.string()).default([]),
   abbreviations: z.record(z.string(), z.string()).default({}),
+  /** What a word already says: a nipple is threaded on both ends. The words listed tell nothing more beside it. */
+  implied_words: z.record(z.string(), z.array(z.string())).default({}),
   equivalences: z.array(z.tuple([z.string(), z.string()])).default([]),
   uom_synonyms: z.record(z.string(), z.string()).default({}),
 });
@@ -268,7 +270,10 @@ export function loadVerticalPackFromFile(filePath: string): LoadedVerticalPack {
       else unread.push(word);
       end = at + word.length;
     });
-    return { attrs, unread };
+    const words = unread.map((w) => parsed.abbreviations[w] ?? w);
+    const written = new Set(tokens.map((t) => parsed.abbreviations[t.word] ?? t.word));
+    const implied = new Set(Object.entries(parsed.implied_words).flatMap(([w, says]) => (written.has(w) ? says : [])));
+    return { attrs, unread: words.filter((w) => !implied.has(w)) };
   };
 
   return {

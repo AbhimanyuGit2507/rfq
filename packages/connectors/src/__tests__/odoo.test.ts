@@ -324,6 +324,58 @@ describe('Odoo units', () => {
   });
 });
 
+describe('boxes in Odoo 18, where every item shares the units of its kind', () => {
+  const kind = { category_id: [1, 'Unit'] };
+  const box = (holds: number) => ({ id: holds, name: 'Box', factor: 1 / holds, ...kind });
+  const ctx = { tenantId: 't1', credentials: { url: 'https://odoo.test', database: 'd', login: 'l', apiKey: 'k' } };
+  const connector = (boxes: number[], pack: object | null, asked: string[] = []) => {
+    const answers: Record<string, object[]> = {
+      'uom.uom': [{ id: 1, name: 'Units', factor: 1, ...kind }, ...boxes.map(box)],
+      'product.product': [{ id: 7, name: 'A', display_name: 'A', default_code: 'A', uom_id: [1, 'Units'], active: true, sale_ok: true, lst_price: 1, type: 'consu', categ_id: false }],
+      'product.packaging': pack ? [{ id: 1, product_id: [7, 'A'], ...pack }] : [],
+    };
+    const transport: OdooTransport = async (_url, body) => {
+      const { params } = JSON.parse(body) as { params: { method: string; args: unknown[] } };
+      const [, , , model, method] = params.args as string[];
+      if (model === 'product.packaging') asked.push(JSON.stringify(params.args[5]));
+      if (model === 'product.packaging' && !pack) return { status: 200, text: JSON.stringify({ error: { data: { name: 'odoo.exceptions.AccessError', message: 'No' } } }) };
+      const rows = answers[model!] ?? [];
+      const fields = Object.fromEntries(rows.flatMap((r) => Object.keys(r)).map((k) => [k, {}]));
+      return { status: 200, text: JSON.stringify({ result: params.method !== 'execute_kw' ? 2 : method === 'fields_get' ? fields : rows }) };
+    };
+    return new OdooConnector({ transport });
+  };
+  const unitsWith = async (boxes: number[], pack: object | null) => {
+    for await (const { items } of connector(boxes, pack).syncCatalog(ctx, null)) return items[0]!.uomConversions.map((u) => `${u.uom} ${u.factor}`);
+  };
+
+  it('takes the box the item is packed in', async () => {
+    expect(await unitsWith([25, 100], { name: 'Box', qty: 100 })).toEqual(['EA 1', 'BX 100']);
+    expect(await unitsWith([25, 100], { name: 'Box of 25', qty: 25 })).toEqual(['EA 1', 'BX 25']);
+  });
+
+  it('calls none "the" box where the packing does not say, or this user may not read it', async () => {
+    const neither = ['EA 1', 'BOX OF 25 25', 'BOX OF 100 100'];
+    expect(await unitsWith([25, 100], { name: 'Case', qty: 100 })).toEqual(neither);
+    expect(await unitsWith([25, 100], { name: 'Box', qty: 50 })).toEqual(neither);
+    expect(await unitsWith([25, 100], null)).toEqual(neither);
+  });
+
+  it('does not take the only box for one that holds another number of this item', async () => {
+    expect(await unitsWith([25], { name: 'Box', qty: 100 })).toEqual(['EA 1', 'BOX OF 25 25']);
+    expect(await unitsWith([25], { name: 'Case', qty: 100 })).toEqual(['EA 1', 'BX 25']);
+    expect(await unitsWith([25], null)).toEqual(['EA 1', 'BX 25']);
+  });
+
+  it('reads the packing of only the items it was asked about', async () => {
+    const asked: string[] = [];
+    const id = `${odooIdPrefix(ctx.credentials)}7`;
+    await connector([25], { name: 'Box', qty: 25 }, asked).dryRun(ctx, { docType: 'ESTIMATE', erpCustomerId: '', lines: [{ erpItemId: id, uom: 'BX' }] } as unknown as DraftErpDocument);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('[["product_id","in",[7]]');
+  });
+});
+
 describe('the Odoo address', () => {
   it('has to be on the public internet', async () => {
     for (const a of ['10.1.2.3', '127.0.0.1', '169.254.169.254', '192.168.1.5', '100.100.1.1', '::1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1', '64:ff9b::a00:1', '2002:a00:1::']) {

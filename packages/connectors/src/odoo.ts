@@ -16,7 +16,7 @@ import { FREE_MAIL } from './free-mail.js';
 import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
 import { few, OdooClient, OdooDomain, OdooOptions } from './odoo-client.js';
 import { idempotencyGuid } from './reference.js';
-import { ErpUnit, toErpUnits } from './uom.js';
+import { codeFor, ErpUnit, toErpUnits } from './uom.js';
 
 const OLDEST_VERSION = 17;
 const PAGE_SIZE = 500;
@@ -86,6 +86,8 @@ const PARTNER_FIELDS = [
 ];
 
 /** Odoo sends numbers. Six decimals is what the app keeps, and hides what a float adds after them. */
+const recordIds = (odoo: OdooClient, erpItemIds: string[]) => [...new Set(erpItemIds.map((id) => odoo.recordId(id)))].filter((id) => id > 0);
+
 const decimal = (n: number): string => trimZeros(n.toFixed(6));
 const optional = (n: number | undefined): string | undefined => (n === undefined ? undefined : decimal(n));
 /** Odoo's own unit "m" is the metre. Elsewhere in this trade M is a thousand. */
@@ -203,7 +205,7 @@ export class OdooConnector implements ErpConnector {
     const [products, partner, units] = await Promise.all([
       this.products(odoo, req.erpItemIds),
       this.partner(odoo, req.erpCustomerId),
-      this.units(odoo),
+      this.units(odoo, req.erpItemIds),
     ]);
     const prices = await this.prices(odoo, products, partner);
 
@@ -340,7 +342,7 @@ export class OdooConnector implements ErpConnector {
     const [partner, products, units] = await Promise.all([
       this.partner(odoo, doc.erpCustomerId),
       this.products(odoo, [...doc.lines.map((l) => l.erpItemId), ...(doc.freight ? [doc.freight.erpItemId] : [])]),
-      this.units(odoo),
+      this.units(odoo, doc.lines.map((l) => l.erpItemId)),
     ]);
     if (!partner) errors.push({ code: 'CUSTOMER_NOT_FOUND', message: 'The customer does not exist in Odoo' });
     else if (!partner.active) errors.push({ code: 'CUSTOMER_INACTIVE', message: `${partner.name} is archived in Odoo` });
@@ -418,7 +420,7 @@ export class OdooConnector implements ErpConnector {
   private async orderValues(odoo: OdooClient, doc: DraftErpDocument): Promise<Record<string, unknown>> {
     const [products, units, [uomField]] = await Promise.all([
       this.products(odoo, doc.lines.map((l) => l.erpItemId)),
-      this.units(odoo),
+      this.units(odoo, doc.lines.map((l) => l.erpItemId)),
       odoo.known('sale.order.line', ['product_uom_id', 'product_uom']),
     ]);
     const lines = doc.lines.map((l) => {
@@ -468,7 +470,7 @@ export class OdooConnector implements ErpConnector {
   }
 
   private async products(odoo: OdooClient, erpItemIds: string[]): Promise<Product[]> {
-    const ids = [...new Set(erpItemIds.map((id) => odoo.recordId(id)))].filter((id) => id > 0);
+    const ids = recordIds(odoo, erpItemIds);
     if (ids.length === 0) return [];
     return odoo.call('product.product', 'search_read', [[['id', 'in', ids]]], {
       fields: await odoo.known('product.product', PRODUCT_FIELDS),
@@ -507,9 +509,28 @@ export class OdooConnector implements ErpConnector {
     }
   }
 
+  /** The packs each item comes in, up to version 18. Its units are shared with other items there and do not say. */
+  private async packs(odoo: OdooClient, erpItemIds?: string[]): Promise<Map<number, Array<{ code: string; size: number }>>> {
+    const packs = new Map<number, Array<{ code: string; size: number }>>();
+    if ((await odoo.known('product.product', ['uom_ids'])).length > 0) return packs;
+    const which: OdooDomain = erpItemIds ? [['product_id', 'in', recordIds(odoo, erpItemIds)]] : [];
+    const found = await odoo.search<{ product_id: Ref; name: string; qty: number }>('product.packaging', which, ['product_id', 'name', 'qty']).catch((err: unknown) => {
+      // Not every user may read it.
+      if (err instanceof ErpConnectorError && err.errorClass === 'USER_FIXABLE') return [];
+      throw err;
+    });
+    for (const { product_id, name, qty } of found) {
+      if (product_id) packs.set(product_id[0], [...(packs.get(product_id[0]) ?? []), { code: codeFor(name), size: qty }]);
+    }
+    return packs;
+  }
+
   /** The units a product can be sold in, its own first. */
-  private async units(odoo: OdooClient): Promise<(p: Product) => Unit[]> {
-    const all = await odoo.search<Uom>('uom.uom', [], await odoo.known('uom.uom', ['name', 'factor', 'category_id']));
+  private async units(odoo: OdooClient, erpItemIds?: string[]): Promise<(p: Product) => Unit[]> {
+    const [all, packs] = await Promise.all([
+      odoo.known('uom.uom', ['name', 'factor', 'category_id']).then((fields) => odoo.search<Uom>('uom.uom', [], fields)),
+      this.packs(odoo, erpItemIds),
+    ]);
     return (p) => {
       const base = all.find((u) => p.uom_id && u.id === p.uom_id[0]);
       if (!base) return [];
@@ -520,11 +541,18 @@ export class OdooConnector implements ErpConnector {
         : all
             .filter((u) => u.id !== base.id && u.category_id && base.category_id && u.category_id[0] === base.category_id[0])
             .map((u) => ({ u, size: base.factor / u.factor }))
-            .filter(({ size }) => size > 1 && Math.abs(size - Math.round(size)) < 1e-6);
-      const usable = others.filter(({ size }) => size > 0);
+            .filter(({ size }) => size > 1 && Math.abs(size - Math.round(size)) < 1e-6)
+            .map(({ u, size }) => ({ u, size: Math.round(size) }));
+      // A box that does not hold what a box of this item holds is left out, or is not "the" box if no other is.
+      const usable = others.filter(({ size }) => size > 0).map((o) => {
+        const code = codeFor(unitName(o.u));
+        const own = (packs.get(p.id) ?? []).filter((k) => k.code === code).map((k) => k.size);
+        const isOwn = own.length === 0 || own.includes(o.size);
+        return { ...o, isOwn, isReplaced: !isOwn && others.some((x) => codeFor(unitName(x.u)) === code && own.includes(x.size)) };
+      }).filter((o) => !o.isReplaced);
       return toErpUnits({
         baseUnit: { name: unitName(base) },
-        relatedUnits: usable.map(({ u, size }) => ({ name: unitName(u), conversionRatio: decimal(size) })),
+        relatedUnits: usable.map(({ u, size, isOwn }) => ({ name: unitName(u), conversionRatio: decimal(size), isOther: !isOwn })),
       }).map((unit, i) => ({ ...unit, id: i === 0 ? base.id : usable[i - 1]!.u.id }));
     };
   }

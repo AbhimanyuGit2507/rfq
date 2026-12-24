@@ -65,6 +65,22 @@ export function openQuestions(evidence: readonly Evidence[]): Evidence[] {
   );
 }
 
+/** `nppl` for nipple, `hvy` for heavy: the same first letter, and the others in the same order. */
+function isShortFor(short: string, word: string): boolean {
+  if (short.length >= word.length || short[0] !== word[0]) return false;
+  let at = 0;
+  for (const letter of word) if (letter === short[at]) at += 1;
+  return at === short.length;
+}
+
+/** Nothing is open but words we do not know, and what the buyer wrote may be one of those in full. */
+function mayMeanTheSame(open: readonly Evidence[]): boolean {
+  if (!open.every((e) => e.state === 'buyer_adds' || (e.state === 'item_adds' && e.reliability === 'low'))) return false;
+  const unknown = open.flatMap((e) => (e.state === 'item_adds' ? (e.item?.split(', ') ?? []) : []));
+  const asked = open.flatMap((e) => (e.state === 'buyer_adds' ? (e.requested?.split(', ') ?? []) : []));
+  return asked.every((w) => unknown.some((u) => isShortFor(u, w)));
+}
+
 /** The buyer named an item, or this customer's wording was confirmed before. Any contradiction still goes to a person. */
 export function decideKnown(candidate: DecisionCandidate, confidence: number, how: string): Decision {
   const conflicts = candidate.evidence.filter((e) => e.state === 'conflict');
@@ -126,8 +142,13 @@ export function decideFromSearch(
   );
   const proven = identified.filter((c) => openQuestions(c.evidence).length === 0);
   // Fits just as well, apart from a word in its name that we do not know. It may be the one the buyer means.
-  const mayFit = identified.filter((c) => !proven.includes(c) && openQuestions(c.evidence).every((e) => e.state === 'item_adds' && e.reliability === 'low'));
-  const only = proven.length === 1 && mayFit.length === 0 ? proven[0]! : null;
+  const mayFit = identified.filter((c) => !proven.includes(c) && mayMeanTheSame(openQuestions(c.evidence)));
+  const best = proven.length === 1 && mayFit.length === 0 ? proven[0]! : null;
+  // A finish the buyer left out is no matter if this is the only one there is. It is if the same thing
+  // also comes in, say, brass: then the buyer left out which.
+  const leftOut = best?.evidence.find((e) => e.state === 'not_stated');
+  const comesOtherwise = leftOut && identified.some((c) => c !== best && openQuestions(c.evidence).every((e) => e.state === 'not_stated'));
+  const only = comesOtherwise ? null : best;
   if (only && !rejectedByReview.has(only.catalogItemId)) {
     return {
       decision: 'matched',
@@ -142,6 +163,7 @@ export function decideFromSearch(
   const offered = [...fitting, ...viable.filter((c) => !fitting.includes(c))].slice(0, 5);
   let reason: string;
   if (only) reason = 'The review step raised a doubt about the best fit';
+  else if (best && leftOut) reason = describeEvidence(leftOut);
   else if (fitting.length > 1) reason = `${fitting.length} items fit everything the buyer wrote`;
   else {
     const open = openQuestions(offered[0]!.evidence);

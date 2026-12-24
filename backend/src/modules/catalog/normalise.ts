@@ -36,7 +36,8 @@ export function sanitiseTsTokens(text: string): string[] {
   const rawTokens = cleaned
     .split(/\s+/)
     .map((t) => t.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, ''))
-    .filter((t) => t.length >= 2);
+    // One digit can be the whole size: a 3" tee.
+    .filter((t) => t.length >= 2 || /^\d$/.test(t));
   // Strip any remaining tsquery operator chars
   return Array.from(new Set(rawTokens.map((t) => t.replace(/[&|!():*<>\\']/g, '')).filter(Boolean)));
 }
