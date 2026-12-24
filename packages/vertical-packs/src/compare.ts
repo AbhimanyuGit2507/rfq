@@ -21,6 +21,9 @@ export interface AttributeEvidence {
   reliability: 'high' | 'medium' | 'low';
 }
 
+/** An 8 in tee and an 8 x 6 in tee may be the same one: the first says less. */
+const startsWithSizes = (all: string, some: string) => all.startsWith(`${some} x `);
+
 const present = (v: unknown) => v !== undefined && v !== null && v !== '';
 
 export function compareAttributes(
@@ -58,6 +61,8 @@ export function compareAttributes(
     } else if (norm(r) === norm(i)) push('match');
     else if (attr.type === 'enum' && attr.broader?.[norm(r)]?.includes(norm(i))) push('buyer_less_specific');
     else if (attr.type === 'enum' && attr.broader?.[norm(i)]?.includes(norm(r))) push('item_less_specific');
+    else if (attr.type === 'text' && startsWithSizes(norm(i), norm(r))) push('buyer_less_specific');
+    else if (attr.type === 'text' && startsWithSizes(norm(r), norm(i))) push('item_less_specific');
     else push('conflict');
   }
   return out;

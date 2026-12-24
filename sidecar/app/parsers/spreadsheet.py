@@ -47,7 +47,12 @@ HEADER_LEXICON = {
     "thread",
 }
 
-TOTAL_ROW_RE = re.compile(r"^\s*(sub\s*-?\s*total|grand\s+total|total)\b", re.IGNORECASE)
+SUBTOTAL_ROW_RE = re.compile(r"^\s*sub\s*-?\s*totals?\b", re.IGNORECASE)
+# Only a row that says nothing but "total" ends the table. "Total station tripod" is an item.
+TOTAL_ROW_RE = re.compile(
+    r"^\s*(grand\s+)?totals?(\s+(bid|extended|price|amount|cost|value|qty|quantity|weight|due|usd))*[\s:=$\d.,-]*$",
+    re.IGNORECASE,
+)
 
 
 def _normalise_cell(val: Any) -> str:
@@ -161,6 +166,8 @@ def _extract_table_from_rows(
             continue
         consecutive_empty = 0
         first_non_empty = next((c for c in row if c.strip()), "")
+        if SUBTOTAL_ROW_RE.match(first_non_empty):
+            continue
         if TOTAL_ROW_RE.match(first_non_empty):
             break
         data_rows.append(row)

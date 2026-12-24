@@ -32,7 +32,8 @@ attributes:
     reliability: medium
 extractors:
   - name: nps_size
-    regex: '(?<![\w./-])(?<nps>\d+[- ]+\d+/(?:2|4|8)|\d+/\d+|\d*\.\d+|\d+)\s*(?:"|in\b|inch|nps)'
+    # Every size of a fitting: 8 x 6 in, 8" x 6". A length in feet behind the size is not one.
+    regex: '(?<![\w./-])(?<nps>(?:\d+[- ]+\d+/(?:2|4|8)|\d+/\d+|\d*\.\d+|\d+)(?:\s*(?:"|in(?:ch(?:es)?)?\.?)?\s*x\s*(?:\d+[- ]+\d+/(?:2|4|8)|\d+/\d+|\d*\.\d+|\d+)(?=\s*(?:(?:"|in\b|inch|nps)|x\s*\d)))*)\s*(?:"|in\b|inch|nps)'
     emits:
       nominal_size: "NPS {nps}"
   - name: dn_size

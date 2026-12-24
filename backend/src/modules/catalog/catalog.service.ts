@@ -29,6 +29,16 @@ export interface CatalogSearchRow {
   tier?: number;
 }
 
+/** A distributor's whole catalog is saved in one go, a few hundred items at a time. */
+const SAVE_ROWS = 500;
+const IMPORT_MS = 180_000;
+
+/** Comparing wording letter by letter is slow, so only this many of the likeliest items get it. */
+const NEAREST = 200;
+/** Reading every item's vector is slow too. All are read only where few items share a word with the line. */
+const SHARING_WORDS = 1_000;
+const MIN_LIKENESS = 0.3;
+
 /** The trade the workspace is set to, whose words its catalog is read with. */
 async function tradeOf(tx: TenantTx): Promise<string> {
   return (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? 'fasteners';
@@ -275,71 +285,36 @@ export class CatalogService {
     const embeddings = this.embeddings.embedBatch(validRows.map((v) => v.embedText));
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
-      for (let i = 0; i < validRows.length; i++) {
-        const v = validRows[i]!;
-        const item = await tx.catalogItem.upsert({
-          where: { tenant_id_sku: { tenant_id: params.tenantId, sku: v.sku } },
-          create: {
-            tenant_id: params.tenantId,
-            erp_item_id: v.erpItemId,
-            sku: v.sku,
-            sku_norm: v.skuNorm,
-            mpn: v.mpn,
-            mpn_norm: v.mpnNorm,
-            upc: v.upc,
-            name: v.name,
-            description: v.description,
-            category_code: v.categoryCode,
-            brand: v.brand,
-            specs: v.specs as object,
-            base_uom: v.baseUom,
-            uom_conversions: v.uomConversions as object,
-            list_price: v.listPrice,
-            standard_cost: v.standardCost,
-            cost_updated_at: v.standardCost ? new Date() : null,
-            qty_available_cache: v.qtyAvailable,
-            is_active: true,
-            text_hash: v.textHash,
-            embedding_model: 'local-1024',
-          },
-          update: {
-            erp_item_id: v.erpItemId,
-            sku_norm: v.skuNorm,
-            mpn: v.mpn,
-            mpn_norm: v.mpnNorm,
-            upc: v.upc,
-            name: v.name,
-            description: v.description,
-            category_code: v.categoryCode,
-            brand: v.brand,
-            specs: v.specs as object,
-            base_uom: v.baseUom,
-            uom_conversions: v.uomConversions as object,
-            list_price: v.listPrice,
-            standard_cost: v.standardCost,
-            qty_available_cache: v.qtyAvailable,
-            is_active: true,
-            text_hash: v.textHash,
-            erp_synced_at: new Date(),
-          },
-        });
-
-        const vec = embeddings[i];
-        if (vec) {
-          await tx.$executeRaw`
-            UPDATE public.catalog_items
-            SET embedding = ${formatPgVector(vec)}::vector, embedding_model = 'local-1024'
-            WHERE id = ${item.id}::uuid
-          `;
-        }
+      for (let i = 0; i < validRows.length; i += SAVE_ROWS) {
+        const batch = validRows.slice(i, i + SAVE_ROWS).map((v, k) => ({ ...v, embedding: formatPgVector(embeddings[i + k]!) }));
+        await tx.$executeRaw`
+          INSERT INTO public.catalog_items
+            (tenant_id, erp_item_id, sku, sku_norm, mpn, mpn_norm, upc, name, description, category_code, brand, specs,
+             base_uom, uom_conversions, list_price, standard_cost, cost_updated_at, qty_available_cache, is_active,
+             text_hash, embedding, embedding_model)
+          SELECT ${params.tenantId}::uuid, r."erpItemId", r.sku, r."skuNorm", r.mpn, r."mpnNorm", r.upc, r.name, r.description,
+                 r."categoryCode", r.brand, r.specs, r."baseUom", r."uomConversions", r."listPrice", r."standardCost",
+                 CASE WHEN r."standardCost" IS NOT NULL THEN now() END, r."qtyAvailable", true,
+                 r."textHash", r.embedding::vector, 'local-1024'
+          FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) AS r(
+            "erpItemId" text, sku text, "skuNorm" text, mpn text, "mpnNorm" text, upc text, name text, description text,
+            "categoryCode" text, brand text, specs jsonb, "baseUom" text, "uomConversions" jsonb, "listPrice" numeric,
+            "standardCost" numeric, "qtyAvailable" numeric, "textHash" text, embedding text)
+          ON CONFLICT (tenant_id, sku) DO UPDATE SET
+            erp_item_id = EXCLUDED.erp_item_id, sku_norm = EXCLUDED.sku_norm, mpn = EXCLUDED.mpn, mpn_norm = EXCLUDED.mpn_norm,
+            upc = EXCLUDED.upc, name = EXCLUDED.name, description = EXCLUDED.description, category_code = EXCLUDED.category_code,
+            brand = EXCLUDED.brand, specs = EXCLUDED.specs, base_uom = EXCLUDED.base_uom, uom_conversions = EXCLUDED.uom_conversions,
+            list_price = EXCLUDED.list_price, standard_cost = EXCLUDED.standard_cost, qty_available_cache = EXCLUDED.qty_available_cache,
+            is_active = true, text_hash = EXCLUDED.text_hash, embedding = EXCLUDED.embedding, embedding_model = EXCLUDED.embedding_model,
+            erp_synced_at = now(), updated_at = now()
+        `;
       }
 
       if (imp.mode === 'full' && validRows.length > 0) {
-        const activeSkus = validRows.map((v) => v.sku);
-        await tx.catalogItem.updateMany({
-          where: { sku: { notIn: activeSkus } },
-          data: { is_active: false },
-        });
+        await tx.$executeRaw`
+          UPDATE public.catalog_items SET is_active = false, updated_at = now()
+          WHERE tenant_id = ${params.tenantId}::uuid AND is_active AND sku <> ALL(${validRows.map((v) => v.sku)}::text[])
+        `;
       }
 
       await tx.catalogImport.update({
@@ -352,7 +327,7 @@ export class CatalogService {
           reject_report_key: rejectKey,
         },
       });
-    });
+    }, { timeoutMs: IMPORT_MS });
 
     return {
       importId: imp.id,
@@ -375,13 +350,14 @@ export class CatalogService {
     },
   ): Promise<{ candidates: CatalogSearchRow[]; tierUsed: number }> {
     const pack = loadDefaultPack(params.packId ?? 'fasteners');
-    const tokens = sanitiseTsTokens(params.cleanedQuery);
+    const words = sanitiseTsTokens(params.cleanedQuery);
+    // "with" and "in" stand in nearly every name, and would have nearly every item ranked.
+    const telling = words.filter((w) => !pack.spec.filler_words.includes(w));
+    const tokens = telling.length > 0 ? telling : words;
     const queryVec = this.embeddings.hashEmbed(
       `${params.cleanedQuery} ${Object.entries(params.extractedAttrs).map(([k, v]) => `${k}=${v}`).join(' ')}`,
     );
     const vecStr = formatPgVector(queryVec);
-
-    await tx.$executeRaw`SELECT set_config('pg_trgm.word_similarity_threshold', '0.3', true)`;
 
     const runTierQuery = async (
       categorical: Record<string, unknown>,
@@ -410,32 +386,43 @@ export class CatalogService {
       }
 
       const sql = `
-        WITH filt AS (
+        WITH filt AS MATERIALIZED (
           SELECT id, search_text, search_tsv, embedding
           FROM public.catalog_items
           WHERE tenant_id = $1::uuid AND is_active
             AND specs @> $5::jsonb
             ${rangeSql}
         ),
-        lex AS (
-          SELECT id, row_number() OVER (ORDER BY word_similarity($2, search_text) DESC) AS r
-          FROM filt WHERE $2 <% search_text
-          ORDER BY word_similarity($2, search_text) DESC LIMIT 50
-        ),
-        fts AS (
-          SELECT id, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+        -- Each step hands on the columns the next one needs. Joining back by id is very slow until the
+        -- database has counted a newly imported catalog.
+        fts AS MATERIALIZED (
+          SELECT id, search_text, embedding, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
           FROM filt, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
           WHERE search_tsv @@ tq
-          ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT 50
+          ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT ${SHARING_WORDS}
         ),
-        vec AS (
-          SELECT id, row_number() OVER (ORDER BY embedding <=> $4::vector) AS r
-          FROM filt WHERE embedding IS NOT NULL
-          ORDER BY embedding <=> $4::vector LIMIT 50
+        pool AS (
+          SELECT id, search_text, embedding FROM fts WHERE (SELECT count(*) FROM fts) >= ${NEAREST}
+          UNION ALL
+          SELECT id, search_text, embedding FROM filt WHERE (SELECT count(*) FROM fts) < ${NEAREST}
+        ),
+        vec AS MATERIALIZED (
+          SELECT id, search_text, row_number() OVER (ORDER BY embedding <=> $4::vector) AS r
+          FROM pool WHERE embedding IS NOT NULL
+          ORDER BY embedding <=> $4::vector LIMIT ${NEAREST}
+        ),
+        near AS MATERIALIZED (
+          SELECT id, word_similarity($2, search_text) AS likeness
+          FROM (SELECT id, search_text FROM fts WHERE r <= ${NEAREST} UNION SELECT id, search_text FROM vec) n
+        ),
+        lex AS (
+          SELECT id, row_number() OVER (ORDER BY likeness DESC) AS r
+          FROM near WHERE likeness >= ${MIN_LIKENESS}
+          ORDER BY likeness DESC LIMIT 50
         ),
         fused AS (
           SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
-          FROM (SELECT * FROM lex UNION ALL SELECT * FROM fts UNION ALL SELECT * FROM vec) u
+          FROM (SELECT id, r FROM lex UNION ALL SELECT id, r FROM fts WHERE r <= 50 UNION ALL SELECT id, r FROM vec WHERE r <= 50) u
           GROUP BY id
         )
         SELECT c.id, c.erp_item_id, c.sku, c.mpn, c.name, c.description, c.category_code, c.brand,
@@ -497,23 +484,25 @@ export class CatalogService {
     }
     if (rows.length < 5) await widen(3, () => runTierQuery({}, [], []));
 
-    // Always union top-10 unfiltered lexical results (tier=0, §14.2)
-    const lexUnfiltered = await tx.$queryRawUnsafe<CatalogSearchRow[]>(
+    // Always union top-10 unfiltered lexical results (tier=0, §14.2), if there is room for any
+    const limit = params.limit ?? 25;
+    const lexUnfiltered = rows.length >= limit ? [] : await tx.$queryRawUnsafe<CatalogSearchRow[]>(
       `
-      WITH lex AS (
-        SELECT id, row_number() OVER (ORDER BY word_similarity($2, search_text) DESC) AS r
-        FROM public.catalog_items WHERE tenant_id = $1::uuid AND is_active AND $2 <% search_text
-        ORDER BY word_similarity($2, search_text) DESC LIMIT 10
-      ),
-      fts AS (
-        SELECT id, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+      WITH fts AS MATERIALIZED (
+        SELECT id, search_text, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
         FROM public.catalog_items, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
         WHERE tenant_id = $1::uuid AND is_active AND search_tsv @@ tq
-        ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT 10
+        ORDER BY ts_rank_cd(search_tsv, tq) DESC LIMIT ${NEAREST}
+      ),
+      near AS MATERIALIZED (SELECT id, word_similarity($2, search_text) AS likeness FROM fts),
+      lex AS (
+        SELECT id, row_number() OVER (ORDER BY likeness DESC) AS r
+        FROM near WHERE likeness >= ${MIN_LIKENESS}
+        ORDER BY likeness DESC LIMIT 10
       ),
       fused AS (
         SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
-        FROM (SELECT * FROM lex UNION ALL SELECT * FROM fts) u
+        FROM (SELECT id, r FROM lex UNION ALL SELECT id, r FROM fts WHERE r <= 10) u
         GROUP BY id
       )
       SELECT c.id, c.erp_item_id, c.sku, c.mpn, c.name, c.description, c.category_code, c.brand,
@@ -537,7 +526,7 @@ export class CatalogService {
       }
     }
 
-    return { candidates: Array.from(byId.values()).slice(0, params.limit ?? 25), tierUsed };
+    return { candidates: Array.from(byId.values()).slice(0, limit), tierUsed };
   }
 
   async searchManual(params: { tenantId: string; q: string; attrs?: Record<string, unknown> }) {

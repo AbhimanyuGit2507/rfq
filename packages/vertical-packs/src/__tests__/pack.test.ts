@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getRegionPack, loadDefaultPack } from '../index.js';
+import { compareAttributes, getRegionPack, loadDefaultPack } from '../index.js';
 
 describe('packages/vertical-packs — fasteners', () => {
   it('loads fasteners pack and extracts inch/metric threads and enums without equating metric/imperial', () => {
@@ -58,3 +58,24 @@ describe('polite words', () => {
     expect(loadDefaultPack(id).unread('please quote for our plant, thanks')).toEqual(['plant']);
   });
 });
+
+describe('pipe sizes', () => {
+  const pvf = loadDefaultPack('pvf');
+  const size = (t: string) => pvf.extract(t).nominal_size;
+  it('reads every size of a fitting, however the units are written', () => {
+    for (const t of ['TEE PVC SEWER 8 X 6 IN', 'Tee PVC sewer 8" x 6"', 'tee pvc 8 in. x 6 inch', 'tee pvc 8"x6"']) expect(size(t)).toBe('nps 8 x 6');
+    expect(size('TEE BRASS 2 X 2 X 1-1/2 IN')).toBe('nps 2 x 2 x 1-1/2');
+    expect(size('Bushing brass 1 1/2 x 3/4 in')).toBe('nps 1-1/2 x 3/4');
+    expect(size('PIPE PVC 4 IN X 20 FT')).toBe('nps 4');
+    expect(size('gate valve 2"')).toBe('nps 2');
+  });
+  it('tells a tee from one with another run, and asks when a size is left out', () => {
+    const state = (a: string, b: string) => compareAttributes(pvf.spec, pvf.extract(a), pvf.extract(b)).find((e) => e.attribute === 'nominal_size')?.state;
+    expect(state('tee 6 x 6 in', 'TEE 8 X 6 IN')).toBe('conflict');
+    expect(state('tee 8 x 6 in', 'TEE 8 X 6 IN')).toBe('match');
+    expect(state('tee 8 in', 'TEE 8 X 6 IN')).toBe('buyer_less_specific');
+    expect(state('tee 8 x 6 in', 'TEE 8 IN')).toBe('item_less_specific');
+    expect(state('tee 6 in', 'TEE 8 X 6 IN')).toBe('conflict');
+  });
+});
+
