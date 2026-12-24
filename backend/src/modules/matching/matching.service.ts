@@ -16,7 +16,7 @@ import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, offerRemembered, openQuestions } from './decision.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, evidenceFor, isRetired, itemWithSameWording, unreadWords, typedNumbers, withMaker, withoutQuantity } from './match-inputs.js';
+import { aliasKey, changesTheItem, evidenceFor, isOfAnother, isRetired, itemWithSameWording, unreadWords, typedNumbers, withMaker, withoutQuantity } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
@@ -239,7 +239,8 @@ export class MatchingService {
 
     const findItems = async (tx: TenantTx, from: number) => {
       for (const [k, asRead] of rfq.lines.slice(from, from + SEARCH_LINES).entries()) {
-        const line = asRead.part_number_raw?.trim()
+        const marked = asRead.part_number_raw?.trim();
+        const line = marked && !isOfAnother(marked, asRead.raw_text)
           ? asRead
           : { ...asRead, part_number_raw: await this.typedPartNumber(tx, typedNumbers(asRead, pack), rfq.customer_id, memory.on) };
         const entry = pending[from + k]!;

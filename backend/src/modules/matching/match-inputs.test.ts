@@ -1,6 +1,6 @@
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
-import { aliasKey, itemAttributes, itemWithSameWording, typedNumbers } from './match-inputs.js';
+import { aliasKey, isOfAnother, itemAttributes, itemWithSameWording, typedNumbers } from './match-inputs.js';
 
 const pack = loadDefaultPack('fasteners');
 
@@ -75,6 +75,18 @@ describe('typedNumbers', () => {
     expect(read('12 pcs (6205ZZ) bearing', '12')).toContain('6205ZZ');
     expect(read('20 ea HCS 050 200', '20')).toContain('HCS 050 200');
     expect(read('20 ea 058601', '20')).toEqual(['058601']);
+  });
+
+  it('does not take the number of something else that the item goes with', () => {
+    for (const phrase of ['compatible with', 'replaces', 'replacement for', 'fits', 'for use with', 'equivalent to']) {
+      const line = `2 ea AF-WF387 water filter ${phrase} GE MWF, EFF-6013A`;
+      expect(read(line, '2')).toContain('AF-WF387');
+      expect(read(line, '2')).not.toContain('EFF-6013A');
+      expect(isOfAnother('EFF-6013A', line)).toBe(true);
+      expect(isOfAnother('AF-WF387', line)).toBe(false);
+    }
+    expect(isOfAnother('EFF-6013A', 'EFF-6013A compatible with EFF-6013A')).toBe(false);
+    expect(isOfAnother('EFF-6013A', '2 ea water filter')).toBe(false);
   });
 
   it('does not take a size, a grade, a quantity or a loose number for one', () => {

@@ -56,13 +56,23 @@ export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
   return text;
 }
 
+/** What follows is another product: the one that the item goes with, or takes the place of. */
+const ANOTHER = /\b(?:compatible with|replaces|replacement for|fits|(?:for use|works|used) with|(?:equivalent|equal|similar) to)\b/i;
+
+/** Whether the line gives this number only as that of another product. */
+export function isOfAnother(number: string, text: string): boolean {
+  const at = ANOTHER.exec(text)?.index;
+  const has = (part: string) => part.toLowerCase().includes(number.toLowerCase());
+  return at !== undefined && has(text.slice(at)) && !has(text.slice(0, at));
+}
+
 /**
  * What could be a part number in a line where nobody marked one: the whole line, then each word with letters
  * and digits that is not a size or a grade. Only one that the catalog has means anything.
  */
 export function typedNumbers(line: Line, pack: LoadedVerticalPack): string[] {
   const text = withoutQuantity(line, pack);
-  const words = text.split(/[\s,;:|()[\]"“”]+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ''));
+  const words = text.split(ANOTHER)[0]!.split(/[\s,;:|()[\]"“”]+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ''));
   const mixed = words.filter((w) => /[a-z]/i.test(w) && /\d/.test(w) && pack.unread(w).length > 0);
   return [...new Set([text, ...mixed])].filter((w) => /\d/.test(w) && normId(w).length >= 5).slice(0, 20);
 }
