@@ -59,6 +59,23 @@ export type ExtractLinesOutput = z.infer<typeof ExtractLinesOutputSchema>;
 export const ExtractHeaderOutputSchema = ExtractedHeaderSchema;
 export type ExtractHeaderOutput = z.infer<typeof ExtractHeaderOutputSchema>;
 
+/** What a buyer wants changed on a quote they were sent. */
+export const ReadChangesOutputSchema = z.object({
+  changes: z.array(
+    z.object({
+      action: z.enum(['quantity', 'remove', 'add']),
+      lineNo: z.number().int().nullable(),
+      qty: DecimalStringSchema.nullable(),
+      uom: z.string().nullable(),
+      text: z.string(),
+      partNumber: z.string().nullable(),
+      description: z.string().nullable(),
+    }),
+  ),
+  separateRequest: z.boolean(),
+});
+export type ReadChangesOutput = z.infer<typeof ReadChangesOutputSchema>;
+
 export const ReadScanOutputSchema = z.object({
   lines: z.array(LlmExtractedLineSchema),
   header: ExtractedHeaderSchema.optional(),
@@ -139,6 +156,7 @@ export const TASK_SCHEMAS: Record<TaskName, z.ZodTypeAny> = {
   map_columns: MapColumnsOutputSchema,
   extract_lines: ExtractLinesOutputSchema,
   extract_header: ExtractHeaderOutputSchema,
+  read_changes: ReadChangesOutputSchema,
   read_scan: ReadScanOutputSchema,
   enrich_item: EnrichItemOutputSchema,
   rerank: RerankOutputSchema,

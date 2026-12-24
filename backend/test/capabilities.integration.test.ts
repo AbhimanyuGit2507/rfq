@@ -183,7 +183,7 @@ it('shows an emailed answer on the quote it is about, and the quote on the answe
     await new Promise((r) => setTimeout(r, 100));
     answer = (await get('/v1/rfqs')).items.find((r: any) => !known.has(r.id));
   }
-  expect((await get(`/v1/rfqs/${answer.id}`)).about).toEqual({ quotationId: quote.id, quoteNumber: quote.quote_number });
+  expect((await get(`/v1/rfqs/${answer.id}`)).about).toEqual({ quotationId: quote.id, quoteNumber: quote.quote_number, rfqId: quote.rfq_id });
   const { items } = await get(`/v1/quotes/${quote.id}/buyer-responses`);
   expect(items).toEqual([expect.objectContaining({ action: 'email', buyerName: 'Pat', note: 'Can you do 300 instead of 200?', rfqId: answer.id })]);
 });

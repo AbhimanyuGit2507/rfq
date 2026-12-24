@@ -96,6 +96,22 @@ export class MockLlmProvider implements LlmProviderAdapter {
         };
       });
       out = { lines };
+    } else if (sys.includes('TASK:read_changes')) {
+      const quoted = (payload.quoteLines ?? []) as Array<{ lineNo: number; qty: string }>;
+      const none = { lineNo: null, qty: null, uom: null, partNumber: null, description: null };
+      const rows = String(payload.body ?? '').split(/\r?\n/).map((l) => l.trim());
+      const changes = rows.flatMap((text): object[] => {
+        const instead = text.match(/(\d[\d.]*)\s*([a-z]+)?\s+instead of\s+(\d+)/i);
+        if (instead) {
+          const line = quoted.find((l) => Number(l.qty) === Number(instead[3]));
+          return [{ ...none, action: 'quantity', lineNo: line?.lineNo ?? null, qty: instead[1], uom: instead[2] ?? null, text }];
+        }
+        const off = text.match(/remove line (\d+)/i);
+        if (off) return [{ ...none, action: 'remove', lineNo: Number(off[1]), text }];
+        const more = text.match(/also add (\d+)\s+([a-z]+)\s+(.+)/i);
+        return more ? [{ ...none, action: 'add', qty: more[1], uom: more[2], description: more[3], text }] : [];
+      });
+      out = { changes, separateRequest: changes.length === 0 && rows.some((l) => /^\d+\s+[a-z]+\s+\S/i.test(l)) };
     } else if (sys.includes('TASK:extract_header')) {
       const body = String(payload.body ?? '');
       const refMatch = body.match(/\b((?:RFQ|PO)-[A-Z0-9-]{1,20}|(?<=\b(?:RFQ|PO|Ref|Reference)\s*#?\s*:?\s*)(?!-)[A-Z0-9-]{3,20})/i);

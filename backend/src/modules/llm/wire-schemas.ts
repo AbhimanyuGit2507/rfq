@@ -85,6 +85,20 @@ export const WIRE_SCHEMAS: Record<TaskName, Schema> = {
   }),
   draft_clarification: obj({ subject: str, body: str }),
   draft_followup_opener: obj({ opener: str }),
+  read_changes: obj({
+    changes: list(
+      obj({
+        action: { type: 'string', enum: ['quantity', 'remove', 'add'] },
+        lineNo: nint,
+        qty: nstr,
+        uom: nstr,
+        text: str,
+        partNumber: nstr,
+        description: nstr,
+      }),
+    ),
+    separateRequest: { type: 'boolean' },
+  }),
   parse_vendor_reply: obj({
     lines: list(
       obj({

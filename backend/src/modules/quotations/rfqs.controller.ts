@@ -109,6 +109,12 @@ export class RfqsController {
         : [];
       const ownerMap = new Map(owners.map((u) => [u.id, u.name]));
 
+      const aboutIds = rfqs.map((r) => r.related_quote_id).filter((id): id is string => Boolean(id));
+      const aboutRows = aboutIds.length
+        ? await tx.quotation.findMany({ where: { id: { in: aboutIds } }, select: { id: true, quote_number: true } })
+        : [];
+      const aboutMap = new Map(aboutRows.map((a) => [a.id, a.quote_number]));
+
       const enriched = rfqs
         .map((r) => {
           const q = quoteByRfq.get(r.id);
@@ -132,6 +138,9 @@ export class RfqsController {
             quotationId: q?.id ?? null,
             quoteNumber: q?.quote_number ?? null,
             quoteStatus: q?.status ?? null,
+            aboutQuote: r.related_quote_id ? aboutMap.get(r.related_quote_id) ?? null : null,
+            /** Changes the buyer asked for on that quote. null when the email is not such an answer. */
+            changeCount: (r.header as { changes?: unknown[] }).changes?.length ?? null,
             version: v?.version ?? 1,
             rowVersion: v?.row_version ?? 1,
             blendedMargin: v?.blended_margin ? v.blended_margin.toString() : null,
@@ -167,7 +176,7 @@ export class RfqsController {
         ? await tx.customer.findUnique({ where: { id: rfq.customer_id }, select: { name: true } })
         : null;
       const about = rfq.related_quote_id
-        ? await tx.quotation.findUnique({ where: { id: rfq.related_quote_id }, select: { id: true, quote_number: true } })
+        ? await tx.quotation.findUnique({ where: { id: rfq.related_quote_id }, select: { id: true, quote_number: true, rfq_id: true } })
         : null;
       return { rfq, about, quotationId: q?.id ?? null, customerName: customer?.name ?? null };
     });
@@ -201,7 +210,7 @@ export class RfqsController {
       quote: quoteBundle,
       customerName: res.customerName,
       /** The earlier quote this email answers. */
-      about: res.about && { quotationId: res.about.id, quoteNumber: res.about.quote_number },
+      about: res.about && { quotationId: res.about.id, quoteNumber: res.about.quote_number, rfqId: res.about.rfq_id },
       failureReason:
         res.rfq.status === 'failed'
           ? ((res.rfq.stage_runs.findLast((r) => r.status === 'failed')?.error as { reason?: string } | null)?.reason ?? null)
@@ -273,6 +282,29 @@ export class RfqsController {
   @RequirePermission('quote:edit')
   async retry(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
     await this.requeue.retry(session, id);
+    return { ok: true };
+  }
+
+  /** Puts what the buyer asked for in their answer into the quote they answered. */
+  @Post(':id/apply-changes')
+  @RequirePermission('quote:edit')
+  async applyChanges(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    return this.quotes.applyBuyerChanges(session.tenantId, id, session.userId);
+  }
+
+  /** The buyer answered a quote, but the rep wants a quote of its own for it. */
+  @Post(':id/quote-separately')
+  @RequirePermission('quote:edit')
+  async quoteSeparately(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const rfq = await tx.rfq.findUnique({ where: { id } });
+      const { changes, unclear: _, ...header } = (rfq?.header ?? {}) as Record<string, unknown>;
+      if (rfq?.status !== 'needs_attention' || !changes) {
+        throw new AppError('INVALID_TRANSITION', 'This email is not waiting as an answer to a quote', HttpStatus.CONFLICT);
+      }
+      await tx.rfq.update({ where: { id }, data: { header: { ...header, separate: true } as object } });
+    });
+    await this.requeue.replay(session, id, 'understand.extract');
     return { ok: true };
   }
 

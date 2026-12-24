@@ -15,6 +15,7 @@ import {
   SubstitutesDialog,
   SuppliersDialog,
 } from './workbench/dialogs';
+import { AskedChanges } from './workbench/AskedChanges';
 import { GoesWith } from './workbench/GoesWith';
 import { type LineActions, OpenLine } from './workbench/OpenLine';
 import type { PriceMemory } from './workbench/PriceHint';
@@ -132,6 +133,14 @@ export function WorkbenchPage() {
   const readAgain = () =>
     void change(() => apiFetch(`/v1/rfqs/${id}/retry`, { method: 'POST' }), 'Reading it again. The quote appears here when it is done.');
 
+  const applyChanges = async (quoteRfqId: string | null) => {
+    const ok = await change(() => apiFetch(`/v1/rfqs/${id}/apply-changes`, { method: 'POST' }), 'Changes made. Check the quote and approve it.');
+    if (ok && quoteRfqId) {
+      await qc.invalidateQueries({ queryKey: ['rfq', quoteRfqId] });
+      navigate(`/rfq/${quoteRfqId}`);
+    }
+  };
+
   const patchLine = async (line: QuoteLine, patch: UndoStep['patch'], back: UndoStep['patch']) => {
     const ok = await change(() => send(`/lines/${line.id}`, 'PATCH', patch));
     if (ok) setUndo((s) => [...s.slice(-19), { lineId: line.id, patch: back }]);
@@ -248,6 +257,7 @@ export function WorkbenchPage() {
   }
 
   const { rfq } = data;
+  const answer = !quote && rfq.status === 'needs_attention' ? rfq.header?.changes : undefined;
   const guess = rfq.header?.customerGuess;
   const lineById = (lineId: string | null) => ordered.find((l) => l.id === lineId) ?? null;
   const rowProps = (line: QuoteLine) => ({
@@ -267,7 +277,7 @@ export function WorkbenchPage() {
         <div className="min-w-0 flex-1 basis-60">
           <h1 className="truncate text-lg font-semibold leading-tight">{rfq.message.subject || 'No subject'}</h1>
           <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-600">
-            <span className="tabular-nums">{quote?.quotation.quote_number ?? 'No quote yet'}</span>
+            <span className="tabular-nums">{quote?.quotation.quote_number ?? (answer && data.about ? `Answer to ${data.about.quoteNumber}` : 'No quote yet')}</span>
             {version && version.version > 1 && <span>version {version.version}</span>}
             <StatusBadge value={version?.status ?? rfq.status} />
           </div>
@@ -303,7 +313,7 @@ export function WorkbenchPage() {
         </div>
       )}
 
-      {data.about && (
+      {data.about && !answer && (
         <p className="bg-amber-200 px-5 py-2 text-sm">
           This email is about quote{' '}
           <Link to={`/quote/${data.about.quotationId}/preview`} className="font-semibold underline">
@@ -320,7 +330,19 @@ export function WorkbenchPage() {
 
         <div className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:shrink">
           <div className="min-h-0 flex-1 bg-slate-50 px-4 py-4 lg:overflow-auto">
-            {!quote || !version ? (
+            {answer && data.about ? (
+              <AskedChanges
+                changes={answer}
+                unclear={rfq.header?.unclear ?? []}
+                about={data.about}
+                busy={busy}
+                onApply={() => void applyChanges(data.about!.rfqId)}
+                onSeparate={() => void change(() => apiFetch(`/v1/rfqs/${id}/quote-separately`, { method: 'POST' }), 'Reading it as a request of its own')}
+                onDone={async () => {
+                  if (await change(() => apiFetch(`/v1/rfqs/${id}/close`, { method: 'POST' }))) navigate('/inbox');
+                }}
+              />
+            ) : !quote || !version ? (
               <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={readAgain} />
             ) : (
               <>

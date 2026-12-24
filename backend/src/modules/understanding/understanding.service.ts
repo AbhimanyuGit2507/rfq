@@ -7,18 +7,21 @@ import {
   ExtractedLine,
   ParsedDocument,
 } from '@cd/contracts';
+import type { QuoteLine } from '@prisma/client';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import {
   ClassifyOutput,
   ExtractHeaderOutput,
   ExtractLinesOutput,
   MapColumnsOutput,
+  ReadChangesOutput,
   ReadScanOutput,
 } from '../llm/llm.types.js';
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { withoutQuantity } from '../matching/match-inputs.js';
+import { checkChanges } from './buyer-changes.js';
 import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
@@ -30,6 +33,8 @@ import { splitText } from './text-chunks.js';
 const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
 /** Cleaned body sent to classification. Longer bodies keep their start and end, with the gap marked. */
 const CLASSIFY_BODY_LIMIT = 24_000;
+/** An answer to a quote is short. Anything longer is read as a request. */
+const ANSWER_LIMIT = 8_000;
 const PARSED_INTENTS = new Set(['NEW_RFQ', 'QUOTE_REVISION', 'PURCHASE_ORDER']);
 
 function bodyForClassify(body: string): string {
@@ -371,13 +376,82 @@ export class UnderstandingService {
     await this.enqueueExtract(params);
   }
 
+  /** The quote an email answers in words alone. A file with it is a request to read like any other. */
+  private async quoteAnsweredBy(
+    tx: TenantTx,
+    rfq: { intent: string; message_id: string; related_quote_id: string | null; header: unknown },
+  ) {
+    if (!rfq.related_quote_id || rfq.intent === 'PURCHASE_ORDER' || (rfq.header as { separate?: boolean }).separate) return null;
+    const files = await tx.attachment.count({
+      where: { message_id: rfq.message_id, OR: [{ NOT: { mime_type: { startsWith: 'image/' } } }, { size_bytes: { gte: LOGO_BYTES } }] },
+    });
+    if (files > 0) return null;
+    const quote = await tx.quotation.findUnique({ where: { id: rfq.related_quote_id } });
+    if (!quote) return null;
+    const lines = await tx.quoteLine.findMany({
+      where: { version: { quotation_id: quote.id, version: quote.current_version }, is_freight: false },
+      orderBy: { line_no: 'asc' },
+    });
+    return { customerId: quote.customer_id, lines };
+  }
+
+  /** Reads an answer to a quote as changes to that quote, for the rep to apply. False when it is a request of its own. */
+  private async saveChanges(params: {
+    tenantId: string;
+    rfqId: string;
+    startedAt: Date;
+    rfq: { header: unknown; message: { subject: string | null; body_text: string } };
+    quote: { customerId: string | null; lines: QuoteLine[] };
+  }): Promise<boolean> {
+    const body = newText(params.rfq.message.subject, params.rfq.message.body_text);
+    if (body === '' || body.length > ANSWER_LIMIT) return false;
+    const lines = params.quote.lines.map((l) => ({
+      lineNo: l.line_no,
+      qty: (l.requested_qty ?? l.qty).toString(),
+      uom: l.requested_uom ?? l.uom,
+      item: l.description_snapshot ?? l.raw_buyer_text ?? '',
+      buyerText: l.raw_buyer_text,
+    }));
+    const { output } = await this.llm.run<ReadChangesOutput>(
+      'read_changes',
+      { body, quoteLines: lines },
+      { tenantId: params.tenantId, rfqId: params.rfqId },
+    );
+    if (output.separateRequest) return false;
+    const found = checkChanges(output.changes, lines, body);
+    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await tx.stageRun.create({
+        data: {
+          tenant_id: params.tenantId,
+          rfq_id: params.rfqId,
+          stage: 'understand.extract',
+          attempt: 1,
+          status: 'ok',
+          output: output as unknown as object,
+          started_at: params.startedAt,
+          finished_at: new Date(),
+        },
+      });
+      await tx.rfq.update({
+        where: { id: params.rfqId },
+        data: {
+          status: 'needs_attention',
+          stage: 'understand.extract',
+          customer_id: params.quote.customerId,
+          header: { ...(params.rfq.header as object), ...found } as object,
+        },
+      });
+    });
+    return true;
+  }
+
   async runExtract(params: { tenantId: string; rfqId: string; requestId: string }): Promise<void> {
     const state = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const rfq = await tx.rfq.findUnique({
         where: { id: params.rfqId },
         include: { message: true },
       });
-      if (rfq?.stage === 'understand.extract') return 'extracted' as const;
+      if (rfq?.stage === 'understand.extract') return (rfq.header as { changes?: unknown } | null)?.changes ? null : ('extracted' as const);
       if (!rfq || rfq.stage !== 'understand.parse') return null;
       const parseRun = await tx.stageRun.findFirst({
         where: { rfq_id: params.rfqId, stage: 'understand.parse', status: 'ok' },
@@ -386,16 +460,19 @@ export class UnderstandingService {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
       // One email can hold several requests; each then has to be told which part of the body is its own.
       let request: string | undefined;
-      if ((await tx.rfq.count({ where: { message_id: rfq.message_id } })) > 1) {
+      const several = (await tx.rfq.count({ where: { message_id: rfq.message_id } })) > 1;
+      if (several) {
         const classified = await tx.stageRun.findFirst({
           where: { rfq_id: params.rfqId, stage: 'understand.classify', status: 'ok' },
           orderBy: { started_at: 'desc' },
         });
         request = (classified?.output as { summary?: string } | null)?.summary;
       }
+      const answered = !several && (await this.quoteAnsweredBy(tx, rfq));
       return {
         rfq,
         request,
+        answered,
         parsedDocs: (parseRun?.output ?? []) as unknown as ParsedDocument[],
         packId: settings?.vertical_pack ?? 'fasteners',
       };
@@ -407,6 +484,7 @@ export class UnderstandingService {
     }
 
     const startedAt = new Date();
+    if (state.answered && (await this.saveChanges({ ...params, startedAt, rfq: state.rfq, quote: state.answered }))) return;
     const pack = loadDefaultPack(state.packId);
     const attributeKeys = pack.spec.attributes.map((a) => a.key);
     const llmOpts = { tenantId: params.tenantId, rfqId: params.rfqId };

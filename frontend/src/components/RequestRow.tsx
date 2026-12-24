@@ -18,6 +18,8 @@ export interface InboxItem {
   quotationId: string | null;
   quoteNumber: string | null;
   quoteStatus: string | null;
+  aboutQuote: string | null;
+  changeCount: number | null;
   total: string | null;
   criticalCount: number;
   openLineCount: number;
@@ -27,6 +29,10 @@ export interface InboxItem {
 /** The next thing to do on a request, in words. */
 export function nextStep(r: InboxItem): { text: string; state: 'open' | 'manager' | 'settled' } | null {
   if (r.status === 'failed') return { text: 'Could not be read', state: 'manager' };
+  if (r.changeCount !== null && r.status === 'needs_attention') {
+    const what = r.changeCount === 0 ? 'Buyer answered' : `Buyer wants ${r.changeCount} ${r.changeCount === 1 ? 'change' : 'changes'} to`;
+    return { text: `${what} ${r.aboutQuote ?? 'a quote'}`, state: 'open' };
+  }
   if (!r.quotationId) return null;
   if (r.quoteStatus === 'sent') return { text: 'Sent', state: 'settled' };
   const parts = [

@@ -58,17 +58,33 @@ export interface QuoteVersion {
   exceptions: QuoteIssue[];
 }
 
+export interface BuyerChange {
+  action: 'quantity' | 'remove' | 'add';
+  lineNo: number | null;
+  item: string;
+  from: string | null;
+  qty: string | null;
+  uom: string | null;
+  text: string;
+}
+
 export interface RfqDetail {
   customerName: string | null;
   failureReason: string | null;
   /** The earlier quote this email answers. */
-  about: { quotationId: string; quoteNumber: string } | null;
+  about: { quotationId: string; quoteNumber: string; rfqId: string | null } | null;
   rfq: {
     id: string;
     status: string;
     failure_code: string | null;
     customer_id: string | null;
-    header: { customerGuess?: { id: string; name: string; reason: string } | null } | null;
+    header: {
+      customerGuess?: { id: string; name: string; reason: string } | null;
+      /** What the buyer wants changed on the quote they answered. */
+      changes?: BuyerChange[];
+      /** Parts of the answer a person has to read. */
+      unclear?: string[];
+    } | null;
     message: {
       subject: string | null;
       sender_address: string;

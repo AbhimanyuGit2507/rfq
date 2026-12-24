@@ -13,7 +13,7 @@ import {
   QuoteVersionStatus,
 } from '@cd/contracts';
 import { classifySubmission } from '@cd/pricing';
-import { Prisma, QuoteLine } from '@prisma/client';
+import { Prisma, QuoteLine, Rfq } from '@prisma/client';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { Decimal } from 'decimal.js';
 import { rememberSentQuote } from '../pricing/price-memory.js';
@@ -25,12 +25,13 @@ import { FollowupsService, QUOTE_REVISED } from '../followups/followups.service.
 import { retireAcceptanceOrders } from '../orders/acceptance.js';
 import { LlmService } from '../llm/llm.service.js';
 import { DraftClarificationOutput } from '../llm/llm.types.js';
-import { evidenceFor } from '../matching/match-inputs.js';
+import { evidenceFor, withoutQuantity } from '../matching/match-inputs.js';
 import { MatchingService } from '../matching/matching.service.js';
 import { QuotePricingService, RecomputeLineInput } from '../pricing/quote-pricing.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { askedItem, type BuyerChange } from '../understanding/buyer-changes.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 
 const ALLOWED_TRANSITIONS: Record<QuoteVersionStatus, QuoteVersionStatus[]> = {
@@ -66,6 +67,27 @@ function fixedPriceOf(l: {
     };
   }
   return null;
+}
+
+/** The changes waiting on an answer to a quote. */
+function changesToApply(rfq: Rfq | null): { quotationId: string; changes: BuyerChange[] } {
+  const changes = (rfq?.header as { changes?: BuyerChange[] } | undefined)?.changes ?? [];
+  if (!rfq) throw new AppError('NOT_FOUND', 'Request not found', HttpStatus.NOT_FOUND);
+  if (rfq.status !== 'needs_attention' || !rfq.related_quote_id || changes.length === 0) {
+    throw new AppError('INVALID_TRANSITION', 'There are no changes waiting on this email', HttpStatus.CONFLICT);
+  }
+  return { quotationId: rfq.related_quote_id, changes };
+}
+
+/** A quote can change after the buyer answered it. Then their "line 2" may be another item by now. */
+function assertStillThere(changes: readonly BuyerChange[], lines: readonly QuoteLine[]) {
+  const at = (c: BuyerChange) => {
+    const line = lines.find((l) => l.line_no === c.lineNo && (l.description_snapshot ?? l.raw_buyer_text ?? '') === c.item);
+    if (line) return line;
+    throw new AppError('INVALID_TRANSITION', `Line ${c.lineNo} of the quote is not what the buyer answered to any more. Open the quote and make the changes there.`, HttpStatus.CONFLICT);
+  };
+  for (const c of changes) if (c.action !== 'add') at(c);
+  return at;
 }
 
 /** A line carried into a new version, with everything it was matched and priced on. */
@@ -806,12 +828,12 @@ export class QuotationsService {
 
   /**
    * ERP prices for the current version, fetched outside any transaction (§8.2).
-   * `addItemId` tops up the stored prices; a different customer replaces them, since prices are per customer.
+   * `addItemIds` tops up the stored prices; a different customer replaces them, since prices are per customer.
    */
   private async livePrices(
     tenantId: string,
     quotationId: string,
-    change: { addItemId?: string; customerId?: string | null },
+    change: { addItemIds?: string[]; customerId?: string | null },
   ): Promise<LiveCommercialSnapshot | undefined> {
     const pre = await this.tenancy.withTenant(tenantId, async (tx) => {
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
@@ -825,7 +847,7 @@ export class QuotationsService {
       const newCustomer = change.customerId !== undefined && change.customerId !== q.customer_id;
       const customerId = newCustomer ? change.customerId : q.customer_id;
       const customer = customerId ? await tx.customer.findUnique({ where: { id: customerId } }) : null;
-      const wanted = newCustomer ? (v?.lines ?? []).map((l) => l.catalog_item_id) : [change.addItemId ?? null];
+      const wanted = newCustomer ? (v?.lines ?? []).map((l) => l.catalog_item_id) : (change.addItemIds ?? []);
       const items = await tx.catalogItem.findMany({
         where: { id: { in: wanted.filter((id): id is string => Boolean(id)) } },
         select: { erp_item_id: true },
@@ -854,7 +876,7 @@ export class QuotationsService {
     rowVersion: number;
     catalogItemId: string;
   }) {
-    const live = await this.livePrices(params.tenantId, params.quotationId, { addItemId: params.catalogItemId });
+    const live = await this.livePrices(params.tenantId, params.quotationId, { addItemIds: [params.catalogItemId] });
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const { quotation, version } = await this.loadEditableVersion(
         tx,
@@ -915,7 +937,7 @@ export class QuotationsService {
     body: { catalogItemId?: string; rawBuyerText?: string; qty: string; uom: string; unitPrice?: string; note?: string };
   }) {
     const live = params.body.catalogItemId
-      ? await this.livePrices(params.tenantId, params.quotationId, { addItemId: params.body.catalogItemId })
+      ? await this.livePrices(params.tenantId, params.quotationId, { addItemIds: [params.body.catalogItemId] })
       : undefined;
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const { quotation, version } = await this.loadEditableVersion(
@@ -962,6 +984,112 @@ export class QuotationsService {
 
     this.events.emitToTenant(params.tenantId, 'quote.updated', { id: params.quotationId });
     return this.getFullQuote(params.tenantId, params.quotationId);
+  }
+
+  /**
+   * Puts the changes a buyer asked for into the quote they answered, all of them or none. A quote that
+   * was approved or sent keeps its figures: the changes go into a new version for the rep to check.
+   */
+  async applyBuyerChanges(tenantId: string, rfqId: string, userId: string) {
+    const load = (tx: TenantTx) => tx.rfq.findUnique({ where: { id: rfqId } });
+    const { quotationId, frozen, customerId, packId, adds } = await this.tenancy.withTenant(tenantId, async (tx) => {
+      const { quotationId, changes } = changesToApply(await load(tx));
+      const q = await tx.quotation.findUniqueOrThrow({ where: { id: quotationId } });
+      const v = await tx.quoteVersion.findFirstOrThrow({ where: { quotation_id: q.id, version: q.current_version }, include: { lines: true } });
+      assertStillThere(changes, v.lines);
+      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId } });
+      return {
+        quotationId,
+        frozen: v.frozen_at !== null,
+        customerId: q.customer_id,
+        packId: settings?.vertical_pack ?? 'fasteners',
+        adds: changes.filter((c) => c.action === 'add'),
+      };
+    });
+
+    const pack = loadDefaultPack(packId);
+    const matches = await this.matching.proposeMatches({
+      tenantId,
+      packId,
+      useWording: true,
+      rfq: {
+        customer_id: customerId,
+        lines: adds.map((c, i) => ({
+          line_no: i + 1,
+          raw_text: askedItem(c.text),
+          description_raw: c.item,
+          part_number_raw: c.partNumber ?? null,
+          attributes: pack.extract(withoutQuantity({ raw_text: askedItem(c.text), qty: c.qty, uom_raw: c.uom }, pack)) as Prisma.JsonObject,
+          uom_raw: c.uom,
+          qty: c.qty,
+        })),
+      },
+    });
+    const found = matches.map((m) => m.chosen?.catalogItemId).filter((id): id is string => Boolean(id));
+    const live = found.length > 0 ? await this.livePrices(tenantId, quotationId, { addItemIds: found }) : undefined;
+
+    if (frozen) await this.createNewVersion(tenantId, quotationId, userId);
+    await this.tenancy.withTenant(tenantId, async (tx) => {
+      const { quotation, version } = await this.loadEditableVersion(tx, tenantId, quotationId);
+      // Read again under the lock, so pressing the button twice applies them once.
+      const { changes } = changesToApply(await load(tx));
+      const at = assertStillThere(changes, version.lines);
+      for (const c of changes) {
+        if (c.action === 'remove') await tx.quoteLine.delete({ where: { id: at(c).id } });
+        if (c.action === 'quantity') {
+          await tx.quoteLine.update({ where: { id: at(c).id }, data: { requested_qty: c.qty, ...(c.uom ? { requested_uom: c.uom } : {}) } });
+        }
+      }
+      const last = version.lines.reduce((m, l) => Math.max(m, l.line_no), 0);
+      for (const [i, c] of adds.entries()) {
+        const m = matches.find((r) => r.lineNo === i + 1);
+        await tx.quoteLine.create({
+          data: {
+            tenant_id: tenantId,
+            version_id: version.id,
+            line_no: last + 1 + i,
+            raw_buyer_text: c.text,
+            catalog_item_id: m?.chosen?.catalogItemId ?? null,
+            requested_qty: c.qty,
+            requested_uom: c.uom,
+            qty: c.qty ?? '0',
+            uom: c.uom ?? 'EA',
+            base_qty: c.qty ?? '0',
+            unit_price: '0.000000',
+            price_source: 'CATALOG_BASE',
+            extended_price: '0.00',
+            match_stage: m?.chosen?.stage ?? null,
+            match_confidence: (m?.confidence ?? 0).toFixed(3),
+            match_decision: m?.decision ?? 'no_match',
+            match_reason: m?.reason ?? null,
+            match_evidence: (m?.chosen?.evidence ?? undefined) as object | undefined,
+            alternatives: (m?.alternatives ?? []) as object,
+            source_via: 'free_text',
+          },
+        });
+      }
+      await tx.quoteVersion.update({ where: { id: version.id }, data: { status: 'in_review' } });
+      await tx.quotation.update({ where: { id: quotation.id }, data: { status: 'in_review' } });
+      await this.recomputeVersionInTx(tx, {
+        tenantId,
+        quotation,
+        version: { ...version, lines: await tx.quoteLine.findMany({ where: { version_id: version.id }, orderBy: { line_no: 'asc' } }) },
+        live,
+        incrementRowVersion: true,
+      });
+      await tx.rfq.update({ where: { id: rfqId }, data: { status: 'closed' } });
+      await this.audit.log(tx, {
+        tenantId,
+        actorType: 'user',
+        actorId: userId,
+        action: 'quote.buyer_changes',
+        entity: 'quotation',
+        entityId: quotationId,
+        after: { rfqId, version: version.version, changes: changes as unknown as object },
+      });
+    });
+    this.events.emitToTenant(tenantId, 'quote.updated', { id: quotationId });
+    return this.getFullQuote(tenantId, quotationId);
   }
 
   async deleteLine(params: { tenantId: string; quotationId: string; lineId: string; rowVersion: number }) {

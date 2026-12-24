@@ -7,6 +7,7 @@ export const LLM_TASK_NAMES = [
   'map_columns',
   'extract_lines',
   'extract_header',
+  'read_changes',
   'read_scan',
   'enrich_item',
   'rerank',
