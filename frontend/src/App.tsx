@@ -17,6 +17,7 @@ const phase2 = () => import('./routes/Phase2Pages');
 const phase3 = () => import('./routes/Phase3And4Pages');
 const AdminPage = page(admin, 'AdminPage');
 const TodayPage = page(() => import('./routes/TodayPage'), 'TodayPage');
+const EmailPage = page(() => import('./routes/EmailPage'), 'EmailPage');
 const CustomerPage = page(() => import('./routes/CustomerPage'), 'CustomerPage');
 const OnboardingPage = page(admin, 'OnboardingPage');
 const SettingsPage = page(admin, 'SettingsPage');
@@ -79,6 +80,8 @@ export function App() {
                 <Route path="rfq/:id" element={<WorkbenchPage />} />
                 <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
                 <Route path="approvals" element={<ApprovalsPage />} />
+                <Route path="email" element={<EmailPage />} />
+                <Route path="connect-email" element={<EmailPage />} />
                 <Route path="customers" element={<CustomersPage />} />
                 <Route path="customers/:id" element={<CustomerPage />} />
                 <Route path="catalog" element={<CatalogPage />} />

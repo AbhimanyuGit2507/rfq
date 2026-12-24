@@ -114,6 +114,7 @@ export function AppShell() {
     { to: '/sourcing', label: 'Supplier quotes', show: true },
     { to: '/aliases', label: 'Remembered wording', show: can('aliases:manage') || can('aliases:suggest') },
     { to: '/copilot', label: 'Ask a question', show: true },
+    { to: '/email', label: 'Your email', show: can('quote:send') },
     { to: '/price-rules', label: 'Price rules', show: can('rules:manage') },
     { to: '/reports', label: 'Reports', show: can('audit:view') },
     { to: '/onboarding', label: 'Setup', show: can('admin:users') },

@@ -1346,6 +1346,11 @@ export class QuotationsService {
   async buildReplyText(tenantId: string, quotationId: string) {
     const { quotation, version } = await this.getFullQuote(tenantId, quotationId);
     const hdr = (version.header ?? {}) as Record<string, string | null>;
+    const currency = await this.tenancy.withTenant(tenantId, async (tx) => {
+      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId }, select: { currency: true } });
+      return settings?.currency ?? 'USD';
+    });
+    const total = new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(version.total ?? 0));
     const lineCount = version.lines.filter((l) => !l.is_freight).length;
     const notes = version.exceptions
       .filter((e) => e.code === 'BROKEN_PACK_WARNING' || e.code === 'INSUFFICIENT_STOCK')
@@ -1354,13 +1359,12 @@ export class QuotationsService {
     const text = [
       `Hi ${hdr.contactName || 'there'},`,
       '',
-      `Please find attached Quote ${quotation.quote_number} (v${version.version}) for ${lineCount} line(s), totaling $${Number(version.total ?? 0).toFixed(2)} (valid until ${hdr.validUntil ?? 'TBD'}).`,
+      `Please find attached Quote ${quotation.quote_number} (v${version.version}) for ${lineCount} line(s), totaling ${total} (valid until ${hdr.validUntil ?? 'TBD'}).`,
       ...(notes.length > 0 ? ['', 'Please note:', ...notes.map((n) => `- ${n}`)] : []),
       '',
       'Let us know if you have any questions or would like to proceed.',
     ].join('\n');
 
-    const total = `$${Number(version.total ?? 0).toFixed(2)}`;
     const html = [
       `<p>Hi ${escapeHtml(hdr.contactName || 'there')},</p>`,
       `<p>Please find attached Quote <strong>${escapeHtml(quotation.quote_number)}</strong> (v${version.version}) for ${lineCount} line(s), totaling <strong>${total}</strong> (valid until ${escapeHtml(hdr.validUntil ?? 'TBD')}).</p>`,

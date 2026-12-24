@@ -55,7 +55,9 @@ export function TodayPage() {
   });
   const { data: orders } = useQuery({
     queryKey: ['orders', 'badge'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string; status: string; buyer_po_number?: string | null }> }>('/v1/orders'),
+    queryFn: () => apiFetch<{ items: Array<{ id: string; status: string; buyer_po_number?: string | null; header?: { source?: string; acceptedBy?: string | null } }> }>(
+        '/v1/orders',
+      ),
   });
 
   const replies = (notices?.items ?? []).filter((n) => !n.readAt && n.kind.startsWith('buyer.'));
@@ -123,7 +125,11 @@ export function TodayPage() {
             {toCheck.slice(0, 5).map((o) => (
               <li key={o.id}>
                 <Link to={`/orders/${o.id}`} className={line}>
-                  <span className="font-semibold">{o.buyer_po_number ? `Order ${o.buyer_po_number}` : 'Order without a PO number'}</span>
+                  <span className="font-semibold">{o.header?.source === 'buyer_acceptance'
+                      ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}`
+                      : o.buyer_po_number
+                        ? `Order ${o.buyer_po_number}`
+                        : 'Order without a PO number'}</span>
                 </Link>
               </li>
             ))}

@@ -696,7 +696,7 @@ export class ErpService {
           if (order) {
             throw new AppError(
               'INVALID_TRANSITION',
-              'A purchase order answers this quote. Write the sales order from that purchase order.',
+              'This quote has an order waiting under Orders. Write the sales order from there.',
               HttpStatus.CONFLICT,
               { orderId: order.id },
             );

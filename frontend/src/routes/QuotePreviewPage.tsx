@@ -3,6 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { SendEmailModal } from '../components/SendEmailModal';
+import { useMail } from '../lib/mail';
 import { StatusBadge, useToast } from '../components/ui';
 import { docName, type ErpWriteResult, finishErpWrite } from '../lib/erp';
 import { formatMoney, formatQty, formatRelativeAge, formatUnitPrice } from '../lib/format';
@@ -88,6 +90,10 @@ export function QuotePreviewPage() {
         `/v1/quotes/${id}/writes`,
       ),
   });
+
+  const { data: mail } = useMail();
+  const mailbox = mail?.account?.status === 'connected' ? mail.account.address : null;
+  const [sendOpen, setSendOpen] = useState(false);
 
   const handleRenderPdf = async () => {
     const res = await apiFetch<{ url: string }>(`/v1/quotes/${id}/render`, { method: 'POST' });
@@ -214,8 +220,13 @@ export function QuotePreviewPage() {
           <button type="button" onClick={() => void handleDownloadPdf()} className="btn">
             {final ? 'Download PDF' : 'Draft PDF'}
           </button>
+          {final && mailbox && (
+            <button type="button" onClick={() => setSendOpen(true)} className={`btn ${approved ? 'btn-primary' : ''}`}>
+              {approved ? 'Send the quote' : 'Send again'}
+            </button>
+          )}
           {final && (
-            <button type="button" onClick={() => void handleCopyReply()} className={`btn ${approved ? 'btn-primary' : ''}`}>
+            <button type="button" onClick={() => void handleCopyReply()} className={`btn ${approved && !mailbox ? 'btn-primary' : ''}`}>
               Copy the reply
             </button>
           )}
@@ -250,6 +261,16 @@ export function QuotePreviewPage() {
           </a>
         </p>
       )}
+
+      {approved && !mailbox && mail?.providers.some((p) => p.configured) && (
+        <p className="mb-4 text-sm text-slate-700">
+          <Link to="/email" className="font-medium text-blue-700 underline">
+            Connect your email
+          </Link>{' '}
+          to send quotes from here.
+        </p>
+      )}
+      {mailbox && <SendEmailModal quotationId={id!} from={mailbox} open={sendOpen} onClose={() => setSendOpen(false)} />}
 
       <BuyerReplies quotationId={id!} />
 

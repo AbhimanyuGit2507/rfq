@@ -1,7 +1,8 @@
-import crypto from 'node:crypto';
 import { Body, Controller, Get, HttpStatus, Param, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { sha256Hex } from '../../common/crypto.js';
+import { mintBuyerLink } from './buyer-link.js';
+import { createAcceptanceOrder } from '../orders/acceptance.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -47,42 +48,29 @@ export class BuyerLinksController {
     @CurrentSession() session: AuthenticatedSession,
     @Param('id') quotationId: string,
   ) {
-    const rawToken = crypto.randomBytes(24).toString('hex');
-    const tokenHash = sha256Hex(rawToken);
-    const expiresAt = new Date(Date.now() + 14 * 86_400_000);
-    const linkId = crypto.randomUUID();
-
-    await this.tenancy.withTenant(session.tenantId, async (tx) => {
+    const link = await this.tenancy.withTenant(session.tenantId, async (tx) => {
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
       if (q.status !== 'approved' && q.status !== 'sent') {
         throw new AppError('INVALID_TRANSITION', 'Approve or send quotation before creating buyer link', HttpStatus.CONFLICT);
       }
-      await tx.buyerQuoteLink.create({
-        data: {
-          id: linkId,
-          tenant_id: session.tenantId,
-          quotation_id: q.id,
-          version: q.current_version,
-          token_hash: tokenHash,
-          expires_at: expiresAt,
-        },
-      });
+      const made = await mintBuyerLink(tx, session.tenantId, q.id, q.current_version);
       await this.audit.log(tx, {
         tenantId: session.tenantId,
         actorType: 'user',
         actorId: session.userId,
         action: 'quote.buyer_link_created',
         entity: 'buyer_quote_link',
-        entityId: linkId,
+        entityId: made.id,
       });
+      return made;
     });
 
     await this.platform.getPrismaClient().$executeRaw`
-      SELECT platform.register_buyer_link(${tokenHash}, ${session.tenantId}::uuid, ${linkId}::uuid, ${expiresAt})
+      SELECT platform.register_buyer_link(${sha256Hex(link.token)}, ${session.tenantId}::uuid, ${link.id}::uuid, ${link.expiresAt})
     `;
 
-    return { token: rawToken, linkId, expiresAt };
+    return { token: link.token, linkId: link.id, expiresAt: link.expiresAt };
   }
 
   @Public()
@@ -234,6 +222,7 @@ export class BuyerLinksController {
       if (body.action === 'accept') {
         await tx.quotation.update({ where: { id: link.quotation_id }, data: { outcome: 'won' } });
         await this.followups.cancelAllForQuotation(tx, link.quotation_id, 'buyer_accepted_link');
+        await createAcceptanceOrder(tx, route.tenant_id, link.quotation_id, link.version, body.buyerName ?? null);
       }
       const rfq = q.rfq_id ? await tx.rfq.findUnique({ where: { id: q.rfq_id }, select: { owner_user_id: true } }) : null;
       // Told to whoever owns the quote; with no owner, to everyone who can see unassigned work.

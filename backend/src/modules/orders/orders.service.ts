@@ -11,6 +11,7 @@ import { buildOrderErpReference, DocumentSource, DocumentTarget, ErpService } fr
 import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
+import { assertNotAlreadyWritten, retireAcceptanceOrders } from './acceptance.js';
 
 /**
  * How a difference was settled. Other values (such as `waive`) only acknowledge it: the order then
@@ -100,6 +101,7 @@ export class OrdersService {
           },
         });
       }
+      if (quote) await retireAcceptanceOrders(tx, quote.id, order.id);
       await this.refreshDifferences(tx, order);
 
       await tx.rfq.update({
@@ -380,6 +382,7 @@ export class OrdersService {
           updated_at: new Date(),
         },
       });
+      await retireAcceptanceOrders(tx, quote.id, linked.id);
       await this.refreshDifferences(tx, linked);
       await this.audit.log(tx, {
         tenantId,
@@ -478,6 +481,7 @@ export class OrdersService {
     if (!LINKABLE.includes(quote.status) && quote.status !== 'superseded') {
       throw new AppError('INVALID_TRANSITION', 'The linked quote was never approved', HttpStatus.CONFLICT);
     }
+    await assertNotAlreadyWritten(tx, order.quote_id, order.id);
     const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id } }) : null;
     if (!customer) {
       throw new AppError('VALIDATION_FAILED', 'Customer is required for ERP write-back', HttpStatus.BAD_REQUEST);
