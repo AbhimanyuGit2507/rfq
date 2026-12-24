@@ -21,7 +21,8 @@ import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ErpService } from '../erp/erp.service.js';
 import { EventsGateway } from '../events/events.gateway.js';
-import { FollowupsService } from '../followups/followups.service.js';
+import { FollowupsService, QUOTE_REVISED } from '../followups/followups.service.js';
+import { retireAcceptanceOrders } from '../orders/acceptance.js';
 import { LlmService } from '../llm/llm.service.js';
 import { DraftClarificationOutput } from '../llm/llm.types.js';
 import { evidenceFor } from '../matching/match-inputs.js';
@@ -1152,6 +1153,9 @@ export class QuotationsService {
       }
 
       await tx.quoteVersion.update({ where: { id: v.id }, data: { status: 'superseded' } });
+      // Drafted follow-ups and an unwritten online acceptance belong to the figures being replaced.
+      await this.followups.cancelAllForQuotation(tx, q.id, QUOTE_REVISED);
+      await retireAcceptanceOrders(tx, tenantId, q.id);
       const nextVer = v.version + 1;
       const newVerId = crypto.randomUUID();
       await tx.quoteVersion.create({

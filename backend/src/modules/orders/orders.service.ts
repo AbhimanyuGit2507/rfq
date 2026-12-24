@@ -3,7 +3,6 @@ import type { ExtractedHeader, FreightConfig, ItemPricingData, MatchResult, UomC
 import { compareOrder, dec, OrderDiffItem } from '@cd/pricing';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
-import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { buildOrderDocument, convertOrderLine } from '../erp/erp-document.js';
@@ -11,7 +10,8 @@ import { buildOrderErpReference, DocumentSource, DocumentTarget, ErpService } fr
 import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
-import { assertNotAlreadyWritten, retireAcceptanceOrders } from './acceptance.js';
+import { documentFromQuote } from '../erp/quote-document.js';
+import { assertNotAlreadyWritten, isAcceptance, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
 
 /**
  * How a difference was settled. Other values (such as `waive`) only acknowledge it: the order then
@@ -72,7 +72,7 @@ export class OrdersService {
       const matchByLine = await this.matchesOf(tx, rfq.id);
       const hdr = (rfq.header ?? {}) as Partial<ExtractedHeader>;
       const itemIds = [...matchByLine.values()].flatMap((m) => (m.chosen ? [m.chosen.catalogItemId] : []));
-      const quote = await this.findQuote(tx, rfq, hdr, new Set(itemIds));
+      const { quote, named } = await this.findQuote(tx, rfq, hdr, new Set(itemIds));
 
       const order = await tx.inboundOrder.create({
         data: {
@@ -101,7 +101,8 @@ export class OrdersService {
           },
         });
       }
-      if (quote) await retireAcceptanceOrders(tx, quote.id, order.id);
+      // Only when the order says which quote it answers. A likeness of items is not enough to cancel anything.
+      if (quote && named) await retireAcceptanceOrders(tx, params.tenantId, quote.id, order.id);
       await this.refreshDifferences(tx, order);
 
       await tx.rfq.update({
@@ -132,15 +133,15 @@ export class OrdersService {
   ) {
     if (hdr.quoteReference) {
       const named = await tx.quotation.findFirst({ where: { quote_number: hdr.quoteReference } });
-      if (named) return named;
+      if (named) return { quote: named, named: true };
       // The buyer may quote the document number they saw on the QuickBooks estimate
       const log = await tx.erpWritebackLog.findFirst({ where: { erp_reference: hdr.quoteReference, status: 'SUCCESS' } });
-      if (log) return tx.quotation.findUnique({ where: { id: log.quotation_id } });
+      if (log) return { quote: await tx.quotation.findUnique({ where: { id: log.quotation_id } }), named: true };
     } else if (rfq.related_quote_id) {
       const related = await tx.quotation.findUnique({ where: { id: rfq.related_quote_id } });
-      if (related) return related;
+      if (related) return { quote: related, named: true };
     }
-    if (!rfq.customer_id || poItemIds.size === 0) return null;
+    if (!rfq.customer_id || poItemIds.size === 0) return { quote: null, named: false };
 
     const candidates = await tx.quotation.findMany({
       where: {
@@ -151,13 +152,13 @@ export class OrdersService {
       orderBy: { created_at: 'desc' },
       include: { versions: { orderBy: { version: 'desc' }, take: 1, include: { lines: true } } },
     });
-    return (
+    const alike =
       candidates.find((cand) => {
         const quoted = new Set((cand.versions[0]?.lines ?? []).flatMap((l) => (l.catalog_item_id ? [l.catalog_item_id] : [])));
         const overlap = [...quoted].filter((id) => poItemIds.has(id)).length;
         return quoted.size > 0 && overlap / Math.max(poItemIds.size, quoted.size) >= 0.6;
-      }) ?? null
-    );
+      }) ?? null;
+    return { quote: alike, named: false };
   }
 
   /** The version the buyer has seen: the latest one approved or sent, not a draft made since. */
@@ -175,7 +176,11 @@ export class OrdersService {
   /** Everything the comparison and the sales order both need, read from the stored order. */
   private async loadOrder(tx: TenantTx, order: InboundOrder) {
     const lines = await tx.inboundOrderLine.findMany({ where: { order_id: order.id }, orderBy: { line_no: 'asc' } });
-    const rfqLines = await tx.rfqLine.findMany({ where: { rfq_id: order.rfq_id }, select: { line_no: true, attributes: true } });
+    // An accepted quote's order hangs off the request it was quoted from, whose line numbers and
+    // stated prices are not the order's.
+    const rfqLines = isAcceptance(order.header)
+      ? []
+      : await tx.rfqLine.findMany({ where: { rfq_id: order.rfq_id }, select: { line_no: true, attributes: true } });
     const attributes = new Map(rfqLines.map((l) => [l.line_no, l.attributes]));
     const settings = await tx.tenantSettings.findFirst({ select: { vertical_pack: true } });
     const uomSynonyms = loadDefaultPack(settings?.vertical_pack ?? 'fasteners').spec.uom_synonyms;
@@ -382,7 +387,7 @@ export class OrdersService {
           updated_at: new Date(),
         },
       });
-      await retireAcceptanceOrders(tx, quote.id, linked.id);
+      await retireAcceptanceOrders(tx, tenantId, quote.id, linked.id);
       await this.refreshDifferences(tx, linked);
       await this.audit.log(tx, {
         tenantId,
@@ -481,10 +486,26 @@ export class OrdersService {
     if (!LINKABLE.includes(quote.status) && quote.status !== 'superseded') {
       throw new AppError('INVALID_TRANSITION', 'The linked quote was never approved', HttpStatus.CONFLICT);
     }
-    await assertNotAlreadyWritten(tx, order.quote_id, order.id);
+    await assertNotAlreadyWritten(tx, tenantId, order);
     const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id } }) : null;
     if (!customer) {
       throw new AppError('VALIDATION_FAILED', 'Customer is required for ERP write-back', HttpStatus.BAD_REQUEST);
+    }
+    const quoteNumber = (await tx.quotation.findUnique({ where: { id: order.quote_id }, select: { quote_number: true } }))?.quote_number;
+    // An accepted quote is written exactly as the buyer saw it, line by line.
+    if (isAcceptance(order.header)) {
+      const built = await documentFromQuote(tx, {
+        version: quote,
+        customer,
+        target,
+        head: {
+          docType: 'SALES_ORDER',
+          reference: buildOrderErpReference(order.id),
+          memo: `Accepted online | ${quoteNumber}`,
+          buyerPo: (order.header as { buyerReference?: string | null }).buyerReference ?? undefined,
+        },
+      });
+      return { ...built, quotationId: order.quote_id, version: quote.version, idempotencyKey: orderWriteKey(tenantId, order.id) };
     }
 
     const settled = (kind: string, lineId: string | null, resolution: string) =>
@@ -506,7 +527,7 @@ export class OrdersService {
         date: new Date().toISOString().slice(0, 10),
         memo: [
           order.buyer_po_number ? `PO ${order.buyer_po_number}` : null,
-          (await tx.quotation.findUnique({ where: { id: order.quote_id }, select: { quote_number: true } }))?.quote_number,
+          quoteNumber,
         ]
           .filter(Boolean)
           .join(' | '),
@@ -547,7 +568,7 @@ export class OrdersService {
       ...built,
       quotationId: order.quote_id,
       version: quote.version,
-      idempotencyKey: sha256Hex(`${tenantId}|order|${order.id}|SALES_ORDER`),
+      idempotencyKey: orderWriteKey(tenantId, order.id),
     };
   }
 }

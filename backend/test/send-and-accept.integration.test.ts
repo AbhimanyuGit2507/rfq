@@ -105,6 +105,7 @@ describe('sending from a rep’s own mailbox', () => {
     expect(orders.body.items).toHaveLength(1);
     expect(orders.body.items[0]).toMatchObject({ quote_id: quoteId, status: 'pending_review', header: { source: 'buyer_acceptance', acceptedBy: 'Pat' } });
     expect(orders.body.items[0].lines).toHaveLength(1);
+    expect(Number(orders.body.items[0].lines[0].unit_price)).toBe(0.71);
     await stack.api('post', `/v1/orders/${orders.body.items[0].id}/approve`).expect(201);
   });
 });
@@ -135,5 +136,83 @@ describe('what was sent is remembered', () => {
     expect(res.body.total).toBe(1);
     expect(res.body.quotes[0].lines).toEqual([expect.objectContaining({ result: 'same', sentSku: 'HB-316', priceDiffers: false })]);
     expect(await stack.get(TenancyService).withTenant(TENANT, (tx) => tx.stageRun.count())).toBe(before);
+  });
+});
+
+describe('an acceptance that has gone stale', () => {
+  const anyone = () => request(stack.app.getHttpServer());
+  const get = async (path: string) => (await stack.api('get', path).expect(200)).body;
+  const ordersOf = async (id: string) => (await get('/v1/orders')).items.filter((o: { quote_id: string }) => o.quote_id === id);
+  const linkFor = async (id: string) => (await stack.api('post', `/v1/quotes/${id}/buyer-link`).expect(201)).body.token as string;
+  const answer = (token: string, over: object) => anyone().post(`/v1/buyer-links/${token}/respond`).send(over);
+  const submit = async (id: string) => {
+    const { version } = await get(`/v1/quotes/${id}`);
+    await stack.api('post', `/v1/quotes/${id}/submit`, { rowVersion: version.row_version }).expect(201);
+    await stack.api('post', `/v1/quotes/${id}/mark-sent`).expect(201);
+  };
+  let id: string;
+
+  it('is replaced when the quote is revised and accepted again', async () => {
+    const made = await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject: 'RFQ 3', body: 'Please quote\n50 ea 1/2-13 x 2 316 SS hex bolt\n' });
+    id = made.quote.id;
+    await submit(id);
+    await answer(await linkFor(id), { action: 'accept', buyerName: 'Pat' }).expect(201);
+    expect(await ordersOf(id)).toEqual([expect.objectContaining({ quote_version: 1, status: 'pending_review' })]);
+
+    await stack.api('post', `/v1/quotes/${id}/new-version`).expect(201);
+    expect(await ordersOf(id)).toEqual([expect.objectContaining({ status: 'cancelled' })]);
+    const { version } = await get(`/v1/quotes/${id}`);
+    await stack.api('patch', `/v1/quotes/${id}/lines/${version.lines[0].id}`, { rowVersion: version.row_version, qty: '75' }).expect(200);
+    await submit(id);
+    await answer(await linkFor(id), { action: 'accept', buyerName: 'Pat' }).expect(201);
+    const live = (await ordersOf(id)).filter((o: { status: string }) => o.status !== 'cancelled');
+    expect(live).toEqual([expect.objectContaining({ quote_version: 2 })]);
+    expect(Number(live[0].lines[0].qty)).toBe(75);
+  });
+
+  it('stays, and blocks a second sales order, once it has been exported', async () => {
+    const [order] = (await ordersOf(id)).filter((o: { status: string }) => o.status === 'pending_review');
+    await stack.api('post', `/v1/orders/${order.id}/approve`).expect(201);
+    const written = await stack.api('post', `/v1/orders/${order.id}/write`).expect(201);
+    expect(written.body.status).toBe('EXPORTED');
+
+    const { quotation } = await get(`/v1/quotes/${id}`);
+    await stack.deliver({
+      from: 'Pat <pat@buyerco.test>',
+      subject: 'Purchase Order PO-9',
+      body: `Please ship against quote ${quotation.quote_number}\n75 ea 1/2-13 x 2 316 SS hex bolt\n`,
+    });
+    let po: { id: string } | undefined;
+    for (let i = 0; i < 100 && !po; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      po = (await ordersOf(id)).find((o: { header: { source?: string } }) => o.header.source !== 'buyer_acceptance');
+    }
+    expect(po).toBeDefined();
+    expect((await ordersOf(id)).find((o: { id: string }) => o.id === order.id).status).toBe('approved');
+    await stack.api('post', `/v1/orders/${po!.id}/approve`).expect(201);
+    const second = await stack.api('post', `/v1/orders/${po!.id}/write`).expect(409);
+    expect(second.body.error.message).toContain('already written or exported');
+  });
+
+  it('cannot be made from a quote marked lost', async () => {
+    const made = await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject: 'RFQ 4', body: 'Please quote\n10 ea 1/2-13 x 2 316 SS hex bolt\n' });
+    await submit(made.quote.id);
+    const token = await linkFor(made.quote.id);
+    await stack.api('post', `/v1/quotes/${made.quote.id}/outcome`, { outcome: 'lost', reason: 'price' }).expect(201);
+    await answer(token, { action: 'accept', buyerName: 'Pat' }).expect(409);
+    expect(await ordersOf(made.quote.id)).toEqual([]);
+  });
+
+  it('does not send twice when the provider may already have the email', async () => {
+    const made = await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject: 'RFQ 5', body: 'Please quote\n20 ea 1/2-13 x 2 316 SS hex bolt\n' });
+    await submit(made.quote.id);
+    const message = email();
+    google.fail = true;
+    await stack.api('post', `/v1/quotes/${made.quote.id}/send-email`, message).expect(409);
+    google.fail = false;
+    const sent = google.sent.length;
+    const again = await stack.api('post', `/v1/quotes/${made.quote.id}/send-email`, message).expect(409);
+    expect(again.body.error.message).toContain('Sent folder');
+    expect(google.sent).toHaveLength(sent);
   });
 });

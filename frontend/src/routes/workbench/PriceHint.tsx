@@ -3,7 +3,7 @@ import { formatUnitPrice } from '../../lib/format';
 
 export interface PriceMemory {
   lineId: string;
-  last: { unitPrice: string; sentAt: string; quoteNumber: string; won: boolean } | null;
+  last: { unitPrice: string; sentAt: string; quoteNumber: string | null; won: boolean } | null;
   peers: { unitPrice: string; customers: number } | null;
   suggest: string | null;
 }
@@ -16,8 +16,8 @@ export function PriceHint({ memory, frozen, onUse }: { memory: PriceMemory | und
   return (
     <div className="mt-0.5 text-xs">
       {memory.last && (
-        <div className="text-slate-500" title={`Quote ${memory.last.quoteNumber}`}>
-          {memory.last.won ? 'Paid' : 'Quoted'} {formatUnitPrice(memory.last.unitPrice)}, {shortDay(memory.last.sentAt)}
+        <div className="text-slate-500" title={memory.last.quoteNumber ? `Quote ${memory.last.quoteNumber}` : undefined}>
+          {memory.last.won ? 'Accepted' : 'Quoted'} {formatUnitPrice(memory.last.unitPrice)}, {shortDay(memory.last.sentAt)}
         </div>
       )}
       {memory.suggest && (

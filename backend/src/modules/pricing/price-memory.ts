@@ -48,7 +48,8 @@ export function remember(past: PastPrice[], itemId: string, customerId: string |
   };
 }
 
-export async function priceMemory(tx: TenantTx, quotationId: string) {
+/** What was paid is company knowledge; `quoteNumbers` is off for someone who may not open others' quotes. */
+export async function priceMemory(tx: TenantTx, quotationId: string, opts: { quoteNumbers: boolean }) {
   const quote = await tx.quotation.findUnique({ where: { id: quotationId } });
   if (!quote) return null;
   const version = await tx.quoteVersion.findFirst({
@@ -82,7 +83,7 @@ export async function priceMemory(tx: TenantTx, quotationId: string) {
         lineId: l.id,
         uom: l.uom,
         last: memory.last
-          ? { unitPrice: perUnit(memory.last.perBase), sentAt: memory.last.sentAt, quoteNumber: memory.last.quoteNumber, won: memory.last.won }
+          ? { unitPrice: perUnit(memory.last.perBase), sentAt: memory.last.sentAt, quoteNumber: opts.quoteNumbers ? memory.last.quoteNumber : null, won: memory.last.won }
           : null,
         peers: memory.peers ? { unitPrice: going!.toFixed(), customers: memory.peers.customers } : null,
         suggest: going && current.lt(going.mul(WORTH_SAYING)) ? going.toFixed() : null,

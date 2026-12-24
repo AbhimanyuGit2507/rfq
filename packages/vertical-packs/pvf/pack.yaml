@@ -3,6 +3,7 @@ version: 1
 attributes:
   - key: nominal_size
     fit: true
+    primary: true
     type: text
     reliability: high
   - key: schedule
@@ -31,7 +32,7 @@ attributes:
     reliability: medium
 extractors:
   - name: nps_size
-    regex: '(?<nps>\d+/\d+|\d+(?:\.\d+)?)\s*(?:"|in|inch|nps)'
+    regex: '(?<![\w./-])(?<nps>\d+[- ]+\d+/(?:2|4|8)|\d+/\d+|\d*\.\d+|\d+)\s*(?:"|in\b|inch|nps)'
     emits:
       nominal_size: "NPS {nps}"
   - name: dn_size

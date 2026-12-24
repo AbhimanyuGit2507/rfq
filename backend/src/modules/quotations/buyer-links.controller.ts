@@ -9,7 +9,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { EventsGateway } from '../events/events.gateway.js';
 import { CurrentSession, Public, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
-import { FollowupsService } from '../followups/followups.service.js';
+import { BUYER_REPLIED, FollowupsService } from '../followups/followups.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
@@ -178,11 +178,16 @@ export class BuyerLinksController {
         throw new AppError('INVALID_TRANSITION', 'Quote link has already been accepted', HttpStatus.CONFLICT);
       }
       // Locked so a revision cannot start between this check and the acceptance.
-      const [q] = await tx.$queryRaw<Array<{ current_version: number; quote_number: string; owner_user_id: string | null; rfq_id: string | null }>>`
-        SELECT current_version, quote_number, owner_user_id, rfq_id FROM public.quotations
+      const [q] = await tx.$queryRaw<
+        Array<{ current_version: number; quote_number: string; owner_user_id: string | null; rfq_id: string | null; outcome: string | null }>
+      >`
+        SELECT current_version, quote_number, owner_user_id, rfq_id, outcome FROM public.quotations
         WHERE id = ${link.quotation_id}::uuid FOR UPDATE`;
       if (!q) throw new AppError('NOT_FOUND', 'Quote not found', HttpStatus.NOT_FOUND);
       assertCurrent(link.version, q.current_version);
+      if (body.action === 'accept' && q.outcome === 'lost') {
+        throw new AppError('INVALID_TRANSITION', 'This quote has been closed. Ask your supplier for an updated one.', HttpStatus.CONFLICT);
+      }
       const version = await tx.quoteVersion.findUnique({
         where: {
           tenant_id_quotation_id_version: { tenant_id: route.tenant_id, quotation_id: link.quotation_id, version: link.version },
@@ -223,6 +228,9 @@ export class BuyerLinksController {
         await tx.quotation.update({ where: { id: link.quotation_id }, data: { outcome: 'won' } });
         await this.followups.cancelAllForQuotation(tx, link.quotation_id, 'buyer_accepted_link');
         await createAcceptanceOrder(tx, route.tenant_id, link.quotation_id, link.version, body.buyerName ?? null);
+      } else {
+        // No "just following up" while a question is waiting for an answer.
+        await this.followups.cancelAllForQuotation(tx, link.quotation_id, BUYER_REPLIED);
       }
       const rfq = q.rfq_id ? await tx.rfq.findUnique({ where: { id: q.rfq_id }, select: { owner_user_id: true } }) : null;
       // Told to whoever owns the quote; with no owner, to everyone who can see unassigned work.

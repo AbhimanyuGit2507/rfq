@@ -24,6 +24,9 @@ import {
 /** Stands for the buyer's private link, which is only made when the email really goes. */
 export const LINK_PLACEHOLDER = '{link}';
 const STATE_MINUTES = 15;
+/** A send still marked as going after this long was interrupted. */
+const SEND_MINUTES = 2;
+const UNCONFIRMED = 'We could not confirm that this email went. Look in your Sent folder before sending it again.';
 
 export interface SendRequest {
   to: string;
@@ -149,7 +152,11 @@ export class MailService {
         where: { tenant_id_idempotency_key: { tenant_id: tenantId, idempotency_key: req.idempotencyKey } },
       });
       if (earlier?.status === 'sent') return { done: earlier.id } as const;
-      if (earlier?.status === 'sending') throw conflict('This email is already being sent');
+      if (earlier?.status === 'sending' && Date.now() - earlier.created_at.getTime() < SEND_MINUTES * 60_000) {
+        throw conflict('This email is already being sent');
+      }
+      // Only a send that certainly did not leave is tried again under the same key.
+      if (earlier && earlier.status !== 'failed') throw conflict(UNCONFIRMED);
 
       const record = {
         quotation_id: quotationId,
@@ -161,10 +168,12 @@ export class MailService {
         status: 'sending',
         error: null,
       };
-      // The unique key makes a second request arriving at the same moment fail here.
-      const email = earlier
-        ? await tx.sentEmail.update({ where: { id: earlier.id }, data: record })
-        : await tx.sentEmail.create({ data: { tenant_id: tenantId, idempotency_key: req.idempotencyKey, ...record } });
+      // A second request at the same moment fails here: on the unique key, or on claiming the failed row.
+      if (earlier) {
+        const claimed = await tx.sentEmail.updateMany({ where: { id: earlier.id, status: 'failed' }, data: { ...record, created_at: new Date() } });
+        if (claimed.count !== 1) throw conflict('This email is already being sent');
+      }
+      const email = earlier ?? (await tx.sentEmail.create({ data: { tenant_id: tenantId, idempotency_key: req.idempotencyKey, ...record } }));
 
       const link = req.body.includes(LINK_PLACEHOLDER) ? await mintBuyerLink(tx, tenantId, quotationId, quote.current_version) : null;
       return { email, account, quote, link } as const;
@@ -172,6 +181,8 @@ export class MailService {
     if ('done' in prepared) return { id: prepared.done, status: 'sent' };
     const { email, account, quote, link } = prepared;
     const provider = account.provider as ProviderId;
+    // Set once the provider may have the message: from then on a failure does not prove it was not sent.
+    let handedOver = false;
 
     try {
       let body = req.body;
@@ -192,16 +203,23 @@ export class MailService {
         },
       });
       const token = await this.accessToken(tenantId, account.id, provider, account.tokens_enc);
+      handedOver = true;
       const res = await PROVIDERS[provider].send(token, mime);
+      // A refusal is certain; a server error or a timeout is not.
+      if (res.status < 500 && !res.ok) handedOver = false;
       if (res.status === 401) throw new ReconnectNeeded('The mailbox refused the sign-in');
       if (!res.ok) throw new Error(`${PROVIDERS[provider].label} did not take the email (${res.status})`);
     } catch (err) {
       const reconnect = err instanceof ReconnectNeeded;
       await this.tenancy.withTenant(tenantId, async (tx) => {
-        await tx.sentEmail.update({ where: { id: email.id }, data: { status: 'failed', error: String((err as Error).message).slice(0, 500) } });
+        await tx.sentEmail.update({
+          where: { id: email.id },
+          data: { status: handedOver ? 'unconfirmed' : 'failed', error: String((err as Error).message).slice(0, 500) },
+        });
         if (reconnect) await tx.mailAccount.update({ where: { id: account.id }, data: { status: 'reconnect' } });
       });
       if (err instanceof AppError) throw err;
+      if (handedOver) throw conflict(UNCONFIRMED);
       throw conflict(
         reconnect
           ? 'Your email connection has ended. Connect it again in Settings.'

@@ -84,6 +84,7 @@ attributes:
     reliability: high
   - key: diameter
     fit: true
+    primary: true
     type: length
     base_unit: in
     tolerance: "0.001"

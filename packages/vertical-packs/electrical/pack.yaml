@@ -3,6 +3,7 @@ version: 1
 attributes:
   - key: gauge
     fit: true
+    primary: true
     type: text
     reliability: high
   - key: voltage

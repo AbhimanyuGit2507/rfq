@@ -19,6 +19,22 @@ describe('a substitute', () => {
     expect(diff(original, 'Hex Cap Screw 1/2-13 x 2 316 stainless')?.join()).toMatch(/material .*316.* instead of .*304/);
   });
 
+  it('is refused for pipe fittings of another size, however the size is written', () => {
+    const pvf = loadDefaultPack('pvf');
+    const valve = (size: string) => pvf.extract(`Ball valve ${size} 316`);
+    expect(valve('1-1/2"').nominal_size).toBe('nps 1-1/2');
+    expect(valve('1-1/4 in').nominal_size).toBe('nps 1-1/4');
+    expect(pvf.extract('10 ea 1 1/2" ball valve').nominal_size).toBe('nps 1-1/2');
+    expect(substituteDifferences(pvf, valve('1-1/2"'), valve('1/2"'))).toBeNull();
+    expect(substituteDifferences(pvf, valve('1-1/2"'), valve('1-1/2"'))).toEqual([]);
+  });
+
+  it('is refused for electrical items whose only common value is the voltage', () => {
+    const electrical = loadDefaultPack('electrical');
+    const breaker = (amps: string) => electrical.extract(`Breaker ${amps} 120V`);
+    expect(substituteDifferences(electrical, breaker('20A'), breaker('15A'))).toBeNull();
+  });
+
   it('is refused when neither size could be read', () => {
     expect(diff('Shop towel red', 'Shop towel blue')).toBeNull();
   });

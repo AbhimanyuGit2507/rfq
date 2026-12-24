@@ -302,13 +302,20 @@ describe('ERP write-back and purchase orders', () => {
 
   it('exports instead of claiming a write when no ERP is connected', async () => {
     const quote = await approvedQuote({ freight: '35.00' });
+    const live = await connection();
     await inTenant((tx) => tx.erpConnection.updateMany({ data: { status: 'disconnected' } }));
     const before = qb.docs.length;
     const res = await write(quote.id).expect(201);
     expect(res.body).toMatchObject({ status: 'EXPORTED', mode: 'csv_export', erp_external_id: null });
     expect(res.body.csv).toContain('35.00');
-    expect(await logOf(quote.id)).toBeUndefined(); // so a later ERP connection can still write it
+    expect(await logOf(quote.id)).toMatchObject({ status: 'EXPORTED', erp_external_id: null });
     expect(qb.docs).toHaveLength(before);
     expect((await erp.fetchLiveSnapshot(TENANT, 'C-100', ['QBD-304'])).live).toBe(false);
+
+    // Having been exported does not stop a later ERP connection from writing it.
+    await inTenant((tx) => tx.erpConnection.update({ where: { id: live.id }, data: { status: live.status } }));
+    const later = await write(quote.id).expect(201);
+    expect(later.body).toMatchObject({ status: 'SUCCESS' });
+    expect(qb.docs).toHaveLength(before + 1);
   });
 });

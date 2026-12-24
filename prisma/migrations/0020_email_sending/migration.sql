@@ -24,7 +24,8 @@ CREATE TABLE public.sent_emails (
   user_id             uuid        NOT NULL,
   to_address          text        NOT NULL,
   subject             text        NOT NULL,
-  status              text        NOT NULL DEFAULT 'sending' CHECK (status IN ('sending', 'sent', 'failed')),
+  status              text        NOT NULL DEFAULT 'sending' -- 'unconfirmed': the provider may have the message; it is never sent again under the same key
+  CHECK (status IN ('sending', 'sent', 'failed', 'unconfirmed')),
   error               text,
   idempotency_key     text        NOT NULL,
   created_at          timestamptz NOT NULL DEFAULT now(),

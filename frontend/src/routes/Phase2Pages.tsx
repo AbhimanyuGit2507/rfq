@@ -99,6 +99,7 @@ export function OrdersPage() {
 /** Why the reminders for a quote stopped. */
 const STOPPED: Record<string, string> = {
   buyer_replied: 'The buyer answered',
+  quote_revised: 'The quote was revised',
   po_linked: 'The buyer ordered',
   buyer_accepted_link: 'The buyer accepted the quote',
   outcome_set: 'The quote was decided',

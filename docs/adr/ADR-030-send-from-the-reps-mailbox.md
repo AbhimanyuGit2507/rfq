@@ -9,7 +9,8 @@ provider, so the email comes from the person the buyer already writes to and ans
 sending domain. Tokens are encrypted and are left out of exports.
 
 Nothing is sent without a person pressing a button. Each send carries a key from the page, and the same key never sends
-twice. A quote is marked sent only after the provider takes the email.
+twice. After a timeout or a server error the provider may still have the email, so the app says so and will not send it
+again under the same key. A quote is marked sent only after the provider takes the email.
 
 ## Consequences
 

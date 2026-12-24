@@ -37,7 +37,8 @@ import { EventsGateway } from '../events/events.gateway.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
-import { BuiltDocument, ErpChargeMapping, buildQuoteDocument } from './erp-document.js';
+import { BuiltDocument, ErpChargeMapping } from './erp-document.js';
+import { documentFromQuote } from './quote-document.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { ErpLock, withRenewedLock } from './erp-lock.js';
 
@@ -703,35 +704,17 @@ export class ErpService {
           }
         }
 
-        const itemIds = v.lines.map((l) => l.catalog_item_id).filter((id): id is string => Boolean(id));
-        const items = await tx.catalogItem.findMany({ where: { id: { in: itemIds } }, select: { id: true, erp_item_id: true } });
-        const erpIds = new Map(items.map((i) => [i.id, i.erp_item_id]));
         const hdr = (v.header ?? {}) as Record<string, string | null>;
-
-        const built = buildQuoteDocument({
+        const built = await documentFromQuote(tx, {
+          version: v,
+          customer,
+          target,
           head: {
             docType: params.docType,
             reference: buildErpReference(q.quote_number, v.version),
-            erpCustomerId: customer.erp_customer_id,
-            date: new Date().toISOString().slice(0, 10),
-            expiry: hdr.validUntil ?? undefined,
             memo: [`Quote ${q.quote_number} v${v.version}`, hdr.notes].filter(Boolean).join(' | '),
             buyerPo: params.buyerPo ?? hdr.buyerReference ?? undefined,
-            shipTo: hdr.shipTo ?? undefined,
           },
-          lines: v.lines
-            .filter((l) => !l.is_freight)
-            .map((l) => ({
-              lineNo: l.line_no,
-              erpItemId: l.catalog_item_id ? (erpIds.get(l.catalog_item_id) ?? null) : null,
-              sku: l.sku_snapshot,
-              description: l.description_snapshot ?? l.raw_buyer_text,
-              qty: l.qty.toFixed(),
-              uom: l.uom,
-              unitPrice: l.unit_price.toFixed(),
-            })),
-          freightAmount: v.freight_amount?.toFixed() ?? '0',
-          target,
         });
         return {
           ...built,
@@ -775,9 +758,9 @@ export class ErpService {
         const log = existing
           ? await tx.erpWritebackLog.update({
               where: { id: existing.id },
-              // NEEDS_REVIEW means the document may be in the ERP. That stays true until it is checked.
+              // NEEDS_REVIEW means the document may be in the ERP, EXPORTED that someone has it as a file.
               data: {
-                status: existing.status === 'NEEDS_REVIEW' ? 'NEEDS_REVIEW' : 'PENDING',
+                status: existing.status === 'NEEDS_REVIEW' || existing.status === 'EXPORTED' ? existing.status : 'PENDING',
                 attempts: existing.attempts + 1,
                 request_payload: payload,
                 updated_at: new Date(),
@@ -926,8 +909,24 @@ export class ErpService {
       throw new AppError('ERP_VALIDATION_FAILED', errors.map((e) => e.message).join('; '), HttpStatus.BAD_REQUEST, { errors });
     }
     const res = await connector.write(ctx, source.doc, source.idempotencyKey);
-    await this.tenancy.withTenant(tenantId, (tx) =>
-      this.audit.log(tx, {
+    await this.tenancy.withTenant(tenantId, async (tx) => {
+      // Recorded so that the same sale is not entered a second time from somewhere else.
+      const data = { status: 'EXPORTED', erp_reference: res.erpReference, updated_at: new Date() };
+      await tx.erpWritebackLog.upsert({
+        where: { tenant_id_idempotency_key: { tenant_id: tenantId, idempotency_key: source.idempotencyKey } },
+        create: {
+          tenant_id: tenantId,
+          quotation_id: source.quotationId,
+          version: source.version,
+          idempotency_key: source.idempotencyKey,
+          target_doc_type: params.docType,
+          approved_by: userId,
+          ...data,
+        },
+        // A write that reached an ERP stays on record as that.
+        update: {},
+      });
+      await this.audit.log(tx, {
         tenantId,
         actorType: 'user',
         actorId: userId,
@@ -935,8 +934,8 @@ export class ErpService {
         entity: 'quotation',
         entityId: source.quotationId,
         after: { docType: params.docType, reference: res.erpReference },
-      }),
-    );
+      });
+    });
     return {
       id: null,
       status: 'EXPORTED' as const,

@@ -19,7 +19,7 @@ export interface BuiltDocument {
   problems: DocumentProblem[];
 }
 
-interface DocumentHead {
+export interface DocumentHead {
   docType: DocType;
   reference: string;
   erpCustomerId: string;
@@ -30,7 +30,7 @@ interface DocumentHead {
   shipTo?: string;
 }
 
-interface Target {
+export interface Target {
   mapping: ErpChargeMapping;
   /** False for a CSV export: a person reads it, so unmapped charges may be named instead of mapped. */
   needsErpItems: boolean;

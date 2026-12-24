@@ -11,6 +11,7 @@ import {
 import type { Response } from 'express';
 import { z } from 'zod';
 import { buildMime } from '../mail/mime.js';
+import { isLimitedToOwn } from '../auth/request-visibility.js';
 import { priceMemory } from '../pricing/price-memory.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -229,7 +230,9 @@ export class QuotationsController {
 
   @Get(':id/price-memory')
   async memory(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
-    const found = await this.tenancy.withTenant(session.tenantId, (tx) => priceMemory(tx, id));
+    const found = await this.tenancy.withTenant(session.tenantId, async (tx) =>
+      priceMemory(tx, id, { quoteNumbers: !(await isLimitedToOwn(tx, session)) }),
+    );
     if (!found) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
     return found;
   }

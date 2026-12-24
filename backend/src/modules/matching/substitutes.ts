@@ -13,9 +13,10 @@ export function substituteDifferences(
   candidate: Record<string, unknown>,
 ): string[] | null {
   const fit = new Set(pack.spec.attributes.filter((a) => a.fit).map((a) => a.key));
+  const primary = new Set(pack.spec.attributes.filter((a) => a.primary).map((a) => a.key));
   const evidence = compareAttributes(pack.spec, original, candidate);
-  // An item whose size could not be read cannot be shown to fit.
-  if (!evidence.some((e) => fit.has(e.attribute) && e.state === 'match')) return null;
+  // An item whose size could not be read cannot be shown to fit; a matching voltage alone says little.
+  if (!evidence.some((e) => primary.has(e.attribute) && e.state === 'match')) return null;
 
   const differences: string[] = [];
   for (const e of evidence) {

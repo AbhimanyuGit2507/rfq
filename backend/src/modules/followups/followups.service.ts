@@ -8,6 +8,7 @@ import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 
 export const BUYER_REPLIED = 'buyer_replied';
+export const QUOTE_REVISED = 'quote_revised';
 
 function addBusinessDays(from: Date, businessDays: number): Date {
   const d = new Date(from.getTime());
@@ -56,9 +57,13 @@ export class FollowupsService {
         },
         update: {},
       });
-      // A revised quote starts the steps again that the buyer's reply had stopped.
+      // Sending again starts the steps a reply or a revision had stopped, and rewrites waiting drafts.
       await tx.followup.updateMany({
-        where: { quotation_id: quotationId, step: stepDays, status: 'cancelled', cancelled_reason: BUYER_REPLIED },
+        where: {
+          quotation_id: quotationId,
+          step: stepDays,
+          OR: [{ status: 'drafted' }, { status: 'cancelled', cancelled_reason: { in: [BUYER_REPLIED, QUOTE_REVISED] } }],
+        },
         data: { status: 'scheduled', cancelled_reason: null, draft_subject: null, draft_body: null, due_at: dueAt, updated_at: now },
       });
     }
