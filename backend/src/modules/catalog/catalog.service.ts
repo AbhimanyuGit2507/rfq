@@ -29,6 +29,11 @@ export interface CatalogSearchRow {
   tier?: number;
 }
 
+/** The trade the workspace is set to, whose words its catalog is read with. */
+async function tradeOf(tx: TenantTx): Promise<string> {
+  return (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? 'fasteners';
+}
+
 function parseCsvLines(raw: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -135,10 +140,10 @@ export class CatalogService {
     importId: string;
     mapping: Record<string, string | null>;
   }) {
-    const imp = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const { imp, packId } = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const found = await tx.catalogImport.findUnique({ where: { id: params.importId } });
       if (!found) throw new AppError('NOT_FOUND', 'Catalog import not found', HttpStatus.NOT_FOUND);
-      return found;
+      return { imp: found, packId: await tradeOf(tx) };
     });
 
     const buf = await this.storage.getObjectBuffer(imp.file_key);
@@ -154,7 +159,7 @@ export class CatalogService {
       return idx !== undefined ? (row[idx] ?? '').trim() : '';
     };
 
-    const pack = loadDefaultPack('fasteners');
+    const pack = loadDefaultPack(packId);
     const seenSkus = new Set<string>();
     const rejects: string[] = ['row,sku,reason'];
     const validRows: Array<{
@@ -550,13 +555,15 @@ export class CatalogService {
         take: 5,
       });
 
-      const pack = loadDefaultPack('fasteners');
+      const packId = await tradeOf(tx);
+      const pack = loadDefaultPack(packId);
       const cleaned = pack.cleanQueryText(trimmed);
       const extractedAttrs = { ...pack.extract(trimmed), ...(params.attrs ?? {}) };
       const { candidates } = await this.tieredRetrievalInTx(tx, {
         tenantId: params.tenantId,
         cleanedQuery: cleaned || trimmed,
         extractedAttrs,
+        packId,
         limit: 20,
       });
 

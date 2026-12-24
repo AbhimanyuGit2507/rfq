@@ -12,7 +12,7 @@ import { LlmService } from '../llm/llm.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, openQuestions } from './decision.js';
-import { aliasKey, changesTheItem, evidenceFor, unreadWords } from './match-inputs.js';
+import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, withMaker } from './match-inputs.js';
 
 type ExactItem = {
   id: string;
@@ -144,6 +144,7 @@ export class MatchingService {
       candidates: DecisionCandidate[];
       rows: CatalogSearchRow[];
       tierUsed: number | null;
+      sameWording: string | null;
       unknownPartNumber: string | null;
     };
     const pending: Pending[] = [];
@@ -161,6 +162,7 @@ export class MatchingService {
           candidates: [],
           rows: [],
           tierUsed: null,
+          sameWording: null,
           unknownPartNumber: null,
         };
         pending.push(entry);
@@ -181,6 +183,14 @@ export class MatchingService {
                 where: { is_active: true, OR: [{ sku_norm: pnNorm }, { mpn_norm: pnNorm }, { upc: pnRaw }] },
                 take: 5,
               });
+          if (items.length === 0) {
+            // "Ridge Union 058601": the maker's name and number in one cell. Both have to be the item's.
+            const byMaker = await tx.catalogItem.findMany({
+              where: { is_active: true, brand: { not: null }, mpn_norm: { in: withMaker.numbers(pnRaw).map(normId) } },
+              take: 50,
+            });
+            items.push(...byMaker.filter((i) => withMaker.names(pnRaw, i)).slice(0, 5));
+          }
           exact.push(...items.map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
           const changes = exact.length === 1 ? changesTheItem(exact[0]!.evidence, pack) : [];
           if (changes.length > 0) {
@@ -270,9 +280,12 @@ export class MatchingService {
         });
         entry.rows = candidates;
         entry.tierUsed = tierUsed;
+        // A part number we do not know may be for something else, whatever the words say.
+        const named = itemWithSameWording(line, candidates);
+        entry.sameWording = entry.unknownPartNumber ? null : named;
         entry.candidates = candidates
           .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
-          .sort((a, b) => a.conflicts.length - b.conflicts.length || b.score - a.score);
+          .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
       }
     });
 
@@ -309,7 +322,7 @@ export class MatchingService {
             r.conflicts.map((c) => byShort.get(c.idShort)?.catalogItemId).filter((id): id is string => Boolean(id)),
           );
           const rest = p.candidates.filter((c) => !ranked.includes(c));
-          p.decided = decideFromSearch([...new Set(ranked), ...rest], doubted);
+          p.decided = decideFromSearch([...new Set(ranked), ...rest], doubted, p.sameWording);
         }
       } catch (err) {
         // The decision below needs no model. The order of suggestions and any doubt the model had are lost.
@@ -318,7 +331,7 @@ export class MatchingService {
     }
 
     const finalResults: MatchResult[] = pending.map((p) => {
-      const d = p.decided ?? decideFromSearch(p.candidates);
+      const d = p.decided ?? decideFromSearch(p.candidates, undefined, p.sameWording);
       return {
         lineNo: p.lineNo,
         chosen: d.chosen,

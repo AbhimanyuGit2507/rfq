@@ -81,8 +81,15 @@ export function decideKnown(candidate: DecisionCandidate, confidence: number, ho
 }
 
 /** Items found by search. `ordered` is best first; order only affects what is offered, never what is chosen. */
-export function decideFromSearch(ordered: DecisionCandidate[], rejectedByReview: ReadonlySet<string> = new Set()): Decision {
-  const viable = ordered.filter((c) => !hasConflict(c.evidence));
+export function decideFromSearch(
+  ordered: DecisionCandidate[],
+  rejectedByReview: ReadonlySet<string> = new Set(),
+  sameWording: string | null = null,
+): Decision {
+  const fits = ordered.filter((c) => !hasConflict(c.evidence));
+  const named = fits.find((c) => c.catalogItemId === sameWording);
+  const others = fits.filter((c) => c !== named);
+  const viable = named ? [named, ...others] : fits;
 
   if (viable.length === 0) {
     const closest = [...ordered]
@@ -96,6 +103,21 @@ export function decideFromSearch(ordered: DecisionCandidate[], rejectedByReview:
       reason: closest[0]
         ? `Nothing in the catalog fits. Closest: ${list(closest[0].evidence.filter((e) => e.state === 'conflict').map(describeEvidence))}`
         : 'Nothing in the catalog resembles this line',
+    };
+  }
+
+  // Word for word the item's own name says which one it is, unless another item is that and more.
+  const isThatAndMore = (c: DecisionCandidate) => {
+    const open = openQuestions(c.evidence);
+    return open.length > 0 && open.every((e) => e.state === 'item_adds' || e.state === 'not_stated');
+  };
+  if (named && !rejectedByReview.has(named.catalogItemId) && !others.some(isThatAndMore)) {
+    return {
+      decision: 'matched',
+      chosen: named,
+      alternatives: others.slice(0, 3),
+      confidence: 0.95,
+      reason: 'The buyer wrote exactly what the item is called',
     };
   }
 

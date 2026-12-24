@@ -19,6 +19,11 @@ export const PASSWORD = 'PassA12345!';
 const APP_DB_PASSWORD = 'integration-app-password';
 const MIGRATOR_DB_PASSWORD = 'integration-migrator-password';
 
+const MIME: Record<string, string> = {
+  '.pdf': 'application/pdf',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+
 const freePort = () =>
   new Promise<number>((resolve, reject) => {
     const srv = net.createServer();
@@ -33,7 +38,7 @@ export interface Email {
   from: string;
   subject: string;
   body: string;
-  attachments?: Array<{ name: string; content: string }>;
+  attachments?: Array<{ name: string; content: string | Buffer }>;
   headers?: string[];
 }
 
@@ -192,11 +197,11 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
       '',
       ...(email.attachments ?? []).flatMap((a) => [
         `--${boundary}`,
-        `Content-Type: text/csv; name="${a.name}"`,
+        `Content-Type: ${MIME[path.extname(a.name)] ?? 'text/csv'}; name="${a.name}"`,
         `Content-Disposition: attachment; filename="${a.name}"`,
         'Content-Transfer-Encoding: base64',
         '',
-        Buffer.from(a.content).toString('base64'),
+        Buffer.from(a.content as string).toString('base64'),
       ]),
       `--${boundary}--`,
     ].join('\r\n');

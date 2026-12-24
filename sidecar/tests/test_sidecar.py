@@ -284,3 +284,33 @@ def test_a_slow_file_does_not_stop_the_health_check(monkeypatch):
         assert client.get("/healthz").status_code == 200
         assert time.monotonic() - started < 1.0
         t.join()
+
+
+def test_pdf_title_rows_above_the_column_headings_are_not_taken_for_them():
+    doc = fitz.open()
+    title = ["Bid 4471", "", "", "Ridge Water Works, sealed bid"]
+    _rfq_page(doc, [title, HEADER, *ROWS], ruled=True, before=BEFORE)
+    _rfq_page(doc, [title, HEADER, ["4", "10", "EA", "M8 nut"]], ruled=True, after=AFTER * 2)
+    parsed = parse_pdf(ID, doc.tobytes())
+    first, second = parsed["tables"]
+    assert (first["headers"], first["rows"]) == (HEADER, ROWS)
+    assert [r["row"] for r in first["rowRefs"]] == [3, 4, 5]
+    assert (second["headers"], second["rows"]) == (HEADER, [["4", "10", "EA", "M8 nut"]])
+    # The title is still read, once: it may hold the buyer's reference.
+    assert [b["text"].count("Bid 4471") for b in parsed["textBlocks"]] == [1, 0]
+
+
+def test_pdf_group_heading_above_the_column_headings_stays_with_the_items():
+    doc = fitz.open()
+    group = ["", "", "", "GROUP 2: ZINC NUTS"]
+    _rfq_page(doc, [["Bid 4471", "", "", ""], group, HEADER, *ROWS], ruled=True, before=BEFORE)
+    table = parse_pdf(ID, doc.tobytes())["tables"][0]
+    assert table["headers"] == HEADER
+    assert table["rows"] == [group, *ROWS]
+
+
+def test_list_that_prints_its_column_headings_again_keeps_the_items_above():
+    text = "Item,Description,Qty\nGROUP 1: TEES,,\n1,8 x 6 MJ,5\nItem,Description,Qty\n2,8 x 8 MJ,7\n3,8 x 4 MJ,9\n"
+    table = parse_csv(ID, text.encode())["tables"][0]
+    assert table["headerRowIndex"] == 1
+    assert ["1", "8 x 6 MJ", "5"] in table["rows"]

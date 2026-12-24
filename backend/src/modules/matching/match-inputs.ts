@@ -90,6 +90,49 @@ export function evidenceFor(
   return evidence;
 }
 
+const wordsOf = (s: string) => s.normalize('NFKC').toLowerCase().split(/[\s,;]+/).filter(Boolean);
+
+/** All of `some` are in `all`, a repeated word as often as it is repeated. */
+function holdsAll(all: readonly string[], some: readonly string[]): boolean {
+  const left = [...all];
+  return some.every((w) => {
+    const at = left.indexOf(w);
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+/**
+ * The item the line names word for word. None if another item has all those words too, because the buyer may
+ * mean that one, or if the line is only a word or two or has no size.
+ */
+export function itemWithSameWording(
+  line: Line,
+  items: ReadonlyArray<{ id: string; name: string; description?: string | null }>,
+): string | null {
+  const asked = wordsOf(line.description_raw || line.raw_text);
+  if (asked.length < 3 || !asked.some((w) => /\d/.test(w))) return null;
+  const all = items.filter((i) => holdsAll(wordsOf(i.name), asked) || holdsAll(wordsOf(i.description ?? ''), asked));
+  const [only] = all;
+  if (!only || all.length > 1) return null;
+  return [only.name, only.description ?? ''].some((t) => wordsOf(t).join(' ') === asked.join(' ')) ? only.id : null;
+}
+
+const lettersAndDigits = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** A part number cell that also holds the maker: "Ridge Union 058601", "FERNCO #1002-66". */
+export const withMaker = {
+  /** What the number could be: the cell without its first words, or without its last. */
+  numbers(cell: string): string[] {
+    const parts = cell.split(/[\s#:]+/).filter(Boolean).slice(0, 8);
+    return parts.slice(1).flatMap((_, i) => [parts.slice(i + 1).join(' '), parts.slice(0, i + 1).join(' ')]);
+  },
+  names(cell: string, item: { brand: string | null; mpn: string | null }): boolean {
+    const [brand, mpn, all] = [item.brand, item.mpn, cell].map((s) => lettersAndDigits(s ?? ''));
+    return Boolean(brand && mpn) && (all === brand! + mpn! || all === mpn! + brand!);
+  },
+};
+
 const ASKS_FOR_OTHER = new Set(['but', 'not', 'no', 'without', 'except', 'instead', 'replacement', 'replace', 'replaces', 'alternative', 'alternate', 'substitute', 'modified', 'custom']);
 
 /** Words beside a part number that ask for something other than that part as it is. */

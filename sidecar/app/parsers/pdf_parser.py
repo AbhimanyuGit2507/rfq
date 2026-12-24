@@ -30,6 +30,19 @@ def _looks_like_header(row: list[str]) -> bool:
     return sum(1 for w in words if w & HEADER_WORDS) >= 2
 
 
+# A list often starts with title rows drawn as part of the table: the bid number, the bidder, the group.
+TITLE_ROWS = 10
+GROUP_HEADING = re.compile(r"\s*(group|section|lot|category|schedule)\b", re.IGNORECASE)
+
+
+def _split_title(rows: list[list[str]]) -> tuple[list[list[str]], list[list[str]], int]:
+    """(title rows, column headings and what follows, position of the headings). No title: everything follows."""
+    for i, row in enumerate(rows[:TITLE_ROWS]):
+        if _looks_like_header(row) and i + 1 < len(rows):
+            return rows[:i], rows[i:], i
+    return [], rows, 0
+
+
 def _text_outside(page: Any, boxes: list[tuple[float, float, float, float]]) -> str:
     """The words that are not in a table, one line per printed row, wide gaps kept as three spaces."""
 
@@ -101,6 +114,7 @@ def parse_pdf(attachment_id: str, data: bytes) -> dict[str, Any]:
     tables: list[dict[str, Any]] = []
     text_blocks: list[dict[str, Any]] = []
     scan_pages: list[dict[str, Any]] = []
+    titles_seen: set[str] = set()
 
     fitz_doc = fitz.open(stream=data, filetype="pdf")
     try:
@@ -126,12 +140,21 @@ def parse_pdf(attachment_id: str, data: bytes) -> dict[str, Any]:
                 p = plumber_pdf.pages[page_no - 1]
                 ref = {"attachmentId": attachment_id, "page": page_no}
                 table_boxes = []
+                titles: list[str] = []
                 for found in p.find_tables(RULED):
                     rows = [[(cell or "").strip() for cell in row] for row in found.extract()]
                     rows = [row for row in rows if any(row)]
                     if len(rows) < 2:
                         continue
                     table_boxes.append(found.bbox)
+                    title, rows, skipped = _split_title(rows)
+                    # A group heading right above the column headings belongs to the items below them.
+                    group = [r for r in title[-1:] if sum(1 for c in r if c) == 1 and GROUP_HEADING.match("".join(r))]
+                    for row in title[: len(title) - len(group)]:
+                        line = "   ".join(" ".join(c.split()) for c in row if c)
+                        if line not in titles_seen:
+                            titles_seen.add(line)
+                            titles.append(line)
                     previous = tables[-1] if tables else None
                     continues = (
                         previous is not None
@@ -140,18 +163,20 @@ def parse_pdf(attachment_id: str, data: bytes) -> dict[str, Any]:
                         and not _looks_like_header(rows[0])
                     )
                     headers = previous["headers"] if continues else rows[0]
-                    body = rows if continues else rows[1:]
-                    first_row = 1 if continues else 2
+                    body = rows if continues else group + rows[1:]
+                    first_row = (1 if continues else 2) + skipped
+                    row_numbers = [skipped] * (0 if continues else len(group))
+                    row_numbers += range(first_row, first_row + len(body) - len(row_numbers))
                     tables.append(
                         {
                             "ref": ref,
                             "headerRowIndex": 1,
                             "headers": headers,
                             "rows": body,
-                            "rowRefs": [{**ref, "row": i + first_row} for i in range(len(body))],
+                            "rowRefs": [{**ref, "row": n} for n in row_numbers],
                         }
                     )
-                text = _text_outside(p, table_boxes)
+                text = "\n".join([*titles, _text_outside(p, table_boxes)]).strip()
                 if text:
                     text_blocks.append({"ref": ref, "text": text})
 
