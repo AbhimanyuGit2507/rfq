@@ -6,3 +6,4 @@
 .env.*
 logs
 golden
+**/production.env

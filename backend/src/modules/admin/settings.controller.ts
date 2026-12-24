@@ -119,7 +119,7 @@ export class SettingsController {
         { id: 'company', label: 'Add your company name and address', to: '/settings', done: Boolean(branding.address) },
         { id: 'catalog', label: 'Bring in your items', to: '/catalog', done: items > 0 },
         { id: 'customers', label: 'Bring in your customers', to: '/customers', done: customers > 0 },
-        { id: 'email', label: 'Create the address buyer emails are forwarded to', to: '/settings', done: mailboxes > 0 },
+        { id: 'email', label: 'Create the address buyer emails are redirected to', to: '/settings', done: mailboxes > 0 },
         { id: 'margin', label: 'Set the lowest margin a rep may quote', to: '/settings', done: floor > 0 },
         { id: 'team', label: 'Invite the people who will quote', to: '/settings', done: users > 1 },
         { id: 'request', label: 'Try one real request', to: '/inbox', done: requests > 0 },

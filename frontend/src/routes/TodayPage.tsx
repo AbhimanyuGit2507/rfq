@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { describeNotice, useNotices } from '../components/Notifications';
 import { type InboxItem, RequestRow } from '../components/RequestRow';
+import { UnreadMail, useUnreadMail } from '../components/UnreadMail';
 import { PageHeader } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { formatMoney, formatRelativeAge } from '../lib/format';
@@ -67,7 +68,8 @@ export function TodayPage() {
   const due = followups?.items ?? [];
   const expiring = stale?.items ?? [];
   const toCheck = (orders?.items ?? []).filter((o) => o.status === 'pending_review');
-  const nothing = !replies.length && !todo.length && !waiting.length && !due.length && !expiring.length && !toCheck.length;
+  const unread = useUnreadMail().data?.items ?? [];
+  const nothing = !unread.length && !replies.length && !todo.length && !waiting.length && !due.length && !expiring.length && !toCheck.length;
 
   const firstName = session?.user.name.split(' ')[0];
 
@@ -75,6 +77,8 @@ export function TodayPage() {
     <div className="min-h-full">
       <PageHeader title="Today" subtitle={firstName ? `What needs you, ${firstName}.` : undefined} />
       <div className="max-w-5xl space-y-6 px-4 pb-10 sm:px-6">
+        <UnreadMail />
+
         {!isLoading && nothing && (
           <p className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-slate-600">
             You are up to date. New requests and buyer replies appear here.

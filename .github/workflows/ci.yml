@@ -55,3 +55,7 @@ jobs:
       - run: docker build -t cd-backend -f infra/Dockerfile.backend .
       # Loads every prompt the way the service does, from the files in the image.
       - run: docker run --rm cd-backend sh -c 'test "$(ls backend/dist/modules/llm/prompts | wc -l)" -eq 11'
+      # The release step migrates with the engine in the image, which has to fit its openssl.
+      - run: docker run --rm cd-backend node node_modules/prisma/build/index.js version
+      - run: docker build -t cd-web -f infra/Dockerfile.web .
+      - run: docker run --rm cd-web caddy validate --config /etc/caddy/Caddyfile

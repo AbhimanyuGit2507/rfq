@@ -25,6 +25,34 @@ export class WorkspaceController {
   }
 
   /** Sent quotes nobody has won or lost, whose prices run out soon or already have. */
+  /**
+   * Mail that arrived but has no request yet, because the model or the document reader does not answer.
+   * Normally that lasts seconds; without this list nobody would know a buyer is waiting.
+   */
+  @Get('today/unread-mail')
+  async unreadMail(@CurrentSession() session: AuthenticatedSession) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const rows = await tx.message.findMany({
+        where: {
+          rfqs: { none: {} },
+          created_at: { gt: new Date(Date.now() - 14 * 86_400_000), lt: new Date(Date.now() - 2 * 60_000) },
+        },
+        select: { id: true, subject: true, sender_address: true, body_text: true, received_at: true },
+        orderBy: { created_at: 'desc' },
+        take: 50,
+      });
+      return {
+        items: rows.map((m) => ({
+          id: m.id,
+          subject: m.subject,
+          from: m.sender_address,
+          text: m.body_text.slice(0, 4000),
+          receivedAt: m.received_at,
+        })),
+      };
+    });
+  }
+
   @Get('today/stale-quotes')
   async staleQuotes(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {

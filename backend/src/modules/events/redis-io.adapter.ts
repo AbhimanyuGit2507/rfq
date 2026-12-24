@@ -8,6 +8,7 @@ export class RedisIoAdapter extends IoAdapter {
   private adapterConstructor?: ReturnType<typeof createAdapter>;
   private pubClient?: Redis;
   private subClient?: Redis;
+  private readonly open = new Set<unknown>();
 
   constructor(app: INestApplication, private readonly redisUrl: string) {
     super(app);
@@ -25,12 +26,19 @@ export class RedisIoAdapter extends IoAdapter {
     if (this.adapterConstructor) {
       server.adapter(this.adapterConstructor);
     }
+    this.open.add(server);
     return server;
   }
 
   override async close(server: Parameters<IoAdapter['close']>[0]): Promise<void> {
     await super.close(server);
-    await this.pubClient?.quit();
-    await this.subClient?.quit();
+    // Called once per server, and a server that closes still uses the shared connections. Ending them
+    // early or twice raised an error that made a normal stop look like a crash.
+    this.open.delete(server);
+    if (this.open.size > 0) return;
+    const clients = [this.pubClient, this.subClient];
+    this.pubClient = undefined;
+    this.subClient = undefined;
+    await Promise.all(clients.map((c) => c?.quit()));
   }
 }

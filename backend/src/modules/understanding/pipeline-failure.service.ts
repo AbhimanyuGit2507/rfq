@@ -38,7 +38,15 @@ export class PipelineFailureService implements OnApplicationBootstrap {
       if (!(instance instanceof WorkerHost)) continue;
       instance.worker.on('failed', (job: Job | undefined, error: Error) => {
         // finishedOn is set only once BullMQ will not retry the job again.
-        if (!job?.finishedOn) return;
+        if (!job?.finishedOn) {
+          logJson('warn', 'A job failed and will run again', {
+            jobId: job?.id,
+            stage: job?.name,
+            attempt: job?.attemptsMade,
+            err: error.message.slice(0, 300),
+          });
+          return;
+        }
         void reportError(error, { where: `job ${job.name}`, tenantId: (job.data as PipelineJobData | undefined)?.tenantId });
         this.handleFinalFailure(job, error).catch((err: unknown) =>
           logJson('error', 'Could not record a failed pipeline job', {

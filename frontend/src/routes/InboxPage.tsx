@@ -7,6 +7,7 @@ import { Modal } from '../components/Modal';
 import { type InboxItem, RequestRow } from '../components/RequestRow';
 import { useAuth } from '../lib/auth';
 import { useTeam } from '../lib/team';
+import { UnreadMail } from '../components/UnreadMail';
 import { EmptyState, PageHeader, useToast } from '../components/ui';
 
 const TABS = [
@@ -159,6 +160,12 @@ export function InboxPage() {
             </button>
           ))}
         </div>
+
+        {tab === 'to_review' && !search && (
+          <div className="mt-4 empty:hidden">
+            <UnreadMail />
+          </div>
+        )}
 
         {isLoading ? (
           <p className="py-10 text-slate-600">Loading requests…</p>

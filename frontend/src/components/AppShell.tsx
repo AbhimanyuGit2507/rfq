@@ -231,7 +231,7 @@ export function AppShell() {
         </header>
         <SearchPalette open={searchOpen} onOpen={openSearch} onClose={() => setSearchOpen(false)} screens={screens} />
         <DeletionNotice />
-        <main className="flex-1 overflow-auto bg-slate-50">
+        <main tabIndex={0} className="flex-1 overflow-auto bg-slate-50 -outline-offset-2">
           <Suspense fallback={null}>
             <Outlet />
           </Suspense>

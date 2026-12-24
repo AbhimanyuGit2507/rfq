@@ -1,5 +1,9 @@
-FROM node:22-slim AS build
+FROM node:22-slim AS base
+# The migration engine needs openssl, and npm fetches the engine that fits the version it finds.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+
+FROM base AS manifests
 
 # npm ci needs the lockfile and the manifest of every workspace it lists.
 COPY package.json package-lock.json tsconfig.base.json ./
@@ -10,6 +14,12 @@ COPY packages/vertical-packs/package.json packages/vertical-packs/
 COPY packages/eval/package.json packages/eval/
 COPY backend/package.json backend/
 COPY frontend/package.json frontend/
+
+# What the service needs at run time, without the web app's packages and the build tools.
+FROM manifests AS deps
+RUN npm ci --omit=dev -w @cd/backend --include-workspace-root
+
+FROM manifests AS build
 COPY prisma ./prisma
 COPY scripts/copy-prompts.mjs scripts/
 RUN npm ci
@@ -19,19 +29,23 @@ COPY backend ./backend
 RUN npm run db:generate \
  && npm run build -w @cd/contracts -w @cd/pricing -w @cd/vertical-packs -w @cd/connectors -w @cd/backend
 
-FROM node:22-slim
-WORKDIR /app
+FROM base
 # In production the mock model provider is refused at startup.
 ENV NODE_ENV=production
 COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/node_modules ./node_modules
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/backend/package.json ./backend/package.json
 COPY --from=build /app/backend/dist ./backend/dist
-# For `npx prisma migrate deploy`, run as a release step.
+# For scripts/release.sh, which runs before a new version starts.
 COPY --from=build /app/prisma ./prisma
 COPY prisma.config.ts ./
+COPY scripts/release.sh scripts/create-db-roles.mjs scripts/ensure-bucket.mjs scripts/
 
 USER node
 EXPOSE 3001
+# Every mode answers on PORT, a worker too.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=40s --retries=4 \
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 3001}/v1/health`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "backend/dist/main.js"]

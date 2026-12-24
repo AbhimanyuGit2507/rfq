@@ -147,20 +147,20 @@ export function CatalogPage() {
               className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:border-blue-500 focus:outline-none"
             />
             <button type="submit" className="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">
-              Preview Column Mapping
+              Check the columns
             </button>
           </form>
           {importPreview && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs">
               <span className="font-medium text-blue-900">
-                Mapping proposed ({Object.keys(importPreview.proposedMapping).length} columns detected).
+                Found {Object.values(importPreview.proposedMapping).filter(Boolean).length} columns that belong to an item.
               </span>
               <button
                 type="button"
                 onClick={() => void confirmImport()}
                 className="rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
               >
-                Confirm &amp; Enrich
+                Add these items
               </button>
             </div>
           )}

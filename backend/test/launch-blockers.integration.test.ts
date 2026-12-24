@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { getConfig } from '../src/common/config.js';
+import { RedisIoAdapter } from '../src/modules/events/redis-io.adapter.js';
 import { LlmService } from '../src/modules/llm/llm.service.js';
 import { StorageService } from '../src/modules/storage/storage.service.js';
 import { FinalError } from '../src/modules/understanding/final-error.js';
@@ -160,5 +162,33 @@ describe('limits', () => {
     await s.api('post', `/v1/rfqs/${failed.id}/retry`).expect(201);
     await until('its quote', () => tenancy.withTenant(TENANT, (tx) => tx.quotation.findFirst({ where: { rfq_id: failed.id } })));
     expect((await rfqFor('Over the limit')).status).not.toBe('failed');
+  });
+});
+
+describe('a buyer who writes while the model is down', () => {
+  it('is shown to the team, and leaves the list once the email is read', async () => {
+    const body = '45 ea 1/2-13 hex nut 316 ss';
+    const down = vi.spyOn(s.get(LlmService), 'run').mockRejectedValue(new Error('no answer'));
+    const waiting = async () => (await s.api('get', '/v1/today/unread-mail').expect(200)).body.items as Array<{ subject: string; from: string; text: string }>;
+    await s.sendMail({ from: 'pat@harbor.test', subject: 'Outage order', body });
+    const message = await until('the message', () => tenancy.withTenant(TENANT, (tx) => tx.message.findFirst({ where: { subject: 'Outage order' } })));
+    expect(await waiting()).toHaveLength(0); // reading normally takes a moment, so nothing is said yet
+
+    await tenancy.withTenant(TENANT, (tx) => tx.message.update({ where: { id: message.id }, data: { created_at: new Date(Date.now() - 5 * 60_000) } }));
+    expect(await waiting()).toMatchObject([{ subject: 'Outage order', from: 'pat@harbor.test', text: expect.stringContaining(body) }]);
+
+    down.mockRestore();
+    await rfqFor('Outage order'); // the next attempt gets through by itself
+    expect(await waiting()).toHaveLength(0);
+  });
+});
+
+describe('stopping the server', () => {
+  it('closes the event connections once, however many servers use them', async () => {
+    const adapter = new RedisIoAdapter(s.app, getConfig().REDIS_URL);
+    await adapter.connectToRedis();
+    const servers = [adapter.createIOServer(0), adapter.createIOServer(0)] as Array<Parameters<RedisIoAdapter['close']>[0]>;
+    await new Promise((r) => setTimeout(r, 300)); // a real server has long finished connecting
+    await expect(Promise.all(servers.map((server) => adapter.close(server)))).resolves.toBeDefined();
   });
 });

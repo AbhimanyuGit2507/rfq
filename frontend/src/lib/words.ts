@@ -24,6 +24,10 @@ export const ruleName = lookup({
 export const activityName = lookup({
   'auth.login': 'Signed in',
   'auth.logout': 'Signed out',
+  'auth.password_set': 'New password chosen',
+  'user.create': 'Person added',
+  'user.password_link': 'Password link made',
+  'user.two_step_reset': 'Sign-in codes turned off for someone',
   'quote.approved': 'Quote approved',
   'quote.sent': 'Quote marked as sent',
   'quote.submitted': 'Quote sent to a manager',

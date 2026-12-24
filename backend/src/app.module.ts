@@ -35,6 +35,7 @@ import { FollowupsController } from './modules/followups/followups.controller.js
 import { FollowupsProcessor } from './modules/followups/followups.processor.js';
 import { FollowupsService } from './modules/followups/followups.service.js';
 import { HealthController } from './modules/health/health.controller.js';
+import { HealthService } from './modules/health/health.service.js';
 import { SingletonGuardService } from './modules/health/singleton.guard.js';
 import { ChannelsController } from './modules/intake/channels.controller.js';
 import { IntakeController } from './modules/intake/intake.controller.js';
@@ -175,6 +176,7 @@ const workerProviders =
     CopilotService,
     RequeueService,
     SystemMailService,
+    HealthService,
     ExportsService,
     ...workerProviders,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },

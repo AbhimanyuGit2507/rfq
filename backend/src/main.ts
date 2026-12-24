@@ -8,6 +8,7 @@ import { reportError } from './common/error-tracking.js';
 import { HTTP_APP_OPTIONS, configureHttp } from './common/http-setup.js';
 import { logJson } from './common/logger.js';
 import { redisCounter } from './common/rate-limit.js';
+import { HealthService } from './modules/health/health.service.js';
 import { RedisIoAdapter } from './modules/events/redis-io.adapter.js';
 import { RedisService } from './modules/redis/redis.service.js';
 
@@ -24,6 +25,7 @@ async function bootstrap() {
   if (cfg.MODE === 'worker') {
     const appCtx = await NestFactory.createApplicationContext(AppModule, { bufferLogs: true });
     appCtx.enableShutdownHooks();
+    appCtx.get(HealthService).serve(cfg.PORT);
     logJson('info', 'Worker process started (MODE=worker)', { mode: cfg.MODE });
     return;
   }
