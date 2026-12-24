@@ -48,7 +48,7 @@ export interface Stack {
   /** Sends a signed inbound email and waits until it is stored. */
   sendMail(email: Email): Promise<void>;
   /** Sends a signed inbound email and waits for the drafted quote. */
-  quoteFor(email: Email): Promise<{ rfq: any; quote: any; version: any }>;
+  quoteFor(email: Email, waitMs?: number): Promise<{ rfq: any; quote: any; version: any }>;
   /** Delivers an email without waiting for what becomes of it. */
   deliver(email: Email): Promise<unknown>;
   get<T>(token: abstract new (...args: never[]) => T): T;
@@ -238,13 +238,13 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
     },
     deliver: postMail,
 
-    async quoteFor(email) {
+    async quoteFor(email, waitMs = 20_000) {
       const before = new Set<string>(
         (await api('get', '/v1/rfqs').expect(200)).body.items.map((x: { id: string }) => x.id),
       );
       await postMail(email);
 
-      for (let i = 0; i < 100; i++) {
+      for (let i = 0; i < waitMs / 200; i++) {
         await new Promise((r) => setTimeout(r, 200));
         const inbox = await api('get', '/v1/rfqs').expect(200);
         const item = inbox.body.items.find((x: { id: string; quotationId?: string }) => !before.has(x.id) && x.quotationId);

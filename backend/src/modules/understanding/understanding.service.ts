@@ -19,7 +19,7 @@ import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { withoutQuantity } from '../matching/match-inputs.js';
-import { mergeAttributes } from './line-attributes.js';
+import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from './pipeline.constants.js';
 import { FinalError } from './final-error.js';
@@ -479,7 +479,14 @@ export class UnderstandingService {
               .map(([key, col]) => [key, cell(col)] as const)
               .filter(([, value]) => value !== ''),
           );
-          const description = [descRaw, ...Object.values(stated).filter((v) => !descRaw.includes(v))]
+          const metric = /\bm\d/i.test([descRaw, ...Object.values(stated)].join(' '));
+          const inDescription = ` ${descRaw.toLowerCase()} `;
+          const description = [
+            descRaw,
+            ...Object.entries(stated)
+              .filter(([, v]) => !inDescription.includes(` ${v.toLowerCase()} `))
+              .map(([key, v]) => cellInWords(pack, key, v, metric)),
+          ]
             .filter(Boolean)
             .join(' ');
 
@@ -535,8 +542,9 @@ export class UnderstandingService {
       }
 
       const readable = doc.scanPages.filter((sp) => sp.imageKey);
-      for (let i = 0; i < readable.length; i += 4) {
-        const batch = readable.slice(i, i + 4);
+      // Three pictures at a time is what every provider takes.
+      for (let i = 0; i < readable.length; i += 3) {
+        const batch = readable.slice(i, i + 3);
         const pages = batch.map((b) => b.page);
         const imagesBase64: string[] = [];
         for (const sp of batch) {

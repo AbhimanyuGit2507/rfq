@@ -73,14 +73,14 @@ const BaseEnvSchema = z.object({
   INTERNAL_API_KEY: z.string().min(16),
   INTAKE_DOMAIN: z.string().min(3),
   INBOUND_MAIL_WEBHOOK_SECRET: z.string().min(8),
-  LLM_PRIMARY_PROVIDER: z.enum(['mock', 'openai', 'anthropic', 'gemini']).default('mock'),
+  LLM_PRIMARY_PROVIDER: z.enum(['mock', 'openai', 'anthropic', 'gemini', 'groq']).default('mock'),
   LLM_PRIMARY_API_KEY: z.string().optional().default(''),
   /** Empty = the provider's per-task defaults (modules/llm/model-routing.ts). */
   LLM_PRIMARY_MODEL: z.string().optional().default(''),
   /** Optional second real provider. */
   LLM_FALLBACK_PROVIDER: z.preprocess(
     (v) => (v === '' ? undefined : v),
-    z.enum(['none', 'mock', 'openai', 'anthropic', 'gemini']).default('none'),
+    z.enum(['none', 'mock', 'openai', 'anthropic', 'gemini', 'groq']).default('none'),
   ),
   LLM_FALLBACK_API_KEY: z.string().optional().default(''),
   LLM_FALLBACK_MODEL: z.string().optional().default(''),

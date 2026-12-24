@@ -239,6 +239,34 @@ describe('fallback', () => {
   });
 });
 
+describe('groq', () => {
+  const GROQ = { LLM_PRIMARY_PROVIDER: 'groq', LLM_PRIMARY_API_KEY: 'k' };
+  const reply = () =>
+    new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(LINES) } }], usage: { prompt_tokens: 5, completion_tokens: 5 } }));
+  const busy = (seconds: string) => new Response(JSON.stringify({ error: { message: 'slow down' } }), { status: 429, headers: { 'retry-after': seconds } });
+
+  it('is asked for the exact answer format, with a model for each kind of task', async () => {
+    replies = [reply(), reply()];
+    const res = await run(service(GROQ), 'extract_lines');
+    expect(res).toMatchObject({ provider: 'groq', model: 'openai/gpt-oss-120b', outcome: 'ok' });
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      headers: { Authorization: 'Bearer k' },
+      body: { reasoning_effort: 'medium', response_format: { json_schema: { strict: true, schema: WIRE_SCHEMAS.extract_lines } } },
+    });
+    // Only this one can see a picture.
+    expect((await run(service(GROQ), 'read_scan', {}, ['aW1n'])).model).toBe('qwen/qwen3.8-27b');
+  });
+
+  it('waits when it is told to, but not for hours', async () => {
+    replies = [busy('0.01'), reply()];
+    expect((await run(service(GROQ), 'extract_lines')).outcome).toBe('ok');
+    expect(calls).toHaveLength(2);
+    replies = [busy('3600')];
+    await expect(run(service(GROQ), 'extract_lines')).rejects.toThrow(/429.*slow down/);
+  });
+});
+
 describe('mock provider', () => {
   it('returns no lines for a scan it cannot read', async () => {
     const res = await run(service({}), 'read_scan', { pages: [1] }, ['aW1n']);

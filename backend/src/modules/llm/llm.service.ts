@@ -17,7 +17,7 @@ import {
   TaskName,
 } from './llm.types.js';
 import { effortFor, modelFor } from './model-routing.js';
-import { AnthropicLlmProvider, GeminiLlmProvider, OpenAiLlmProvider } from './providers/http.providers.js';
+import { AnthropicLlmProvider, GeminiLlmProvider, GroqLlmProvider, OpenAiLlmProvider } from './providers/http.providers.js';
 import { MockLlmProvider } from './providers/mock.provider.js';
 import { WIRE_SCHEMAS, fromWire } from './wire-schemas.js';
 
@@ -54,6 +54,8 @@ function makeProvider(kind: string, apiKey: string): LlmProviderAdapter | null {
       return new AnthropicLlmProvider(apiKey);
     case 'gemini':
       return new GeminiLlmProvider(apiKey);
+    case 'groq':
+      return new GroqLlmProvider(apiKey);
     case 'mock':
       return new MockLlmProvider();
     default:
