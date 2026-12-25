@@ -29,7 +29,7 @@ import { inTurn } from './turns.js';
 import { FinalError } from './final-error.js';
 import { SidecarClient } from './sidecar.client.js';
 import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
-import { splitText } from './text-chunks.js';
+import { asWritten, inOrderWritten, splitText } from './text-chunks.js';
 
 const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
 /** Cleaned body sent to classification. Longer bodies keep their start and end, with the gap marked. */
@@ -514,7 +514,7 @@ export class UnderstandingService {
           { body, attributeKeys, ...(state.request ? { request: state.request } : {}) },
           llmOpts,
         );
-        found.push(...output.lines);
+        found.push(...inOrderWritten(body, output.lines.map(asWritten)));
       }
       return found;
     };

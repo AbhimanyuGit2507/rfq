@@ -90,9 +90,10 @@ export function mergeAttributes(
   text = '',
   partNumber: string | null = null,
 ): Record<string, unknown> {
-  // Every word is accounted for, so a word of the line under one more name ("drive: socket") is no new fact.
-  const words = text && pack.unread(text).length === 0 ? new Set(text.toLowerCase().split(/[^a-z0-9]+/)) : null;
-  const repeats = (value: string) => words !== null && value.toLowerCase().split(/[^a-z0-9]+/).every((w) => words.has(w));
+  // A word of the line under one more name ("drive: socket") is no new fact. The pack has read it, or it is compared
+  // with the words of the item as it stands (`unreadWords`).
+  const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/));
+  const repeats = (value: string) => text !== '' && value.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).every((w) => words.has(w));
   const bare = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
   const isPartNumber = (value: string) => bare(value) === bare(partNumber ?? '') && Object.keys(pack.extract(value)).length === 0;
   // The "1" of "5/8 x 1" is the length already. It is a pitch as well only if the line has it twice.
