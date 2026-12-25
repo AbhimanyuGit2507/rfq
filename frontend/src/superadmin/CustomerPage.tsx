@@ -180,7 +180,8 @@ function PlanCard({ w, onAsk }: { w: WorkspaceDetail; onAsk: (a: Asking) => void
     ['AI cost, last 30 days', formatMoney(w.aiCost30Days)],
     ['Stripe customer', w.billingCustomer ?? 'Not linked'],
   ];
-  if (w.extra > 0) facts.splice(1, 0, ['Extra requests', `${w.extra.toLocaleString()}, ${formatMoney(w.extraCharge)}`]);
+  if (w.extra > 0) facts.splice(1, 0, ['Extra this month', `${w.extra.toLocaleString()}, ${formatMoney(w.extraCharge)}`]);
+  if (w.lastMonth) facts.splice(1, 0, ['Last month’s extra, to bill', `${w.lastMonth.extra.toLocaleString()}, ${formatMoney(w.lastMonth.extraCharge)}`]);
   if (w.state === 'overdue' && w.locksAt) facts.splice(2, 0, ['Look only from', dayOf(w.locksAt)]);
   return (
     <SectionCard

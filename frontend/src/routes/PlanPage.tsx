@@ -16,6 +16,7 @@ interface Plan {
   used: number;
   extra: number;
   extraCharge: number;
+  lastMonth: { extra: number; extraCharge: number } | null;
   monthlyPrice: number | null;
   support: string | null;
 }
@@ -80,6 +81,11 @@ export function PlanPage() {
                 ? `Nothing stops when they are used up. Each further request costs ${formatMoney(perExtra)}.`
                 : 'Nothing stops when they are used up, and nothing is charged for more.'}
           </p>}
+          {p.lastMonth && (
+            <p className="mt-2 text-slate-600">
+              Last month you had {p.lastMonth.extra.toLocaleString()} above your plan. That adds {formatMoney(p.lastMonth.extraCharge)} to your next bill.
+            </p>
+          )}
         </SectionCard>
         <div className="space-y-5">
           <SectionCard title="Change your plan">

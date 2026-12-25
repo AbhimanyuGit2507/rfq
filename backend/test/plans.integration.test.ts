@@ -217,6 +217,24 @@ describe('payments', () => {
     expect((await plan()).used).toBe(1);
   });
 
+  it('leave last month\'s extra requests to be billed, but never those of a pilot', async () => {
+    const now = new Date();
+    const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+    const change = (c: object) => inTenant((tx) => tx.billingSubscription.update({ where: { tenant_id: TENANT }, data: c }));
+    await inTenant((tx) => tx.usageMeter.create({ data: { tenant_id: TENANT, period: last, metric: 'document_units', value: 1120 } }));
+    await change({ plan: 'starter', status: 'active', included_units: 1000, units_before: 0, units_before_month: null });
+    expect((await plan()).lastMonth).toEqual({ month: last, used: 1120, extra: 120, extraCharge: 150 });
+    // It became a paid plan during that month, after 100 requests as a pilot.
+    await change({ units_before: 100, units_before_month: last });
+    expect((await plan()).lastMonth).toMatchObject({ used: 1020, extra: 20, extraCharge: 25 });
+    // It was still a pilot then.
+    await change({ units_before_month: now.toISOString().slice(0, 7) });
+    expect((await plan()).lastMonth).toBeNull();
+    await change({ plan: 'pilot', units_before: 0, units_before_month: null });
+    expect((await plan()).lastMonth).toBeNull();
+    await inTenant((tx) => tx.usageMeter.deleteMany({ where: { period: last } }));
+  });
+
   it('that stop end the plan at once, and an unknown customer changes nothing', async () => {
     await pay('customer.subscription.deleted', { id: 'sub_1', customer: 'cus_acme' }).expect(200);
     expect(await plan()).toMatchObject({ state: 'ended', status: 'cancelled' });

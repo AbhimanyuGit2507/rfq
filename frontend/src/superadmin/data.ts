@@ -18,6 +18,8 @@ export interface Workspace {
   used: number;
   extra: number;
   extraCharge: number;
+  /** Requests above the plan in the month that is over. */
+  lastMonth: { month: string; used: number; extra: number; extraCharge: number } | null;
   monthlyPrice: number | null;
   readingFactor: number;
   people: number;
@@ -34,7 +36,7 @@ export interface Workspace {
 export interface Attention {
   workspaceId: string;
   workspace: string;
-  kind: 'ended' | 'overdue' | 'ending' | 'deleting' | 'failed' | 'near_limit' | 'no_mail' | 'not_joined' | 'quiet';
+  kind: 'ended' | 'overdue' | 'ending' | 'deleting' | 'failed' | 'near_limit' | 'to_bill' | 'no_mail' | 'not_joined' | 'quiet';
   count?: number;
   at?: string | null;
 }
@@ -138,6 +140,8 @@ export function sayAttention(a: Attention, pilot: boolean): string {
       return `${a.count} ${a.count === 1 ? 'request' : 'requests'} failed in the last seven days.`;
     case 'near_limit':
       return `${a.count?.toLocaleString()} requests used, nearly all or more than the ${pilot ? 'pilot' : 'plan'} holds.`;
+    case 'to_bill':
+      return `Add ${formatMoney(a.count)} to their next bill, for last month’s extra requests.`;
     case 'not_joined':
       return `Nobody has joined since the invitation on ${dayOf(a.at)}.`;
     case 'no_mail':

@@ -35,14 +35,22 @@ export const planRow = async (tx: TenantTx): Promise<PlanRow> => (await tx.billi
 export const planEnded = async (tx: TenantTx): Promise<boolean> => planState(termsOf(await planRow(tx))) === 'ended';
 
 const thisMonth = () => new Date().toISOString().slice(0, 7);
+const lastMonth = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
 const requestsRead = async (tx: TenantTx, period?: string): Promise<number> =>
   Number((await tx.usageMeter.aggregate({ where: { metric: 'document_units', period }, _sum: { value: true } }))._sum.value ?? 0);
 
-/** A pilot holds its requests in all. Every other plan holds them each month, without what a pilot read before it. */
-async function requestsUsed(tx: TenantTx, row: PlanRow): Promise<number> {
-  if (row.plan === 'pilot') return requestsRead(tx);
-  const before = row.units_before_month === thisMonth() ? row.units_before : 0;
-  return Math.max(0, (await requestsRead(tx, thisMonth())) - before);
+/** What counts against a monthly plan in one month: not what a pilot read before it. */
+const usedIn = async (tx: TenantTx, row: PlanRow, month: string): Promise<number> =>
+  Math.max(0, (await requestsRead(tx, month)) - (row.units_before_month === month ? row.units_before : 0));
+
+/** Requests above the plan in the month that is over, for the next bill. Null when there is nothing to bill. */
+async function toBill(tx: TenantTx, row: PlanRow) {
+  const month = lastMonth();
+  // It was still a pilot then, and a pilot pays once.
+  if (row.plan === 'pilot' || (row.units_before_month && row.units_before_month > month)) return null;
+  const used = await usedIn(tx, row, month);
+  const charge = extraCharge(row.plan, used, row.included_units);
+  return charge > 0 ? { month, used, extra: used - row.included_units, extraCharge: charge } : null;
 }
 
 /** How much of the last 24 hours' reading limit is used, from 0 to 1 and above. It keeps a runaway from costing a fortune. */
@@ -58,7 +66,8 @@ export async function readingUsed(tx: TenantTx, factor: number, limit = getConfi
 export async function describePlan(tx: TenantTx, now = new Date()) {
   const row = await planRow(tx);
   const terms = termsOf(row);
-  const used = await requestsUsed(tx, row);
+  // A pilot holds its requests in all. Every other plan holds them each month.
+  const used = row.plan === 'pilot' ? await requestsRead(tx) : await usedIn(tx, row, thisMonth());
   return {
     plan: row.plan,
     name: planName(row.plan),
@@ -70,6 +79,7 @@ export async function describePlan(tx: TenantTx, now = new Date()) {
     used,
     extra: Math.max(0, used - row.included_units),
     extraCharge: extraCharge(row.plan, used, row.included_units),
+    lastMonth: await toBill(tx, row),
     monthlyPrice: row.monthly_price === null ? null : Number(row.monthly_price),
     readingFactor: row.reading_factor,
   };

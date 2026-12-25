@@ -72,7 +72,7 @@ export async function workspaceDetail(tx: TenantTx) {
 export interface Attention {
   workspaceId: string;
   workspace: string;
-  kind: 'ended' | 'overdue' | 'ending' | 'deleting' | 'failed' | 'near_limit' | 'no_mail' | 'not_joined' | 'quiet';
+  kind: 'ended' | 'overdue' | 'ending' | 'deleting' | 'failed' | 'near_limit' | 'to_bill' | 'no_mail' | 'not_joined' | 'quiet';
   count?: number;
   at?: Date | null;
 }
@@ -87,6 +87,7 @@ export function attentionFor(w: WorkspaceState, now = Date.now()): Attention[] {
   if (w.state === 'overdue') out.push(say('overdue', { at: w.locksAt }));
   if (w.state === 'ended') out.push(say('ended', { at: w.locksAt }));
   if (w.state === 'ending') out.push(say('ending', { at: w.endsAt }));
+  if (w.lastMonth) out.push(say('to_bill', { count: w.lastMonth.extraCharge }));
   if (w.state === 'ended') return out;
   if (w.failed > 0) out.push(say('failed', { count: w.failed }));
   if (w.used >= w.included * 0.8) out.push(say('near_limit', { count: w.used }));
@@ -97,4 +98,4 @@ export function attentionFor(w: WorkspaceState, now = Date.now()): Attention[] {
   } else if (older(w.lastActiveAt, 7)) out.push(say('quiet', { at: w.lastActiveAt }));
   return out;
 }
-export const ATTENTION_ORDER: Attention['kind'][] = ['overdue', 'ended', 'ending', 'failed', 'near_limit', 'not_joined', 'no_mail', 'quiet', 'deleting'];
+export const ATTENTION_ORDER: Attention['kind'][] = ['overdue', 'ended', 'ending', 'to_bill', 'failed', 'near_limit', 'not_joined', 'no_mail', 'quiet', 'deleting'];
