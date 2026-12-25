@@ -170,6 +170,7 @@ model Rfq {
   drafted_at          DateTime? @db.Timestamptz
   created_at          DateTime  @default(now()) @db.Timestamptz
   updated_at          DateTime  @default(now()) @db.Timestamptz
+  counted_units       Int       @default(0)
 
   message    Message    @relation(fields: [tenant_id, message_id], references: [tenant_id, id])
   lines      RfqLine[]
@@ -884,6 +885,11 @@ model BillingSubscription {
   included_units       Int       @default(300)
   grace_until          DateTime? @db.Timestamptz
   current_period_end   DateTime? @db.Timestamptz
+  monthly_price        Decimal?  @db.Decimal(10, 2)
+  reading_factor       Int       @default(1)
+  last_event_at        DateTime? @db.Timestamptz
+  units_before         Int       @default(0)
+  units_before_month   String?   @db.Char(7)
   updated_at           DateTime  @default(now()) @db.Timestamptz
 
   @@map("billing_subscriptions")

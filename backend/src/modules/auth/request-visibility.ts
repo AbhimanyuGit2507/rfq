@@ -27,6 +27,8 @@ export const NOT_ABOUT_A_REQUEST = [
   '/v1/erp/connect/',
   '/v1/exports/',
   '/v1/mailboxes/',
+  // Operators have a sign-in of their own.
+  '/v1/operator/',
   '/v1/partners/',
   '/v1/price-rules/',
   '/v1/reports/',

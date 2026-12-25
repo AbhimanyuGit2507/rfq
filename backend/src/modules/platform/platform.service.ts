@@ -22,6 +22,38 @@ export interface PlatformSessionRecord {
   revoked_at: Date | null;
 }
 
+export interface PlatformWorkspace {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+  created_at: Date;
+  delete_after: Date | null;
+  operator_note: string;
+}
+
+export interface OperatorEvent {
+  id: string;
+  at: Date;
+  action: string;
+  detail: object;
+  by: string | null;
+  workspaceId: string | null;
+  workspace: string | null;
+}
+
+export interface PilotRequestRow {
+  id: string;
+  createdAt: Date;
+  name: string;
+  company: string;
+  email: string;
+  erp: string;
+  note: string;
+  status: string;
+  workspaceId: string | null;
+}
+
 @Injectable()
 export class PlatformService implements OnModuleInit, OnModuleDestroy {
   private pool: pg.Pool;
@@ -260,5 +292,133 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
       WHERE status NOT IN ('suspended', 'deleting')
     `;
   }
-}
 
+  /** Workspaces an operator can still do something about. */
+  async listWorkspaces(): Promise<PlatformWorkspace[]> {
+    return this.prisma.$queryRaw`
+      SELECT id, slug, name, status, created_at, delete_after, operator_note
+      FROM platform.tenants WHERE status <> 'deleting' ORDER BY name
+    `;
+  }
+
+  async setTenantPlan(tenantId: string, plan: string): Promise<void> {
+    await this.prisma.$executeRaw`SELECT platform.set_tenant_plan(${tenantId}::uuid, ${plan})`;
+  }
+
+  /** Suspending ends every open sign-in. False when it already was so. */
+  async setTenantSuspended(tenantId: string, suspended: boolean): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`SELECT platform.set_tenant_suspended(${tenantId}::uuid, ${suspended}) AS ok`;
+    return rows[0]?.ok ?? false;
+  }
+
+  async setTenantNote(tenantId: string, note: string): Promise<void> {
+    await this.prisma.$executeRaw`SELECT platform.set_tenant_note(${tenantId}::uuid, ${note})`;
+  }
+
+  /** False when that customer of the payment provider already pays for another workspace. */
+  async setBillingCustomer(tenantId: string, customer: string | null): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`SELECT platform.set_billing_customer(${tenantId}::uuid, ${customer}) AS ok`;
+    return rows[0]?.ok ?? false;
+  }
+
+  async resolveBilling(customer: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string | null }>>`SELECT platform.resolve_billing(${customer}) AS id`;
+    return rows[0]?.id ?? null;
+  }
+
+  async lookupOperator(email: string): Promise<{ id: string; name: string; password_hash: string; mfa_secret_enc: Buffer; locked: boolean } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; name: string; password_hash: string; mfa_secret_enc: Buffer; locked: boolean }>>`
+      SELECT id, name, password_hash, mfa_secret_enc, locked FROM platform.lookup_operator(${email})
+    `;
+    return rows[0] ?? null;
+  }
+
+  async recordOperatorLogin(id: string, ok: boolean): Promise<void> {
+    await this.prisma.$executeRaw`SELECT platform.record_operator_login(${id}::uuid, ${ok})`;
+  }
+
+  async saveOperator(p: { id: string; email: string; name: string; passwordHash: string; mfaSecretEnc: Buffer }): Promise<void> {
+    await this.prisma.$executeRaw`SELECT platform.save_operator(${p.id}::uuid, ${p.email}, ${p.name}, ${p.passwordHash}, ${p.mfaSecretEnc})`;
+  }
+
+  /** Ends what they have open. False when there is no such operator. */
+  async blockOperator(email: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`SELECT platform.block_operator(${email}) AS ok`;
+    return rows[0]?.ok ?? false;
+  }
+
+  async hasOperator(): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<unknown[]>`SELECT 1 FROM platform.operators WHERE disabled_at IS NULL LIMIT 1`;
+    return rows.length > 0;
+  }
+
+  async createOperatorSession(tokenHash: Buffer, operatorId: string, expiresAt: Date): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO platform.operator_sessions (token_hash, operator_id, expires_at) VALUES (${tokenHash}, ${operatorId}::uuid, ${expiresAt})
+    `;
+  }
+
+  /** Also moves the time they were last seen, and finds nothing once they were away too long. */
+  async useOperatorSession(tokenHash: Buffer, idleMinutes: number): Promise<{ id: string; name: string; email: string } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; name: string; email: string }>>`
+      UPDATE platform.operator_sessions s SET last_seen_at = now()
+      FROM platform.operators o
+      WHERE s.token_hash = ${tokenHash} AND o.id = s.operator_id AND o.disabled_at IS NULL
+        AND s.expires_at > now() AND s.last_seen_at > now() - ${idleMinutes}::int * interval '1 minute'
+      RETURNING o.id, o.name, o.email_norm AS email
+    `;
+    return rows[0] ?? null;
+  }
+
+  async endOperatorSession(tokenHash: Buffer): Promise<void> {
+    await this.prisma.$executeRaw`DELETE FROM platform.operator_sessions WHERE token_hash = ${tokenHash}`;
+  }
+
+  async logOperatorEvent(p: { operatorId: string; action: string; tenantId?: string | null; detail?: object; ip?: string | null }): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO platform.operator_events (operator_id, action, tenant_id, detail, ip)
+      VALUES (${p.operatorId}::uuid, ${p.action}, ${p.tenantId ?? null}::uuid, ${JSON.stringify(p.detail ?? {})}::jsonb, ${p.ip ?? null}::inet)
+    `;
+  }
+
+  async listOperatorEvents(tenantId: string | null, limit = 200): Promise<OperatorEvent[]> {
+    return this.prisma.$queryRaw`
+      SELECT e.id::text AS id, e.at, e.action, e.detail, o.name AS "by", e.tenant_id::text AS "workspaceId", t.name AS workspace
+      FROM platform.operator_events e
+      LEFT JOIN platform.operators o ON o.id = e.operator_id
+      LEFT JOIN platform.tenants t ON t.id = e.tenant_id
+      WHERE ${tenantId}::uuid IS NULL OR e.tenant_id = ${tenantId}::uuid
+      ORDER BY e.id DESC LIMIT ${limit}
+    `;
+  }
+
+  async addPilotRequest(p: { name: string; company: string; email: string; erp: string; note: string }): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO platform.pilot_requests (name, company, email, erp, note) VALUES (${p.name}, ${p.company}, ${p.email}, ${p.erp}, ${p.note})
+    `;
+  }
+
+  async listPilotRequests(): Promise<PilotRequestRow[]> {
+    return this.prisma.$queryRaw`
+      SELECT id, created_at AS "createdAt", name, company, email, erp, note, status, tenant_id AS "workspaceId"
+      FROM platform.pilot_requests ORDER BY created_at DESC LIMIT 500
+    `;
+  }
+
+  async updatePilotRequest(id: string, status: string, tenantId: string | null = null): Promise<boolean> {
+    const n = await this.prisma.$executeRaw`
+      UPDATE platform.pilot_requests SET status = ${status}, tenant_id = coalesce(${tenantId}::uuid, tenant_id) WHERE id = ${id}::uuid
+    `;
+    return n > 0;
+  }
+
+  async deletePilotRequest(id: string): Promise<boolean> {
+    return (await this.prisma.$executeRaw`DELETE FROM platform.pilot_requests WHERE id = ${id}::uuid`) > 0;
+  }
+
+  /** What nobody needs any more: pilot requests after a year, as the privacy page says, and old operator sign-ins. */
+  async forgetOld(): Promise<void> {
+    await this.prisma.$executeRaw`DELETE FROM platform.pilot_requests WHERE created_at < now() - interval '1 year'`;
+    await this.prisma.$executeRaw`DELETE FROM platform.operator_sessions WHERE expires_at < now()`;
+  }
+}

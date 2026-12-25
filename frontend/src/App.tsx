@@ -25,6 +25,8 @@ const EmailPage = page(() => import('./routes/EmailPage'), 'EmailPage');
 const CustomerPage = page(() => import('./routes/CustomerPage'), 'CustomerPage');
 const OnboardingPage = page(() => import('./routes/SetupPage'), 'SetupPage');
 const TeamPage = page(() => import('./routes/TeamPage'), 'TeamPage');
+const PlanPage = page(() => import('./routes/PlanPage'), 'PlanPage');
+const SuperAdmin = page(() => import('./superadmin/SuperAdmin'), 'SuperAdmin');
 const SettingsPage = page(admin, 'SettingsPage');
 const AliasesPage = page(master, 'AliasesPage');
 const CatalogPage = page(master, 'CatalogPage');
@@ -126,50 +128,62 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <BrowserRouter>
-          <AuthProvider>
-            <Suspense fallback={null}>
+          <Suspense fallback={null}>
             <Routes>
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/set-password" element={<SetPasswordPage />} />
-              <Route path="/q/:token" element={<BuyerQuoteLinkPage />} />
-              <Route
-                path="/"
-                element={
-                  <ProtectedRoute>
-                    <AppShell />
-                  </ProtectedRoute>
-                }
-              >
-                <Route index element={<Navigate to="/today" replace />} />
-                <Route path="today" element={<TodayPage />} />
-                <Route path="inbox" element={<InboxPage />} />
-                <Route path="orders" element={<OrdersPage />} />
-                <Route path="orders/:id" element={<OrderReviewPage />} />
-                <Route path="followups" element={<FollowupsPage />} />
-                <Route path="sourcing" element={<SourcingPage />} />
-                <Route path="reports" element={<For any={['audit:view']}><ReportsPage /></For>} />
-                <Route path="rfq/:id" element={<WorkbenchPage />} />
-                <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
-                <Route path="approvals" element={<For any={['quote:approve_exceptions']}><ApprovalsPage /></For>} />
-                <Route path="email" element={<EmailPage />} />
-                <Route path="connect-email" element={<EmailPage />} />
-                <Route path="customers" element={<CustomersPage />} />
-                <Route path="customers/:id" element={<CustomerPage />} />
-                <Route path="catalog" element={<CatalogPage />} />
-                <Route path="aliases" element={<For any={['aliases:manage', 'aliases:suggest']}><AliasesPage /></For>} />
-                <Route path="price-rules" element={<For any={['rules:manage']}><PriceRulesPage /></For>} />
-                <Route path="onboarding" element={<For any={['admin:users']}><OnboardingPage /></For>} />
-                <Route path="team" element={<For any={['admin:users']}><TeamPage /></For>} />
-                <Route path="settings" element={<For any={['thresholds:manage', 'admin:users']}><SettingsPage /></For>} />
-                <Route path="admin" element={<For any={['audit:view', 'admin:replay']}><AdminPage /></For>} />
-              </Route>
-              <Route path="*" element={<UnknownAddress />} />
+              <Route path="/super-admin/*" element={<SuperAdmin />} />
+              <Route path="*" element={<CustomerApp />} />
             </Routes>
-            </Suspense>
-          </AuthProvider>
+          </Suspense>
         </BrowserRouter>
       </ToastProvider>
     </QueryClientProvider>
+  );
+}
+
+function CustomerApp() {
+  return (
+    <AuthProvider>
+      <Suspense fallback={null}>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/set-password" element={<SetPasswordPage />} />
+        <Route path="/q/:token" element={<BuyerQuoteLinkPage />} />
+        <Route
+          path="/"
+          element={
+            <ProtectedRoute>
+              <AppShell />
+            </ProtectedRoute>
+          }
+        >
+          <Route index element={<Navigate to="/today" replace />} />
+          <Route path="today" element={<TodayPage />} />
+          <Route path="inbox" element={<InboxPage />} />
+          <Route path="orders" element={<OrdersPage />} />
+          <Route path="orders/:id" element={<OrderReviewPage />} />
+          <Route path="followups" element={<FollowupsPage />} />
+          <Route path="sourcing" element={<SourcingPage />} />
+          <Route path="reports" element={<For any={['audit:view']}><ReportsPage /></For>} />
+          <Route path="rfq/:id" element={<WorkbenchPage />} />
+          <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
+          <Route path="approvals" element={<For any={['quote:approve_exceptions']}><ApprovalsPage /></For>} />
+          <Route path="email" element={<EmailPage />} />
+          <Route path="connect-email" element={<EmailPage />} />
+          <Route path="customers" element={<CustomersPage />} />
+          <Route path="customers/:id" element={<CustomerPage />} />
+          <Route path="catalog" element={<CatalogPage />} />
+          <Route path="aliases" element={<For any={['aliases:manage', 'aliases:suggest']}><AliasesPage /></For>} />
+          <Route path="price-rules" element={<For any={['rules:manage']}><PriceRulesPage /></For>} />
+          <Route path="onboarding" element={<For any={['admin:users']}><OnboardingPage /></For>} />
+          <Route path="team" element={<For any={['admin:users']}><TeamPage /></For>} />
+          <Route path="plan" element={<For any={['admin:billing']}><PlanPage /></For>} />
+          <Route path="settings" element={<For any={['thresholds:manage', 'admin:users']}><SettingsPage /></For>} />
+          <Route path="admin" element={<For any={['audit:view', 'admin:replay']}><AdminPage /></For>} />
+        </Route>
+        <Route path="*" element={<UnknownAddress />} />
+      </Routes>
+      </Suspense>
+    </AuthProvider>
   );
 }
 

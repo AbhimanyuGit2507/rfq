@@ -17,6 +17,10 @@ export function SecurityPage() {
         <p>An admin invites people, takes an invitation back, and blocks somebody who leaves. A block ends their open sign-ins at once, and their work goes to a colleague first.</p>
         <p>Everyone can turn on sign-in codes from an authenticator app, and an admin can ask them of the whole company. Signing in through Microsoft or Google is not there yet. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
       </Part>
+      <Part title="What we can see of your company">
+        <p>To run the service, the people at Counterdesk see your company’s name, plan, how many requests came in, what failed, when it was last used, and the names and work emails of your team. The panel they use has no requests, quotes, customers or prices in it. Reading those would take access to the database, which only whoever looks after the servers has.</p>
+        <p>They can send somebody a link to choose a new password, which only goes to that person’s own email, and turn off sign-in codes after a lost phone. That person is told, and your own log shows it. They always sign in with a code themselves, and what they do is written to a log they cannot change.</p>
+      </Part>
       <Part title="Passwords and keys">
         <p>Passwords are stored as Argon2id hashes, so nobody can read them, including us. The keys to your mailbox and your ERP are encrypted with AES-256.</p>
       </Part>

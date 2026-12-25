@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { getConfig } from '../../common/config.js';
+import { planEnded } from '../billing/plan.service.js';
 import { systemMail } from '../mail/system-mail.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
@@ -33,7 +34,7 @@ export class WeeklyService {
     if (!this.mail.configured) return;
     const found = await this.tenancy.withTenant(tenantId, async (tx) => {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId } });
-      if (!settings?.weekly_email) return null;
+      if (!settings?.weekly_email || (await planEnded(tx))) return null;
       const local = localTime(now, settings.timezone);
       if (!local.monday || local.hour < FROM_HOUR) return null;
       const today = new Date(`${local.date}T00:00:00Z`);

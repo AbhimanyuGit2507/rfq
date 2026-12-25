@@ -169,8 +169,8 @@ describe('a job that runs out of retries', () => {
     const intake = s.get(IntakeService);
     const queue = (intake as unknown as { understandQueue: Queue }).understandQueue;
     const add = queue.add.bind(queue);
-    // Same job with one quick retry instead of five slow ones.
-    vi.spyOn(queue, 'add').mockImplementationOnce((name, data, opts) => add(name, data, { ...opts, attempts: 2, backoff: 50 }));
+    // Same job with one quick retry instead of five slow ones. Earlier requests may still be queueing their later stages.
+    vi.spyOn(queue, 'add').mockImplementation((name, data, opts) => add(name, data, name === 'understand.classify' ? { ...opts, attempts: 2, backoff: 50 } : opts));
     const { messageId } = await intake.processRawMime(job);
 
     const rfq = await until('the failed RFQ', () =>

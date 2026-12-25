@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { getRegionPack } from '@cd/vertical-packs';
 import { reportError } from '../../common/error-tracking.js';
 import { AppError } from '../../common/errors.js';
+import { planEnded } from '../billing/plan.service.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { EventsGateway } from '../events/events.gateway.js';
@@ -111,6 +112,7 @@ export class FollowupsService {
   private async runTickFor(tenantId: string): Promise<number> {
     let drafted = 0;
     const due = await this.tenancy.withTenant(tenantId, async (tx) => {
+      if (await planEnded(tx)) return [];
       return tx.followup.findMany({
         where: { status: 'scheduled', due_at: { lte: new Date() } },
         take: 50,

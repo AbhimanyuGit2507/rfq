@@ -69,6 +69,7 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
   const signIns = rateLimit(counter, 'auth', 60);
   const whoAmI = rateLimit(counter, 'me', 1_200);
   app.use('/v1/auth', (req: Request, res: Response, next: NextFunction) => (req.method === 'GET' ? whoAmI : signIns)(req, res, next));
+  app.use('/v1/operator/login', rateLimit(counter, 'operator', 20));
   app.use('/v1/buyer-links', rateLimit(counter, 'buyer', 60));
   app.use('/v1/pilot-requests', rateLimit(counter, 'pilot', 20));
   app.use('/v1/webhooks', rateLimit(counter, 'webhooks', 600));

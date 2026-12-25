@@ -13,8 +13,8 @@ export function PrivacyPage() {
       </Part>
       <Part title="The pilot form">
         <p>
-          We get your name, company, email address, your ERP and what you write in the note. It reaches us as an email and is not stored on this site. We use it to
-          answer you and to prepare a pilot, and do not pass it on. To have it deleted, answer our email and say so.
+          We get your name, company, email address, your ERP and what you write in the note. We use it to answer you and to prepare a pilot, and do
+          not pass it on. It is kept for a year at most. To have it deleted sooner, answer our email and say so.
         </p>
       </Part>
       <Part title="When you sign in">

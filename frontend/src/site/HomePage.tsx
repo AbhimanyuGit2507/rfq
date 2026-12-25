@@ -1,5 +1,6 @@
 import React from 'react';
 import { HexMark } from '../components/HexMark';
+import { PLANS } from '@cd/contracts/plans';
 import { Frame, Photo } from './Frame';
 import { PilotForm } from './PilotForm';
 import { TryIt } from './TryIt';
@@ -26,7 +27,10 @@ const QUESTIONS = [
     'Does it work for what we sell?',
     'It knows fasteners best: threads, grades, materials, heads and finishes. Other lines match by part number and by the words in your item list, and more of them will be left for you to settle.',
   ],
-  ['What does it cost?', 'There is no price list yet. We agree the price of a pilot with you before it starts.'],
+  [
+    'What does it cost?',
+    `A pilot is $${PLANS.pilot.once} once. After that you pay by the number of requests, from $${PLANS.lite.monthly} a month for ${PLANS.lite.requests}, however many people use it.`,
+  ],
 ] as const;
 
 export function HomePage() {
@@ -207,6 +211,10 @@ export function HomePage() {
             Who can see your prices, and what an AI provider gets, is on the{' '}
             <a href="/security" className="link underline">
               security page
+            </a>
+            . What a plan holds is on the{' '}
+            <a href="/pricing" className="link underline">
+              price list
             </a>
             .
           </p>

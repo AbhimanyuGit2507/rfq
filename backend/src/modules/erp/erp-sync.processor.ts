@@ -2,6 +2,7 @@ import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { AppError } from '../../common/errors.js';
+import { planEnded } from '../billing/plan.service.js';
 import { logJson } from '../../common/logger.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
@@ -57,6 +58,7 @@ export class ErpSyncProcessor extends WorkerHost implements OnModuleInit {
   }
 
   async syncTenant(tenantId: string): Promise<void> {
+    if (await this.tenancy.withTenant(tenantId, planEnded)) return;
     const conn = await this.erp.getActiveConnection(tenantId);
     if (!conn || conn.provider === 'CSV') return;
     if (conn.status !== 'connected' && !(await this.erp.checkHealth(tenantId)).ok) return;

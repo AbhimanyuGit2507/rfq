@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'vite';
 
-const FILES = { home: ['index.html', '/'], security: ['security.html', '/security'], privacy: ['privacy.html', '/privacy'] };
+const FILES = { home: ['index.html', '/'], pricing: ['pricing.html', '/pricing'], security: ['security.html', '/security'], privacy: ['privacy.html', '/privacy'] };
 // The public address is only known where it is built for. Without it the pages work, but links to them show no picture.
 const given = (process.env.SITE_URL ?? '').replace(/\/$/, '');
 const site = /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(given) ? given : '';

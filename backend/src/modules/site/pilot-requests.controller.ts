@@ -6,6 +6,7 @@ import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { Public } from '../auth/auth.guard.js';
 import { systemMail } from '../mail/system-mail.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
+import { PlatformService } from '../platform/platform.service.js';
 
 /** Refused with a sentence the visitor can act on. */
 const text = (max: number, message: string) => z.string().trim().max(max).refine((v) => v.length > 0, message);
@@ -24,15 +25,19 @@ const PilotRequestSchema = z.object({
   website: z.string().max(500).default(''),
 });
 
-/** The form on the public site. What it holds goes on by email and is not stored. */
+/** The form on the public site. What it holds is kept for the super admin panel, and goes on by email when there is an address for it. */
 @Controller('v1/pilot-requests')
 export class PilotRequestsController {
-  constructor(private readonly mail: SystemMailService) {}
+  constructor(
+    private readonly mail: SystemMailService,
+    private readonly platform: PlatformService,
+  ) {}
 
+  /** Open only when somebody will see what is asked. */
   @Public()
   @Get()
-  status() {
-    return { open: Boolean(getConfig().PILOT_REQUESTS_TO) && this.mail.configured };
+  async status() {
+    return { open: (Boolean(getConfig().PILOT_REQUESTS_TO) && this.mail.configured) || (await this.platform.hasOperator()) };
   }
 
   @Public()
@@ -55,6 +60,8 @@ export class PilotRequestsController {
         }),
         { replyTo: body.email },
       ));
-    if (!sent) throw new AppError('INTERNAL', 'Your request was not sent. Try again in a minute.', HttpStatus.SERVICE_UNAVAILABLE);
+    if (!sent && !(await this.platform.hasOperator())) throw new AppError('INTERNAL', 'Your request was not sent. Try again in a minute.', HttpStatus.SERVICE_UNAVAILABLE);
+    const { website: _hidden, ...asked } = body;
+    await this.platform.addPilotRequest(asked);
   }
 }

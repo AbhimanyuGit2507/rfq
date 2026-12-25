@@ -22,6 +22,8 @@ import { SessionAuthGuard } from './modules/auth/auth.guard.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { MembershipsController } from './modules/auth/memberships.controller.js';
 import { BillingController } from './modules/billing/billing.controller.js';
+import { PlanNoticesService } from './modules/billing/plan-notices.service.js';
+import { PlanService } from './modules/billing/plan.service.js';
 import { CatalogController } from './modules/catalog/catalog.controller.js';
 import { CatalogService } from './modules/catalog/catalog.service.js';
 import { EmbeddingService } from './modules/catalog/embedding.service.js';
@@ -54,6 +56,9 @@ import { MatchingService } from './modules/matching/matching.service.js';
 import { OrdersController } from './modules/orders/orders.controller.js';
 import { OrdersProcessor } from './modules/orders/orders.processor.js';
 import { OrdersService } from './modules/orders/orders.service.js';
+import { OperatorAuthService } from './modules/operator/operator-auth.service.js';
+import { OperatorController, OperatorLoginController } from './modules/operator/operator.controller.js';
+import { OperatorService } from './modules/operator/operator.service.js';
 import { PlatformService } from './modules/platform/platform.service.js';
 import { PriceRulesController } from './modules/pricing/price-rules.controller.js';
 import { QuotePricingService } from './modules/pricing/quote-pricing.service.js';
@@ -160,6 +165,8 @@ const workerProviders =
     SettingsController,
     PeopleController,
     AdminController,
+    OperatorLoginController,
+    OperatorController,
   ],
   providers: [
     PlatformService,
@@ -194,6 +201,10 @@ const workerProviders =
     SourcingService,
     CopilotService,
     RequeueService,
+    PlanService,
+    PlanNoticesService,
+    OperatorAuthService,
+    OperatorService,
     SystemMailService,
     HealthService,
     ExportsService,

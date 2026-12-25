@@ -8,6 +8,7 @@ import {
   Building2,
   CalendarClock,
   ChartColumn,
+  CreditCard,
   Inbox,
   ListChecks,
   ListTodo,
@@ -25,6 +26,7 @@ import {
 import { apiFetch, setCsrfToken } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { DeletionNotice } from '../routes/WorkspaceData';
+import { PlanNotice } from './PlanNotice';
 import { Logo } from './HexMark';
 import { NotificationBell } from './Notifications';
 import { SearchPalette } from './SearchPalette';
@@ -145,6 +147,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         { to: '/onboarding', label: 'Setup', icon: ListChecks, show: can('admin:users') },
         { to: '/team', label: 'Team', icon: Users, show: can('admin:users') },
         { to: '/settings', label: 'Settings', icon: Settings2, show: can('thresholds:manage') || can('admin:users') },
+        { to: '/plan', label: 'Plan', icon: CreditCard, show: can('admin:billing') },
         { to: '/admin', label: 'System', icon: Activity, show: can('audit:view') || can('admin:replay') },
       ],
     },
@@ -279,6 +282,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         </header>
         <SearchPalette open={searchOpen} onOpen={openSearch} onClose={() => setSearchOpen(false)} screens={screens} />
         <DeletionNotice />
+        <PlanNotice />
         <main tabIndex={0} className="flex-1 overflow-auto bg-slate-50 -outline-offset-2">
           <Suspense fallback={null}>
             {children ?? <Outlet />}

@@ -23,6 +23,9 @@ export const nameFromEmail = (email: string) =>
     .map((w) => w[0]!.toUpperCase() + w.slice(1))
     .join(' ') || email;
 
+/** Null is Counterdesk support. */
+type Actor = { tenantId: string; userId: string | null };
+
 /** The people of one workspace: joining, changing roles, and leaving without anything being left behind. */
 @Injectable()
 export class PeopleService {
@@ -189,10 +192,15 @@ export class PeopleService {
       throw new AppError('VALIDATION_FAILED', 'Another admin has to do this for you', HttpStatus.BAD_REQUEST);
     }
     await this.auth.confirmPassword(session, password);
-    const email = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+    await this.turnCodesOff({ tenantId: session.tenantId, userId: session.userId }, id, 'An admin of your workspace');
+  }
+
+  /** `userId` is null when Counterdesk support does it, for the only admin of a workspace. */
+  async turnCodesOff(by: Actor, id: string, who: string): Promise<void> {
+    const email = await this.tenancy.withTenant(by.tenantId, async (tx) => {
       const user = await tx.user.findUnique({ where: { id }, select: { email: true } });
       if (!user) throw notFound();
-      await this.log(tx, session, 'user.two_step_reset', id);
+      await this.log(tx, by, 'user.two_step_reset', id);
       return user.email;
     });
     await this.platform.setMfaSecret(id, null);
@@ -202,12 +210,32 @@ export class PeopleService {
       systemMail({
         title: 'Sign-in codes were turned off for you',
         lines: [
-          'An admin of your workspace turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.',
+          `${who} turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.`,
         ],
         button: { label: 'Open your account', url: `${getConfig().WEB_BASE_URL}/email` },
         after: 'If you did not ask for this, tell your admin at once.',
       }),
     );
+  }
+
+  /** Counterdesk support sends someone a way in. It goes to their own address, never to whoever sends it, unless this server has no mail. */
+  async helpSignIn(tenantId: string, id: string): Promise<{ emailed: true } | { emailed: false; link: string; expiresAt: Date }> {
+    const user = await this.tenancy.withTenant(tenantId, async (tx) => {
+      const u = await tx.user.findUnique({ where: { id } });
+      if (!u) throw notFound();
+      return u;
+    });
+    const link = await this.auth.issuePasswordLink(tenantId, id, id);
+    await this.tenancy.withTenant(tenantId, (tx) => this.log(tx, { tenantId, userId: null }, 'user.password_link', id));
+    const workspace = (await this.platform.getWorkspace(tenantId))?.name ?? 'your company';
+    const emailed =
+      user.status === 'invited'
+        ? await this.mail.invite(user.email, { name: user.name, workspace, role: UserRoleSchema.parse(user.role), ...link })
+        : await this.mail.newPassword(user.email, link);
+    if (emailed) return { emailed };
+    // The link would let whoever sees it in, so a mail that failed is no reason to show it.
+    if (this.mail.configured) throw new AppError('INTERNAL', `The email to ${user.email} could not be sent. Look at System, then try again.`, HttpStatus.BAD_GATEWAY);
+    return { emailed, link: link.url, expiresAt: link.expiresAt };
   }
 
   private async sendInvitation(session: AuthenticatedSession, user: { id: string; email: string; name: string; role: string }) {
@@ -217,7 +245,7 @@ export class PeopleService {
     return { passwordLink, emailed };
   }
 
-  private log(tx: TenantTx, session: AuthenticatedSession, action: string, entityId: string, change: { before?: unknown; after?: unknown } = {}) {
-    return this.audit.log(tx, { tenantId: session.tenantId, actorType: 'user', actorId: session.userId, action, entity: 'user', entityId, ...change });
+  private log(tx: TenantTx, by: Actor, action: string, entityId: string, change: { before?: unknown; after?: unknown } = {}) {
+    return this.audit.log(tx, { tenantId: by.tenantId, actorType: by.userId ? 'user' : 'system', actorId: by.userId, action, entity: 'user', entityId, ...change });
   }
 }

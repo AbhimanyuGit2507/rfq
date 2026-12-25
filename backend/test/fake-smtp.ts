@@ -41,7 +41,7 @@ export async function fakeSmtp(): Promise<FakeSmtp> {
     mails,
     async mailTo(address) {
       for (let i = 0; i < 50; i++) {
-        const found = mails.findIndex((m) => m.includes(`To: ${address}`));
+        const found = mails.findIndex((m) => m.includes(`\nTo: ${address}`));
         if (found >= 0) return mails.splice(found, 1)[0]!;
         await new Promise((r) => setTimeout(r, 100));
       }

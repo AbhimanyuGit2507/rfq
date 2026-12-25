@@ -10,6 +10,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./plans": {
+      "types": "./dist/plans.d.ts",
+      "import": "./dist/plans.js",
+      "default": "./dist/plans.js"
     }
   },
   "scripts": {
@@ -23,6 +28,6 @@
   "devDependencies": {
     "typescript": "^5.8.2",
     "vitest": "^5.1.2"
-  }
+  },
+  "sideEffects": false
 }
-
