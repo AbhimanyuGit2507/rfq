@@ -30,3 +30,19 @@ export function splitText(text: string, max = MAX_TEXT_CHUNK): string[] {
   if (current !== null) chunks.push(current);
   return chunks.filter((c) => c.trim().length > 0);
 }
+
+/** The lines as they follow each other in the text. As given, if one of them is not in it word for word. */
+export function inOrderWritten<T extends { rawText: string }>(text: string, lines: T[]): T[] {
+  const plain = (s: string) => s.replace(/\s+/g, ' ').trim();
+  const body = plain(text);
+  const placed = lines.map((line) => ({ line, at: plain(line.rawText) ? body.indexOf(plain(line.rawText)) : -1 }));
+  return placed.some((p) => p.at < 0) ? lines : placed.sort((a, b) => a.at - b.at).map((p) => p.line);
+}
+
+const unescaped = (value: unknown) => (typeof value === 'string' ? value.replace(/\\+(?=["'])/g, '') : value);
+
+/** A line the model read, without the backslashes some models leave in front of an inch mark: `3\" pipe`. */
+export function asWritten<T extends { attributes: Record<string, unknown> }>(line: T): T {
+  const all = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, unescaped(v)]));
+  return { ...all(line), attributes: all(line.attributes) } as T;
+}

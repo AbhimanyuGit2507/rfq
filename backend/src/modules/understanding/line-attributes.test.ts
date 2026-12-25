@@ -38,8 +38,20 @@ describe('what the model adds to a line the pack has read in full', () => {
     expect(merged('M10 x 100 button head socket cap screw A2 stainless', { drive: 'socket' })).not.toHaveProperty('drive');
   });
 
-  it('stays when the pack did not understand the word, or the line does not have it', () => {
-    expect(merged('1/4-20 x 1 pan head machine screw 316 ss quadrex', { drive: 'quadrex' })).toHaveProperty('drive', 'quadrex');
+  it('is left to the comparison of words when the pack does not know the word', () => {
+    for (const [text, stated] of [
+      ['1/2" union 304 stainless 150#', { product: 'union' }],
+      ['1-1/2" x 6" pipe nipple black', { product: 'pipe nipple' }],
+      ['3" tee galv malleable 150#, black', { grade: '150#' }],
+      ['1/4-20 x 1 pan head machine screw 316 ss quadrex', { drive: 'quadrex' }],
+    ] as const) {
+      const value = Object.values(stated)[0]!;
+      expect(Object.values(merged(text, stated))).not.toContain(value);
+      expect(pack.unread(text)).toEqual(expect.arrayContaining(value.replace('#', '').split(' ').filter((w) => w !== 'pipe')));
+    }
+  });
+
+  it('stays when the line does not have the word', () => {
     expect(merged('1/4-20 x 1 pan head machine screw 316 ss', { drive: 'tri-wing' })).toHaveProperty('drive', 'tri-wing');
   });
 
