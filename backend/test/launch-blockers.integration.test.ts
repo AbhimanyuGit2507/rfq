@@ -298,6 +298,8 @@ describe('limits', () => {
 
   it('do not sign out an office that opens many pages from one address', async () => {
     for (let i = 0; i < 80; i++) await s.api('get', '/v1/auth/me').expect(200);
+    // Asked on every page load too.
+    for (let i = 0; i < 80; i++) await s.api('get', '/v1/auth/tenants').expect(200);
   });
 
   it('stop the model once the workspace has used its calls for the day', async () => {

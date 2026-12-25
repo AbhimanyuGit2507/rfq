@@ -34,7 +34,7 @@ export function InboxPage() {
     setParams(next === 'to_review' ? {} : { tab: next }, { replace: true });
   };
   const [search, setSearch] = useState('');
-  const [uploadOpen, setUploadOpen] = useState(params.has('add'));
+  const [uploadOpen, setUploadOpen] = useState(params.has('add') && can('quote:edit'));
   const [uploadSubject, setUploadSubject] = useState('');
   const [uploadBody, setUploadBody] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -113,9 +113,11 @@ export function InboxPage() {
         actions={
           <>
             <SearchField label="Search requests" placeholder="Subject, sender or quote number" value={search} onChange={setSearch} />
-            <button type="button" onClick={() => setUploadOpen(true)} className="btn btn-primary">
-              Add a request
-            </button>
+            {canAssign && (
+              <button type="button" onClick={() => setUploadOpen(true)} className="btn btn-primary">
+                Add a request
+              </button>
+            )}
           </>
         }
       />
@@ -140,7 +142,7 @@ export function InboxPage() {
               title={search ? `Nothing matches “${search}”` : tab === 'to_review' ? 'Nothing to review' : 'Nothing here'}
               description={
                 tab === 'to_review' && !search
-                  ? 'New buyer emails show up here with a quote already drafted. You can also add a spreadsheet, PDF or pasted email yourself.'
+                  ? 'New buyer emails show up here with a quote already drafted.' + (canAssign ? ' You can also add a spreadsheet, PDF or pasted email yourself.' : '')
                   : undefined
               }
               action={
@@ -148,7 +150,7 @@ export function InboxPage() {
                   <button type="button" onClick={() => setMine(false)} className="btn">
                     Show everyone's
                   </button>
-                ) : tab === 'to_review' && !search ? (
+                ) : tab === 'to_review' && !search && canAssign ? (
                   <button type="button" onClick={() => setUploadOpen(true)} className="btn">
                     Add a request
                   </button>
@@ -192,10 +194,12 @@ export function InboxPage() {
                   </select>
                 </>
               )}
-              <label className="ml-auto flex items-center gap-2">
-                <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
-                Only mine
-              </label>
+              {canAssign && (
+                <label className="ml-auto flex items-center gap-2">
+                  <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
+                  Only mine
+                </label>
+              )}
             </div>
             <ul className="sheet mt-2 divide-y divide-slate-200">
               {items.map((row) => (

@@ -48,7 +48,8 @@ function BuyerReplies({ quotationId }: { quotationId: string }) {
 export function QuotePreviewPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { session } = useAuth();
+  const { session, can } = useAuth();
+  const canSend = can('quote:send');
   const qc = useQueryClient();
   const { notify } = useToast();
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
@@ -243,22 +244,22 @@ export function QuotePreviewPage() {
           <button type="button" onClick={() => void handleDownloadPdf()} className="btn">
             {final ? 'Download PDF' : 'Draft PDF'}
           </button>
-          {final && mailbox && (
+          {final && canSend && mailbox && (
             <button type="button" onClick={() => setSendOpen(true)} className={`btn ${approved ? 'btn-primary' : ''}`}>
               {approved ? 'Send the quote' : 'Send again'}
             </button>
           )}
-          {final && (
+          {final && canSend && (
             <button type="button" onClick={() => void handleCopyReply()} className={`btn ${approved && !mailbox ? 'btn-primary' : ''}`}>
               Copy the reply
             </button>
           )}
-          {approved && (
+          {approved && canSend && (
             <button type="button" onClick={() => void handleMarkSent()} className="btn">
               Mark as sent
             </button>
           )}
-          {version.status === 'sent' && !quotation.outcome && (
+          {version.status === 'sent' && !quotation.outcome && canSend && (
             <>
               <button type="button" onClick={() => void handleOutcome('won')} className="btn btn-primary">
                 Won
@@ -286,13 +287,15 @@ export function QuotePreviewPage() {
               </a>
             )}
           </p>
-          <button type="button" className="btn" onClick={() => void handleWithdrawLink()}>
-            Withdraw the link
-          </button>
+          {canSend && (
+            <button type="button" className="btn" onClick={() => void handleWithdrawLink()}>
+              Withdraw the link
+            </button>
+          )}
         </div>
       )}
 
-      {approved && !mailbox && mail?.providers.some((p) => p.configured) && (
+      {approved && canSend && !mailbox && mail?.providers.some((p) => p.configured) && (
         <p className="mb-4 text-sm text-slate-700">
           <Link to="/email" className="font-medium text-blue-700 underline">
             Connect your email
@@ -355,7 +358,7 @@ export function QuotePreviewPage() {
         </dl>
       </article>
 
-      {final && (
+      {final && canSend && (
         <div className="mt-5 flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => void handleWriteToErp()} className="btn">
             Write the estimate to the ERP

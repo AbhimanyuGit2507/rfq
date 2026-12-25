@@ -1,5 +1,6 @@
 import React, { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import type { Permission } from '@cd/contracts';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HexMark } from './components/HexMark';
 import { AppShell } from './components/AppShell';
@@ -83,6 +84,12 @@ function AddTwoStep() {
   );
 }
 
+/** Pages for managers and admins. Their menu entries are hidden from everybody else, and so is the page. */
+function For({ any, children }: { any: Permission[]; children: React.ReactNode }) {
+  const { can } = useAuth();
+  return any.some(can) ? <>{children}</> : <Navigate to="/today" replace />;
+}
+
 /** An unknown address: with the menu for people who are signed in, and with the way home for everybody else. */
 function UnknownAddress() {
   const { session, loading } = useAuth();
@@ -140,21 +147,21 @@ export function App() {
                 <Route path="orders/:id" element={<OrderReviewPage />} />
                 <Route path="followups" element={<FollowupsPage />} />
                 <Route path="sourcing" element={<SourcingPage />} />
-                <Route path="reports" element={<ReportsPage />} />
+                <Route path="reports" element={<For any={['audit:view']}><ReportsPage /></For>} />
                 <Route path="rfq/:id" element={<WorkbenchPage />} />
                 <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
-                <Route path="approvals" element={<ApprovalsPage />} />
+                <Route path="approvals" element={<For any={['quote:approve_exceptions']}><ApprovalsPage /></For>} />
                 <Route path="email" element={<EmailPage />} />
                 <Route path="connect-email" element={<EmailPage />} />
                 <Route path="customers" element={<CustomersPage />} />
                 <Route path="customers/:id" element={<CustomerPage />} />
                 <Route path="catalog" element={<CatalogPage />} />
-                <Route path="aliases" element={<AliasesPage />} />
-                <Route path="price-rules" element={<PriceRulesPage />} />
-                <Route path="onboarding" element={<OnboardingPage />} />
-                <Route path="team" element={<TeamPage />} />
-                <Route path="settings" element={<SettingsPage />} />
-                <Route path="admin" element={<AdminPage />} />
+                <Route path="aliases" element={<For any={['aliases:manage', 'aliases:suggest']}><AliasesPage /></For>} />
+                <Route path="price-rules" element={<For any={['rules:manage']}><PriceRulesPage /></For>} />
+                <Route path="onboarding" element={<For any={['admin:users']}><OnboardingPage /></For>} />
+                <Route path="team" element={<For any={['admin:users']}><TeamPage /></For>} />
+                <Route path="settings" element={<For any={['thresholds:manage', 'admin:users']}><SettingsPage /></For>} />
+                <Route path="admin" element={<For any={['audit:view', 'admin:replay']}><AdminPage /></For>} />
               </Route>
               <Route path="*" element={<UnknownAddress />} />
             </Routes>

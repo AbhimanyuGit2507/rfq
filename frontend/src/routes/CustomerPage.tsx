@@ -173,9 +173,11 @@ export function CustomerPage() {
                 {customer.contacts.map((c) => (
                   <li key={c.id}>
                     {c.name && <span className="block font-medium">{c.name}</span>}
-                    <a href={`mailto:${c.email}`} className="link break-all">
-                      {c.email}
-                    </a>
+                    {c.email && (
+                      <a href={`mailto:${c.email}`} className="link break-all">
+                        {c.email}
+                      </a>
+                    )}
                   </li>
                 ))}
               </ul>

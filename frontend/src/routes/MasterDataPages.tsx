@@ -309,6 +309,7 @@ function CustomerForm({ onDone }: { onDone: () => void }) {
 export function AliasesPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
+  const canManage = useAuth().can('aliases:manage');
   const { data } = useQuery({
     queryKey: ['aliases'],
     queryFn: () =>
@@ -338,7 +339,7 @@ export function AliasesPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Remembered wording" subtitle="What buyers call an item, learned from quotes you approved. Retire anything that is wrong." />
+      <PageHeader title="Remembered wording" subtitle={`What buyers call an item, learned from quotes you approved. ${canManage ? 'Retire anything that is wrong.' : 'If one is wrong, tell a manager.'}`} />
       <div className="page">
         {!data?.items.length ? (
           <EmptyState icon={Tags} title="Nothing remembered yet" description="Approve a quote and its wording is remembered for that customer." />
@@ -373,12 +374,12 @@ export function AliasesPage() {
                       <StatusBadge value={a.status} />
                     </td>
                     <td className="num">
-                      {a.status !== 'active' && (
+                      {canManage && a.status !== 'active' && (
                         <button type="button" onClick={() => void setStatus(a.id, 'active')} className="btn">
                           Approve
                         </button>
                       )}
-                      {a.status !== 'retired' && (
+                      {canManage && a.status !== 'retired' && (
                         <button type="button" onClick={() => void setStatus(a.id, 'retired')} className="btn ml-2">
                           Retire
                         </button>

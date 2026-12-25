@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { useAuth } from '../lib/auth';
 import { DEFAULT_MARGIN_FLOOR } from '@cd/contracts';
 import { ErpSettingsSection } from './ErpSettings';
 import { WorkspaceData } from './WorkspaceData';
@@ -219,6 +220,7 @@ function Service({ name, state }: { name: string; state: string | undefined }) {
 
 export function AdminPage() {
   const qc = useQueryClient();
+  const canRunAgain = useAuth().can('admin:replay');
   const { notify } = useToast();
   const { data: health } = useQuery({
     queryKey: ['admin', 'health'],
@@ -227,6 +229,7 @@ export function AdminPage() {
   const { data: failed } = useQuery({
     queryKey: ['admin', 'failed-jobs'],
     queryFn: () => apiFetch<{ items: Array<{ queue: string; jobId: string; name: string; failedReason: string }> }>('/v1/admin/failed-jobs'),
+    enabled: canRunAgain,
   });
   const retry = useMutation({
     mutationFn: (j: { queue: string; jobId: string }) =>
@@ -271,26 +274,28 @@ export function AdminPage() {
             </div>
           </SectionCard>
 
-          <SectionCard title={failed?.items.length ? `Failed work (${failed.items.length})` : 'Failed work'}>
-            {!failed?.items.length ? (
-              <p className="flex items-center gap-2">
-                <HexMark state="settled" label="Fine" /> Nothing has failed.
-              </p>
-            ) : (
-              <div className="space-y-1.5 text-xs text-red-700">
-                {failed.items.map((j) => (
-                  <div key={`${j.queue}/${j.jobId}`} className="flex items-start justify-between gap-3 rounded-lg bg-red-50 px-3 py-2">
-                    <span className="min-w-0 break-words">
-                      {j.name}: {j.failedReason}
-                    </span>
-                    <button type="button" className="btn shrink-0" disabled={retry.isPending} onClick={() => retry.mutate(j)}>
-                      Run again
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </SectionCard>
+          {canRunAgain && (
+            <SectionCard title={failed?.items.length ? `Failed work (${failed.items.length})` : 'Failed work'}>
+              {!failed?.items.length ? (
+                <p className="flex items-center gap-2">
+                  <HexMark state="settled" label="Fine" /> Nothing has failed.
+                </p>
+              ) : (
+                <div className="space-y-1.5 text-xs text-red-700">
+                  {failed.items.map((j) => (
+                    <div key={`${j.queue}/${j.jobId}`} className="flex items-start justify-between gap-3 rounded-lg bg-red-50 px-3 py-2">
+                      <span className="min-w-0 break-words">
+                        {j.name}: {j.failedReason}
+                      </span>
+                      <button type="button" className="btn shrink-0" disabled={retry.isPending} onClick={() => retry.mutate(j)}>
+                        Run again
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </SectionCard>
+          )}
         </div>
 
         <SectionCard title="Recent activity">

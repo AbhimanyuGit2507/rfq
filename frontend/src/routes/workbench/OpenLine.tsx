@@ -21,6 +21,7 @@ export function OpenLine({
   issues,
   selected,
   frozen,
+  canEdit,
   onSelect,
   actions,
 }: {
@@ -28,6 +29,7 @@ export function OpenLine({
   issues: QuoteIssue[];
   selected: boolean;
   frozen: boolean;
+  canEdit: boolean;
   onSelect: () => void;
   actions: LineActions;
 }) {
@@ -82,7 +84,7 @@ export function OpenLine({
                     }}
                     className="group flex w-full items-center gap-3 px-1 py-2 text-left hover:bg-blue-50"
                   >
-                    <kbd className="w-5 shrink-0 text-center text-xs text-slate-500">{selected ? i + 1 : ''}</kbd>
+                    <kbd className="w-5 shrink-0 text-center text-xs text-slate-500">{selected && canEdit ? i + 1 : ''}</kbd>
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-semibold">{alt.sku ?? 'Item'}</span>
                       <span className="block truncate text-xs text-slate-600">{alt.name}</span>
@@ -96,7 +98,7 @@ export function OpenLine({
                           </span>
                         ))}
                     </span>
-                    <span className="shrink-0 text-sm font-semibold text-blue-700 group-hover:underline">Use</span>
+                    {canEdit && <span className="shrink-0 text-sm font-semibold text-blue-700 group-hover:underline">Use</span>}
                   </button>
                 </li>
               ))}

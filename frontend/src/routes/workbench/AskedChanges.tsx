@@ -21,6 +21,7 @@ export function AskedChanges({
   unclear,
   about,
   busy,
+  canEdit,
   onApply,
   onSeparate,
   onDone,
@@ -29,6 +30,7 @@ export function AskedChanges({
   unclear: string[];
   about: { quotationId: string; quoteNumber: string; rfqId: string | null };
   busy: boolean;
+  canEdit: boolean;
   onApply: () => void;
   onSeparate: () => void;
   onDone: () => void;
@@ -65,10 +67,10 @@ export function AskedChanges({
           </div>
         )}
         {changes.length === 0 && unclear.length === 0 && (
-          <p className="mb-4 text-slate-600">We found no change to the items in it. Read the email and answer the buyer.</p>
+          <p className="mb-4 text-slate-600">We found no change to the items in it. {canEdit && 'Read the email and answer the buyer.'}</p>
         )}
         <div className="flex flex-wrap items-center gap-2">
-          {changes.length > 0 ? (
+          {!canEdit ? null : changes.length > 0 ? (
             <button type="button" className="btn btn-primary" disabled={busy} onClick={onApply}>
               Make {changes.length === 1 ? 'this change' : `these ${changes.length} changes`}
             </button>
@@ -80,11 +82,13 @@ export function AskedChanges({
           <Link to={quoteLink} className="btn">
             Open the quote
           </Link>
-          <button type="button" className="btn btn-quiet" disabled={busy} onClick={onSeparate}>
-            Quote it separately
-          </button>
+          {canEdit && (
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={onSeparate}>
+              Quote it separately
+            </button>
+          )}
         </div>
-        {changes.length > 0 && (
+        {canEdit && changes.length > 0 && (
           <p className="mt-3 text-sm text-slate-600">You check and approve the quote again before it goes out. The version the buyer has stays on file.</p>
         )}
       </div>

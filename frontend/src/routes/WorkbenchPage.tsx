@@ -5,6 +5,7 @@ import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
 import { StatusBadge, useToast } from '../components/ui';
+import { useAuth } from '../lib/auth';
 import { formatDate, formatMoney, formatPct } from '../lib/format';
 import { CustomerPicker } from './workbench/CustomerPicker';
 import {
@@ -43,6 +44,7 @@ export function WorkbenchPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { notify } = useToast();
+  const canEdit = useAuth().can('quote:edit');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<'qty' | 'price' | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -63,7 +65,9 @@ export function WorkbenchPage() {
     queryFn: () => apiFetch<{ lines: PriceMemory[] }>(`/v1/quotes/${quote!.quotation.id}/price-memory`),
     enabled: Boolean(quote),
   });
-  const frozen = Boolean(version?.frozen_at);
+  const final = Boolean(version?.frozen_at);
+  // Nothing on the page can be changed: the quote is final, or this person may only look.
+  const frozen = final || !canEdit;
 
   const { open, settled, ordered, issuesOf, quoteIssues, needsManager } = useMemo(() => {
     const byLine = new Map<string, QuoteIssue[]>();
@@ -265,6 +269,7 @@ export function WorkbenchPage() {
     issues: issuesOf(line),
     selected: line.id === selectedId,
     frozen: frozen || busy,
+    canEdit,
     actions,
   });
 
@@ -283,20 +288,22 @@ export function WorkbenchPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn btn-quiet hidden lg:inline-flex" onClick={() => setDialog({ kind: 'shortcuts' })}>
-            Shortcuts
-          </button>
-          {quote && (
+          {canEdit && (
+            <button type="button" className="btn btn-quiet hidden lg:inline-flex" onClick={() => setDialog({ kind: 'shortcuts' })}>
+              Shortcuts
+            </button>
+          )}
+          {quote && canEdit && (
             <button type="button" className="btn" onClick={() => void askBuyer()}>
               Ask the buyer
             </button>
           )}
           {quote && (
-            <Link to={`/quote/${quote.quotation.id}/preview`} className={`btn ${frozen ? 'btn-primary' : ''}`}>
-              {frozen ? 'Open the quote' : 'Preview'}
+            <Link to={`/quote/${quote.quotation.id}/preview`} className={`btn ${final ? 'btn-primary' : ''}`}>
+              {final ? 'Open the quote' : 'Preview'}
             </Link>
           )}
-          {quote && frozen && (
+          {quote && final && canEdit && (
             <button type="button" className="btn" disabled={busy} onClick={() => void change(() => send('/new-version', 'POST'), 'New version ready to edit')}>
               Change this quote
             </button>
@@ -319,7 +326,7 @@ export function WorkbenchPage() {
           <Link to={`/quote/${data.about.quotationId}/preview`} className="font-semibold underline">
             {data.about.quoteNumber}
           </Link>
-          . To change that quote, open it and choose “Change this quote”.
+          .{canEdit && ' To change that quote, open it and choose “Change this quote”.'}
         </p>
       )}
 
@@ -336,6 +343,7 @@ export function WorkbenchPage() {
                 unclear={rfq.header?.unclear ?? []}
                 about={data.about}
                 busy={busy}
+                canEdit={canEdit}
                 onApply={() => void applyChanges(data.about!.rfqId)}
                 onSeparate={() => void change(() => apiFetch(`/v1/rfqs/${id}/quote-separately`, { method: 'POST' }), 'Reading it as a request of its own')}
                 onDone={async () => {
@@ -343,7 +351,7 @@ export function WorkbenchPage() {
                 }}
               />
             ) : !quote || !version ? (
-              <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={readAgain} />
+              <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={canEdit ? readAgain : undefined} />
             ) : (
               <>
                 <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-sm">
@@ -378,7 +386,7 @@ export function WorkbenchPage() {
                 {blockers > 0 && (
                   <section aria-labelledby="open-heading" className="mb-5 rounded-2xl bg-amber-200 p-2">
                     <h2 id="open-heading" className="px-2 pb-2 pt-1 text-lg font-semibold">
-                      {blockers === 1 ? 'One thing needs you' : `${blockers} things need you`}
+                      {canEdit ? (blockers === 1 ? 'One thing needs you' : `${blockers} things need you`) : blockers === 1 ? 'One thing is open' : `${blockers} things are open`}
                     </h2>
                     <ul className="space-y-2">
                       {customerUnknown && (
@@ -393,12 +401,14 @@ export function WorkbenchPage() {
                               {guess && (
                                 <p className="mb-3 text-sm">
                                   It may be <strong>{guess.name}</strong>, because {guess.reason}.{' '}
-                                  <button type="button" className="btn ml-1" disabled={frozen || busy} onClick={() => pickCustomer(guess.id)}>
-                                    Use {guess.name}
-                                  </button>
+                                  {!frozen && (
+                                    <button type="button" className="btn ml-1" disabled={busy} onClick={() => pickCustomer(guess.id)}>
+                                      Use {guess.name}
+                                    </button>
+                                  )}
                                 </p>
                               )}
-                              <CustomerPicker disabled={frozen || busy} onPick={pickCustomer} />
+                              {!frozen && <CustomerPicker disabled={busy} onPick={pickCustomer} />}
                             </div>
                           </div>
                         </li>
@@ -563,13 +573,14 @@ function NoQuoteYet({
   rfq: RfqDetail['rfq'];
   reason: string | null;
   busy: boolean;
-  onReadAgain: () => void;
+  onReadAgain?: () => void;
 }) {
-  const again = (label: string) => (
-    <button type="button" className="btn btn-primary mt-3" disabled={busy} onClick={onReadAgain}>
-      {label}
-    </button>
-  );
+  const again = (label: string) =>
+    onReadAgain && (
+      <button type="button" className="btn btn-primary mt-3" disabled={busy} onClick={onReadAgain}>
+        {label}
+      </button>
+    );
   if (rfq.status === 'failed') {
     return (
       <div>

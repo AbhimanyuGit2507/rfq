@@ -117,7 +117,7 @@ export function TodayPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Today" subtitle={firstName ? `What needs you, ${firstName}.` : undefined} />
+      <PageHeader title="Today" subtitle={!can('quote:edit') ? 'What is open in your company.' : firstName ? `What needs you, ${firstName}.` : undefined} />
       <div className="page space-y-6">
         <UnreadMail />
         <FirstSteps />
