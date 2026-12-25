@@ -66,6 +66,9 @@ function daysBetweenIso(earlierIso: string, laterIso: string): number {
 
 const roundQty = (v: string) => dec(v).toDecimalPlaces(0).toFixed();
 
+/** class_12_9 is written class 12.9. */
+const say = (v: string | null | undefined) => (v ?? '').replace(/^class_(\d+)_(\d+)$/, 'class $1.$2').replaceAll('_', ' ');
+
 export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
   const out: RuleException[] = [];
   const { quote, lineContexts, customer, header, live, thresholds, todayIso } = input;
@@ -245,7 +248,7 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
 
     if (ctx.conflicts.length > 0) {
       const text = ctx.conflicts
-        .map((c) => `${c.attribute.replaceAll('_', ' ')} ${(c.requested ?? '').replaceAll('_', ' ')}, item is ${(c.item ?? '').replaceAll('_', ' ')}`)
+        .map((c) => `${say(c.attribute)} ${say(c.requested)}, item is ${say(c.item)}`)
         .join('; ');
       out.push({
         code: 'LOW_SKU_CONFIDENCE',

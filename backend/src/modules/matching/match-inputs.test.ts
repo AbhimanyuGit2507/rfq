@@ -1,6 +1,6 @@
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { itemAttributes, loadDefaultPack } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
-import { aliasKey, isOfAnother, itemAttributes, itemWithSameWording, typedNumbers } from './match-inputs.js';
+import { aliasKey, isOfAnother, itemWithSameWording, typedNumbers } from './match-inputs.js';
 
 const pack = loadDefaultPack('fasteners');
 

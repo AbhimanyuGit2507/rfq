@@ -1,6 +1,5 @@
-import { compareAttributes, loadDefaultPack } from '@cd/vertical-packs';
+import { compareAttributes, decideFromSearch, decideKnown, type DecisionCandidate, loadDefaultPack, offerRemembered, sayValue } from '../index.js';
 import { describe, expect, it } from 'vitest';
-import { decideFromSearch, decideKnown, DecisionCandidate, offerRemembered } from './decision.js';
 
 const pack = loadDefaultPack('fasteners');
 const cand = (buyer: string, item: string): DecisionCandidate => {
@@ -128,4 +127,15 @@ describe('wording much like what this customer confirmed before', () => {
     const d = run('3/8-16 x 2 hex bolt', items);
     expect(offerRemembered(d, { candidate: cand('3/8-16 x 2 hex bolt', items[1]!), wording: 'x' })).toBe(d);
   });
+});
+
+it('says a class and a grade the way they are written', () => {
+  expect(['class_12_9', 'a2_70', 'lock_nut', 'stainless_316', null].map(sayValue)).toEqual(['class 12.9', 'a2-70', 'lock nut', 'stainless 316', '']);
+});
+
+it('does not offer another kind of product beside one of the right kind', () => {
+  const buyer = 'M8-1.25 x 35 socket head cap screw';
+  const near = [cand(buyer, 'Lock Washer 3/8 Zinc'), cand(buyer, 'Socket Head Cap Screw M8-1.25 x 40 Class 12.9')];
+  expect(decideFromSearch(near).alternatives.map((a) => a.catalogItemId)).toEqual(['Socket Head Cap Screw M8-1.25 x 40 Class 12.9']);
+  expect(decideFromSearch([near[0]!]).alternatives).toHaveLength(1);
 });

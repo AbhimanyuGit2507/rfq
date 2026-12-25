@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { apiFetch, ApiError, setCsrfToken } from '../api/client';
-import { HexMark, Logo } from '../components/HexMark';
+import { HexMark } from '../components/HexMark';
+import { Brand } from '../components/PublicPage';
 import { useAuth } from '../lib/auth';
 
 /** Accounts created by the local seed script. Never offered in a production build. */
@@ -85,12 +86,9 @@ export function LoginPage() {
 
   return (
     <div className="grid min-h-dvh bg-white lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-      <div className="flex flex-col justify-center px-6 py-12 sm:px-16">
+      <main className="flex flex-col justify-center px-6 py-12 sm:px-16">
         <div className="mx-auto w-full max-w-sm">
-          <div className="mb-10 flex items-center gap-2.5">
-            <Logo className="h-9 w-9" />
-            <span className="wide text-lg font-semibold">Counterdesk</span>
-          </div>
+          <Brand />
 
           <h1 className="text-2xl font-semibold">{pendingToken ? 'Enter your code' : 'Sign in'}</h1>
           {pendingToken && <p className="mt-1 text-sm text-slate-600">Six digits from your authenticator app.</p>}
@@ -189,7 +187,7 @@ export function LoginPage() {
             </div>
           )}
         </div>
-      </div>
+      </main>
 
       <div className="hidden items-center justify-center bg-blue-900 p-12 lg:flex">
         <SampleTicket />

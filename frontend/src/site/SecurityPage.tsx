@@ -1,0 +1,46 @@
+import React from 'react';
+import { Document, Part } from './Document';
+
+/** Every sentence here describes something in the code. Change them together. */
+export function SecurityPage() {
+  return (
+    <Document
+      title="Your prices and customers stay yours"
+      intro="Counterdesk holds what a distributor guards most: costs, margins and who buys what. This is how it is kept, what leaves it, and what we do not have yet."
+    >
+      <Part title="Your company’s data is kept apart">
+        <p>The database itself checks which company a record belongs to, every time one is read or written. A check forgotten somewhere in our program does not open your records to another company.</p>
+        <p>What Counterdesk learns from your quotes stays in your company. It is not used for anybody else, and you can switch it off or have it forgotten for each customer.</p>
+      </Part>
+      <Part title="Who can do what">
+        <p>Reps, managers and admins each see and change what their work needs. Managers approve quotes below the margin you set.</p>
+        <p>Everyone can turn on sign-in codes from an authenticator app. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
+      </Part>
+      <Part title="Passwords and keys">
+        <p>Passwords are stored as Argon2id hashes, so nobody can read them, including us. The keys to your mailbox and your ERP are encrypted with AES-256.</p>
+      </Part>
+      <Part title="What an AI provider gets">
+        <p>
+          To read a request, Counterdesk sends the email and its attachments to an AI provider, with the catalog items that a line may mean. The same goes for suppliers’ answers. When you ask the built-in assistant something, or let it draft a message, it also sends the records needed for that.
+        </p>
+        <p>AI never sets a price or a total. Those are calculated from your price lists and rules. Before a pilot starts we tell you which provider it is and on what terms.</p>
+      </Part>
+      <Part title="What your buyers can open">
+        <p>A quote link opens that one quote and nothing else. It stops working after its end date, and search engines are told to leave it out.</p>
+      </Part>
+      <Part title="Taking your data out, or having it deleted">
+        <p>An admin can download everything as spreadsheets, together with the original files.</p>
+        <p>An admin can also delete the whole workspace. Everyone in it sees a notice for seven days and any admin can stop it. After that it is removed. Backups hold it until they expire.</p>
+      </Part>
+      <Part title="What we do not have yet">
+        <p>
+          There is no SOC 2 report and no test by an outside security firm so far. If your company needs either one,{' '}
+          <a href="/#pilot" className="link underline">
+            tell us
+          </a>{' '}
+          before a pilot, so that nobody is surprised later.
+        </p>
+      </Part>
+    </Document>
+  );
+}

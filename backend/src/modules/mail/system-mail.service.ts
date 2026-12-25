@@ -14,12 +14,12 @@ export class SystemMailService {
   }
 
   /** False when it was not handed over, so the caller can show the link instead. */
-  async send(to: string, subject: string, body: { text: string; html: string }): Promise<boolean> {
+  async send(to: string, subject: string, body: { text: string; html: string }, options: { replyTo?: string } = {}): Promise<boolean> {
     if (!this.configured) return false;
     const cfg = getConfig();
     this.transport ??= nodemailer.createTransport(cfg.SMTP_URL, { from: cfg.MAIL_FROM });
     try {
-      await this.transport.sendMail({ to, subject, ...body });
+      await this.transport.sendMail({ to, subject, ...body, ...options });
       return true;
     } catch (err) {
       logJson('error', 'A system email was not sent', { subject, err: err instanceof Error ? err.message : String(err) });

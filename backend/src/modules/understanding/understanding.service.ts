@@ -8,7 +8,7 @@ import {
   ParsedDocument,
 } from '@cd/contracts';
 import type { QuoteLine } from '@prisma/client';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { loadDefaultPack, withoutQuantity } from '@cd/vertical-packs';
 import {
   ClassifyOutput,
   ExtractHeaderOutput,
@@ -20,7 +20,6 @@ import {
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
-import { withoutQuantity } from '../matching/match-inputs.js';
 import { checkChanges } from './buyer-changes.js';
 import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';

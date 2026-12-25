@@ -29,6 +29,7 @@ jobs:
       - run: npm run lint
       - run: npm run test:unit
       - run: npm test -w @cd/backend
+      - run: npm test -w @cd/frontend
 
   integration:
     runs-on: ubuntu-latest
@@ -59,3 +60,10 @@ jobs:
       - run: docker run --rm cd-backend node node_modules/prisma/build/index.js version
       - run: docker build -t cd-web -f infra/Dockerfile.web .
       - run: docker run --rm cd-web caddy validate --config /etc/caddy/Caddyfile
+      # The public pages and the app come from the same server, so a wrong rule shows one in place of the other.
+      - run: |
+          docker run -d --name web -p 8088:80 cd-web && sleep 2
+          curl -sf localhost:8088/ | grep -q 'data-page="home"'
+          curl -sf localhost:8088/security | grep -q 'data-page="security"'
+          curl -sf localhost:8088/privacy | grep -q 'data-page="privacy"'
+          curl -sf localhost:8088/q/some-link | grep -q 'noindex'

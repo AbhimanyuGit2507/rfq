@@ -10,8 +10,11 @@ COPY backend/package.json backend/
 COPY frontend/package.json frontend/
 RUN npm ci --ignore-scripts
 COPY packages/contracts ./packages/contracts
+COPY packages/vertical-packs ./packages/vertical-packs
 COPY frontend ./frontend
-RUN npm run build -w @cd/contracts -w @cd/frontend
+# https://www.example.com: puts the full address into the public pages, for search engines and link previews.
+ARG SITE_URL=
+RUN npm run build -w @cd/contracts -w @cd/vertical-packs && SITE_URL=$SITE_URL npm run build -w @cd/frontend
 
 FROM caddy:2-alpine
 COPY infra/Caddyfile /etc/caddy/Caddyfile

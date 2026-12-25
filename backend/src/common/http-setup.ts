@@ -69,6 +69,7 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
   const whoAmI = rateLimit(counter, 'me', 1_200);
   app.use('/v1/auth', (req: Request, res: Response, next: NextFunction) => (req.method === 'GET' && req.path === '/me' ? whoAmI : signIns)(req, res, next));
   app.use('/v1/buyer-links', rateLimit(counter, 'buyer', 60));
+  app.use('/v1/pilot-requests', rateLimit(counter, 'pilot', 20));
   app.use('/v1/webhooks', rateLimit(counter, 'webhooks', 600));
 
   // Checked before the body is read, because the body can be large and anyone can send one.

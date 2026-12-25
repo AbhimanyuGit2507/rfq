@@ -75,6 +75,7 @@ import { ReplayService } from './modules/reports/replay.service.js';
 import { ReportsController } from './modules/reports/reports.controller.js';
 import { SourcingController } from './modules/sourcing/sourcing.controller.js';
 import { SourcingService } from './modules/sourcing/sourcing.service.js';
+import { PilotRequestsController } from './modules/site/pilot-requests.controller.js';
 import { StorageService } from './modules/storage/storage.service.js';
 import { TenancyService } from './modules/tenancy/tenancy.service.js';
 import { QUEUES } from './modules/understanding/pipeline.constants.js';
@@ -130,6 +131,7 @@ const workerProviders =
     AuthController,
     SsoController,
     HealthController,
+    PilotRequestsController,
     IntakeController,
     ChannelsController,
     CatalogController,

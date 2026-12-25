@@ -77,7 +77,7 @@ function Nav({ groups, onNavigate }: { groups: NavGroup[]; onNavigate: () => voi
   );
 }
 
-export function AppShell() {
+export function AppShell({ children }: { children?: React.ReactNode }) {
   const { session, can, logout, refetch } = useAuth();
   const qc = useQueryClient();
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -279,7 +279,7 @@ export function AppShell() {
         <DeletionNotice />
         <main tabIndex={0} className="flex-1 overflow-auto bg-slate-50 -outline-offset-2">
           <Suspense fallback={null}>
-            <Outlet />
+            {children ?? <Outlet />}
           </Suspense>
         </main>
       </div>

@@ -1,5 +1,6 @@
 import type { Evidence, MatchDecision } from '@cd/contracts';
 import type { LineState } from '../../components/HexMark';
+import { sayValue } from '@cd/vertical-packs/rules';
 
 export interface Suggestion {
   catalogItemId: string;
@@ -119,53 +120,26 @@ export function lineState(issues: QuoteIssue[]): LineState {
   return 'settled';
 }
 
-const words = (v: string | null) => (v ?? '').replaceAll('_', ' ');
-
-/** The one thing the rep has to settle, as a question when the suggestions differ in a single way. */
-export function openQuestion(line: QuoteLine): { title: string; detail: string | null } {
-  if (line.catalog_item_id) return { title: 'Something is missing on this line', detail: null };
-  const alts = line.alternatives ?? [];
-  if (line.match_decision === 'no_match' || alts.length === 0) {
-    return { title: 'Not in the catalog', detail: line.match_reason };
-  }
-  if (alts.length > 1) {
-    const keys = new Set(alts.flatMap((a) => (a.evidence ?? []).map((e) => e.attribute)));
-    const differing = [...keys]
-      .map((key) => ({
-        key,
-        values: [...new Set(alts.map((a) => words(a.evidence?.find((e) => e.attribute === key)?.item ?? null)))],
-      }))
-      .filter((d) => d.values.length > 1);
-    const only = differing[0];
-    if (differing.length === 1 && only && only.values.length <= 3 && only.values.every(Boolean)) {
-      const [last, ...rest] = [...only.values].reverse();
-      return { title: `Which ${words(only.key)}: ${rest.reverse().join(', ')} or ${last}?`, detail: null };
-    }
-    if (differing.length === 0) return { title: `${alts.length} items fit equally well`, detail: null };
-  }
-  return { title: 'Which item is this?', detail: line.match_reason };
-}
-
 /** What sets a suggestion apart from what the buyer wrote. */
 export function differences(s: Suggestion): Array<{ text: string; conflict: boolean }> {
   return (s.evidence ?? [])
     .filter((e) => e.state !== 'match' && !(e.state === 'not_stated' && e.reliability === 'low'))
     .map((e) => {
-      const name = words(e.attribute);
+      const name = sayValue(e.attribute);
       switch (e.state) {
         case 'conflict':
-          return { conflict: true, text: `${name} ${words(e.item)}, buyer asked for ${words(e.requested)}` };
+          return { conflict: true, text: `${name} ${sayValue(e.item)}, buyer asked for ${sayValue(e.requested)}` };
         case 'missing_on_item':
           return { conflict: false, text: `catalog does not say the ${name}` };
         case 'item_less_specific':
-          return { conflict: false, text: `catalog only says ${words(e.item)}` };
+          return { conflict: false, text: `catalog only says ${sayValue(e.item)}` };
         case 'buyer_adds':
           return { conflict: true, text: `does not mention “${e.requested}”` };
         case 'item_adds':
           return { conflict: false, text: `also says “${e.item}”` };
         default:
           // "stainless 304" says what it is. "2" does not, so a size keeps its name.
-          return { conflict: false, text: /^[\d.]/.test(e.item ?? '') ? `${name} ${e.item}` : words(e.item) };
+          return { conflict: false, text: /^[\d.]/.test(e.item ?? '') ? `${name} ${e.item}` : sayValue(e.item) };
       }
     });
 }
@@ -191,4 +165,3 @@ export const EVIDENCE_WORD: Record<Evidence['state'], string> = {
   buyer_adds: 'Not on the item',
   item_adds: 'Only on the item',
 };
-export { words };

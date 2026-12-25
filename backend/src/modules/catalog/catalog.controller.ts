@@ -1,5 +1,4 @@
-import { loadDefaultPack } from '@cd/vertical-packs';
-import { itemAttributes } from '../matching/match-inputs.js';
+import { itemAttributes, loadDefaultPack } from '@cd/vertical-packs';
 import { substituteDifferences } from '../matching/substitutes.js';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';

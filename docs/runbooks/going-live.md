@@ -49,7 +49,19 @@ sender, and then every request seems to come from the customer.
 
 The admin gets an invitation by email, or the command prints the link when `SMTP_URL` is empty.
 
-## 5. Backups
+## 5. The public site
+
+The same web container serves the home page, `/security` and `/privacy`. Before you send anybody there:
+
+- Set `PILOT_REQUESTS_TO` to a mailbox somebody reads every day. While it is empty, or `SMTP_URL` is, the home page says that
+  pilots are not open. Send one request yourself and answer it.
+- `WEB_BASE_URL` is built into the pages for search engines and link previews. Build the web image again when it changes.
+- Add the company's legal name and address to `frontend/src/site/PrivacyPage.tsx`, and let a lawyer read it and the security
+  page. There are no terms of service yet.
+- `frontend/src/site/SecurityPage.tsx` describes what the code does. Change the page when the code changes.
+- The photos and where they come from: `docs/photo-credits.md`.
+
+## 6. Backups
 
 - Turn on point-in-time recovery at the database provider, seven days or more.
 - Every night, on another machine with the PostgreSQL 16 tools: `ADMIN_DATABASE_URL=… sh scripts/backup-db.sh /backups`.
@@ -58,7 +70,7 @@ The admin gets an invitation by email, or the command prints the link when `SMTP
   `RESTORE_DATABASE_URL=… sh scripts/restore-db.sh /backups/<file>`. It prints the number of workspaces, requests and quotes.
 - Keep `TOKEN_ENCRYPTION_KEY` with the backups' owner, not with the backups.
 
-## 6. Watch
+## 7. Watch
 
 - `https://<SITE_ADDRESS>/v1/health` answers 200 while the database and Redis do. Point an uptime check at it.
 - The worker has the same check inside its container: `docker compose ps` shows it as healthy.
