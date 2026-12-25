@@ -419,43 +419,45 @@ export class CatalogService {
 
       const sql = `
         WITH filt AS MATERIALIZED (
-          SELECT id, search_text, search_tsv, embedding
+          SELECT id, sku, search_text, search_tsv, embedding
           FROM public.catalog_items
           WHERE tenant_id = $1::uuid AND is_active
             AND specs @> $5::jsonb
             ${rangeSql}
         ),
+        -- Many items of a big catalog score the same for a line. The part number then decides, so that the same
+        -- line finds the same items every time and not the ones the database happens to read first.
         -- Each step hands on the columns the next one needs. Joining back by id is very slow until the
         -- database has counted a newly imported catalog.
         -- Half a catalog can share a word with the line, and ts_rank_cd is slow, so ts_rank picks which it ranks.
         shortlist AS MATERIALIZED (
-          SELECT id, search_text, embedding, search_tsv, tq
+          SELECT id, sku, search_text, embedding, search_tsv, tq
           FROM filt, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
           WHERE search_tsv @@ tq
-          ORDER BY ts_rank(search_tsv, tq) DESC LIMIT ${SHARING_WORDS}
+          ORDER BY ts_rank(search_tsv, tq) DESC, sku LIMIT ${SHARING_WORDS}
         ),
         fts AS MATERIALIZED (
-          SELECT id, search_text, embedding, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+          SELECT id, sku, search_text, embedding, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC, sku) AS r
           FROM shortlist
         ),
         pool AS (
-          SELECT id, search_text, embedding FROM fts WHERE (SELECT count(*) FROM fts) >= ${NEAREST}
+          SELECT id, sku, search_text, embedding FROM fts WHERE (SELECT count(*) FROM fts) >= ${NEAREST}
           UNION ALL
-          SELECT id, search_text, embedding FROM filt WHERE (SELECT count(*) FROM fts) < ${NEAREST}
+          SELECT id, sku, search_text, embedding FROM filt WHERE (SELECT count(*) FROM fts) < ${NEAREST}
         ),
         vec AS MATERIALIZED (
-          SELECT id, search_text, row_number() OVER (ORDER BY embedding <=> $4::vector) AS r
+          SELECT id, sku, search_text, row_number() OVER (ORDER BY embedding <=> $4::vector, sku) AS r
           FROM pool WHERE embedding IS NOT NULL
-          ORDER BY embedding <=> $4::vector LIMIT ${NEAREST}
+          ORDER BY embedding <=> $4::vector, sku LIMIT ${NEAREST}
         ),
         near AS MATERIALIZED (
-          SELECT id, word_similarity($2, search_text) AS likeness
-          FROM (SELECT id, search_text FROM fts WHERE r <= ${NEAREST} UNION SELECT id, search_text FROM vec) n
+          SELECT id, sku, word_similarity($2, search_text) AS likeness
+          FROM (SELECT id, sku, search_text FROM fts WHERE r <= ${NEAREST} UNION SELECT id, sku, search_text FROM vec) n
         ),
         lex AS (
-          SELECT id, row_number() OVER (ORDER BY likeness DESC) AS r
+          SELECT id, row_number() OVER (ORDER BY likeness DESC, sku) AS r
           FROM near WHERE likeness >= ${MIN_LIKENESS}
-          ORDER BY likeness DESC LIMIT 50
+          ORDER BY likeness DESC, sku LIMIT 50
         ),
         fused AS (
           SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
@@ -467,7 +469,7 @@ export class CatalogService {
                c.list_price::text, c.standard_cost::text, c.qty_available_cache::text, c.is_active,
                f.rrf
         FROM fused f JOIN public.catalog_items c ON c.id = f.id
-        ORDER BY f.rrf DESC
+        ORDER BY f.rrf DESC, c.sku
         LIMIT ${params.limit ?? 25}
       `;
       return tx.$queryRawUnsafe<CatalogSearchRow[]>(sql, ...sqlParams);
@@ -526,21 +528,21 @@ export class CatalogService {
     const lexUnfiltered = rows.length >= limit ? [] : await tx.$queryRawUnsafe<CatalogSearchRow[]>(
       `
       WITH shortlist AS MATERIALIZED (
-        SELECT id, search_text, search_tsv, tq
+        SELECT id, sku, search_text, search_tsv, tq
         FROM public.catalog_items, to_tsquery('simple', array_to_string($3::text[], ' | ')) tq
         WHERE tenant_id = $1::uuid AND is_active AND search_tsv @@ tq
-        ORDER BY ts_rank(search_tsv, tq) DESC LIMIT ${SHARING_WORDS}
+        ORDER BY ts_rank(search_tsv, tq) DESC, sku LIMIT ${SHARING_WORDS}
       ),
       fts AS MATERIALIZED (
-        SELECT id, search_text, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC) AS r
+        SELECT id, sku, search_text, row_number() OVER (ORDER BY ts_rank_cd(search_tsv, tq) DESC, sku) AS r
         FROM shortlist
         ORDER BY r LIMIT ${NEAREST}
       ),
-      near AS MATERIALIZED (SELECT id, word_similarity($2, search_text) AS likeness FROM fts),
+      near AS MATERIALIZED (SELECT id, sku, word_similarity($2, search_text) AS likeness FROM fts),
       lex AS (
-        SELECT id, row_number() OVER (ORDER BY likeness DESC) AS r
+        SELECT id, row_number() OVER (ORDER BY likeness DESC, sku) AS r
         FROM near WHERE likeness >= ${MIN_LIKENESS}
-        ORDER BY likeness DESC LIMIT 10
+        ORDER BY likeness DESC, sku LIMIT 10
       ),
       fused AS (
         SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
@@ -552,7 +554,7 @@ export class CatalogService {
              c.list_price::text, c.standard_cost::text, c.qty_available_cache::text, c.is_active,
              f.rrf
       FROM fused f JOIN public.catalog_items c ON c.id = f.id
-      ORDER BY f.rrf DESC
+      ORDER BY f.rrf DESC, c.sku
       LIMIT 10
       `,
       params.tenantId,
