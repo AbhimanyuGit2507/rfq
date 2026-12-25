@@ -6,6 +6,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
   ListObjectVersionsCommand,
@@ -50,6 +51,11 @@ export class StorageService {
         ContentType: contentType,
       }),
     );
+  }
+
+  /** Throws when the bucket does not answer. */
+  async check(): Promise<void> {
+    await this.s3.send(new HeadBucketCommand({ Bucket: this.bucket }));
   }
 
   async sizeOf(key: string): Promise<number> {

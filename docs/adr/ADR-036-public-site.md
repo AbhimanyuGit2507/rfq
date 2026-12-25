@@ -13,7 +13,7 @@ Visitors without an account landed on the sign-in page. Search engines saw an em
 - The line checker on the home page runs the product's own rules. The part that decides whether an item fits (`decision.ts`,
   `evidence.ts`) therefore moved from the backend to `packages/vertical-packs`, with an entry for the browser: `@cd/vertical-packs/rules`.
   There is one set of rules, so the demo cannot promise something the product does not do. A test compares the page's examples with them.
-- The pilot form goes on by email (`PILOT_REQUESTS_TO`) and is not stored.
+- The pilot form goes on by email (`PILOT_REQUESTS_TO`) and, since ADR-038, is kept in the super admin panel for a year.
 - Pages claim only what is built or measured, and say what is missing. Tests with an invented company are called that.
 
 ## Consequences

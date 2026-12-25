@@ -4,10 +4,11 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { logJson } from '../../common/logger.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
+import { PlanService } from '../billing/plan.service.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
-import { BeforeTwoStep, CurrentSession, Public } from './auth.guard.js';
+import { AfterPlanEnded, BeforeTwoStep, CurrentSession, Public } from './auth.guard.js';
 import type { RequestWithSession } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import type { AuthenticatedSession } from './auth.service.js';
@@ -39,6 +40,7 @@ export class AuthController {
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
     private readonly mail: SystemMailService,
+    private readonly plans: PlanService,
   ) {}
 
   @Public()
@@ -141,6 +143,7 @@ export class AuthController {
     return { email, signedIn: Boolean(signIn), csrfToken: signIn?.csrfToken };
   }
 
+  @AfterPlanEnded()
   @Post('password')
   async changePassword(
     @CurrentSession() session: AuthenticatedSession,
@@ -153,6 +156,7 @@ export class AuthController {
     return { csrfToken: fresh.csrfToken };
   }
 
+  @AfterPlanEnded()
   @Patch('me')
   async patchMe(@CurrentSession() session: AuthenticatedSession, @Body(new ZodValidationPipe(PatchMeSchema)) body: z.infer<typeof PatchMeSchema>) {
     const { name, ...preferences } = body;
@@ -165,6 +169,7 @@ export class AuthController {
     return { ok: true };
   }
 
+  @AfterPlanEnded()
   @BeforeTwoStep()
   @Post('logout')
   @HttpCode(200)
@@ -182,10 +187,11 @@ export class AuthController {
       settings: await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } }),
       preferences: ((await tx.user.findUnique({ where: { id: session.userId }, select: { preferences: true } }))?.preferences ?? {}) as Record<string, unknown>,
     }));
-    const workspace = await this.platform.getWorkspace(session.tenantId);
+    const [workspace, plan] = await Promise.all([this.platform.getWorkspace(session.tenantId), this.plans.describe(session.tenantId)]);
     return {
       productName: PRODUCT_NAME,
       workspace: { name: workspace?.name ?? '', deleteAfter: workspace?.delete_after ?? null },
+      plan: { id: plan.plan, name: plan.name, state: plan.state, endsAt: plan.endsAt, locksAt: plan.locksAt, unpaid: plan.status === 'grace' || plan.status === 'past_due' },
       csrfToken: session.csrfToken,
       user: {
         id: session.userId,
@@ -214,12 +220,14 @@ export class AuthController {
     };
   }
 
+  @AfterPlanEnded()
   @BeforeTwoStep()
   @Post('mfa/setup')
   async setupMfa(@CurrentSession() session: AuthenticatedSession) {
     return this.auth.setupMfa(session.userId, session.email);
   }
 
+  @AfterPlanEnded()
   @BeforeTwoStep()
   @Post('mfa/confirm')
   async confirmMfa(

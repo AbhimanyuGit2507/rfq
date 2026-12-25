@@ -4,6 +4,8 @@ import type { Job, Queue } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
 import { AlertsService } from '../notifications/alerts.service.js';
+import { PlanNoticesService } from '../billing/plan-notices.service.js';
+import { PlanService } from '../billing/plan.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -22,6 +24,8 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly exportsSvc: ExportsService,
     private readonly weekly: WeeklyService,
     private readonly alerts: AlertsService,
+    private readonly plans: PlanService,
+    private readonly planNotices: PlanNoticesService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -42,8 +46,11 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
       return;
     }
     await this.deleteDueWorkspaces();
+    await this.platform.forgetOld();
     for (const t of await this.platform.listActiveTenants()) {
       await this.attempt('export clean-up', t.id, () => this.exportsSvc.cleanUp(t.id));
+      await this.attempt('plan notices', t.id, () => this.planNotices.runFor(t.id));
+      await this.attempt('kept mail', t.id, () => this.plans.readKeptMail(t.id));
       await this.attempt('weekly results', t.id, () => this.weekly.runFor(t.id));
     }
   }

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Permission, UserRole, hasPermission } from '@cd/contracts';
+import { Permission, type PlanState, UserRole, hasPermission } from '@cd/contracts';
 import { io } from 'socket.io-client';
 import { useToast } from '../components/ui';
 import { ApiError, apiFetch, setCsrfToken } from '../api/client';
@@ -9,6 +9,7 @@ export interface AuthMeResponse {
   productName: string;
   csrfToken: string;
   workspace: { name: string; deleteAfter: string | null };
+  plan: { id: string; name: string; state: PlanState; endsAt: string | null; locksAt: string | null; unpaid: boolean };
   user: {
     id: string;
     tenantId: string;

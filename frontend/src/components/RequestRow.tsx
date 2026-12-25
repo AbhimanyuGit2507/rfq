@@ -14,6 +14,7 @@ export interface InboxItem {
   senderAddress: string;
   intent: string;
   status: string;
+  failureCode?: string | null;
   ownerUserId: string | null;
   ownerName: string | null;
   lineCount: number;
@@ -30,6 +31,7 @@ export interface InboxItem {
 
 /** The next thing to do on a request, in words. Someone who can only look is told how it stands instead. */
 export function nextStep(r: InboxItem, canEdit = true): { text: string; state: 'open' | 'manager' | 'settled' } | null {
+  if (r.failureCode === 'plan.ended') return { text: 'Kept until your plan runs again', state: 'open' };
   if (r.status === 'failed') return { text: 'Could not be read', state: 'manager' };
   if (r.changeCount !== null && r.status === 'needs_attention') {
     const what = r.changeCount === 0 ? 'Buyer answered' : `Buyer wants ${r.changeCount} ${r.changeCount === 1 ? 'change' : 'changes'} to`;
@@ -73,7 +75,7 @@ export function RequestRow({ row }: { row: InboxItem }) {
         {step ? step.text : row.intent === 'NEW_RFQ' ? 'Reading…' : <StatusBadge value={row.intent} />}
       </span>
       <span className="col-start-3 row-start-1 text-right font-semibold tabular-nums md:col-start-auto md:row-start-auto">
-        {row.quotationId ? formatMoney(row.total) : ''}
+        {row.quotationId && Number(row.total) > 0 ? formatMoney(row.total) : ''}
       </span>
       <span className="col-start-3 row-start-2 text-right text-xs text-slate-500 tabular-nums md:col-start-auto md:row-start-auto">
         {formatRelativeAge(row.receivedAt)}

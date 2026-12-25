@@ -372,6 +372,21 @@ export class QuotationsService {
   }
 
   /** Job 8: rules.check (§15.6, §23.3 metering) */
+  /** A request read again counts only for what it holds beyond the first time. */
+  private async countOnce(tx: TenantTx, rfq: { id: string; tenant_id: string; counted_units: number }, units: number, lines: number): Promise<void> {
+    if (units <= rfq.counted_units) return;
+    const period = new Date().toISOString().slice(0, 7);
+    const add = (metric: string, value: number) => tx.$executeRaw`
+      INSERT INTO public.usage_meters (tenant_id, period, metric, value)
+      VALUES (${rfq.tenant_id}::uuid, ${period}, ${metric}, ${value})
+      ON CONFLICT (tenant_id, period, metric)
+      DO UPDATE SET value = public.usage_meters.value + EXCLUDED.value, updated_at = now()
+    `;
+    await add('document_units', units - rfq.counted_units);
+    if (rfq.counted_units === 0) await add('lines', lines);
+    await tx.rfq.update({ where: { id: rfq.id }, data: { counted_units: units } });
+  }
+
   async runRulesCheck(params: { tenantId: string; rfqId: string; requestId: string }): Promise<void> {
     let shouldNotify = false;
 
@@ -401,22 +416,9 @@ export class QuotationsService {
         incrementRowVersion: false,
       });
 
-      const period = new Date().toISOString().slice(0, 7);
       const lineCount = version.lines.filter((l) => !l.is_freight).length;
       const docUnits = Math.max(1, Math.ceil(lineCount / BILLING_UNIT_LINES));
-
-      await tx.$executeRaw`
-        INSERT INTO public.usage_meters (tenant_id, period, metric, value)
-        VALUES (${params.tenantId}::uuid, ${period}, 'document_units', ${docUnits})
-        ON CONFLICT (tenant_id, period, metric)
-        DO UPDATE SET value = public.usage_meters.value + EXCLUDED.value, updated_at = now()
-      `;
-      await tx.$executeRaw`
-        INSERT INTO public.usage_meters (tenant_id, period, metric, value)
-        VALUES (${params.tenantId}::uuid, ${period}, 'lines', ${lineCount})
-        ON CONFLICT (tenant_id, period, metric)
-        DO UPDATE SET value = public.usage_meters.value + EXCLUDED.value, updated_at = now()
-      `;
+      await this.countOnce(tx, rfq, docUnits, lineCount);
 
       await tx.stageRun.create({
         data: {

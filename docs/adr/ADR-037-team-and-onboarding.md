@@ -34,4 +34,4 @@ them, and a new admin landed on an empty screen.
 
 ## Consequences
 
-Not there: single sign-on, custom roles, branches or teams, several workspaces with one screen, self-service sign-up, billing.
+Not there: single sign-on, custom roles, branches or teams, several workspaces with one screen, self-service sign-up. Plans came with ADR-038.

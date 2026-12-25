@@ -103,6 +103,8 @@ const BaseEnvSchema = z.object({
   MAIL_FROM: z.string().optional().default(''),
   /** Where the pilot form on the public site sends to. Empty = the site says that pilots are not open. */
   PILOT_REQUESTS_TO: z.string().optional().default(''),
+  /** Shown to customers next to their plan. */
+  SUPPORT_EMAIL: z.string().optional().default(''),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(''),
   INTUIT_WEBHOOK_VERIFIER_TOKEN: z.string().optional().default(''),
   META_VERIFY_TOKEN: z.string().optional().default(''),

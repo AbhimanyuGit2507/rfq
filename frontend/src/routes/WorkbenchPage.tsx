@@ -284,7 +284,7 @@ export function WorkbenchPage() {
           <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-600">
             <span className="tabular-nums">{quote?.quotation.quote_number ?? (answer && data.about ? `Answer to ${data.about.quoteNumber}` : 'No quote yet')}</span>
             {version && version.version > 1 && <span>version {version.version}</span>}
-            <StatusBadge value={version?.status ?? rfq.status} />
+            {rfq.failure_code !== 'plan.ended' && <StatusBadge value={version?.status ?? rfq.status} />}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -581,6 +581,14 @@ function NoQuoteYet({
         {label}
       </button>
     );
+  if (rfq.failure_code === 'plan.ended') {
+    return (
+      <div>
+        <h2 className="font-semibold">This email is kept for you</h2>
+        <p className="text-slate-600">It came in after your company’s plan ended, so no quote was drafted. That happens by itself as soon as the plan runs again.</p>
+      </div>
+    );
+  }
   if (rfq.status === 'failed') {
     return (
       <div>

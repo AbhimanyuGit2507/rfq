@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
-import type { INestApplicationContext } from '@nestjs/common';
+import { PLANS, type PlanId } from '@cd/contracts';
+import { HttpStatus, type INestApplicationContext } from '@nestjs/common';
 import { getConfig } from '../../common/config.js';
+import { AppError } from '../../common/errors.js';
 import { AuthService } from '../auth/auth.service.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
@@ -14,6 +16,8 @@ export interface NewWorkspace {
   buyerAddress: string;
   pack?: string;
   timezone?: string;
+  /** A pilot unless said otherwise. It starts today. */
+  plan?: PlanId;
 }
 
 export function newIntakeAddress(slug: string): string {
@@ -26,7 +30,9 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
   const tenancy = app.get(TenancyService);
   const auth = app.get(AuthService);
   const email = p.adminEmail.trim().toLowerCase();
-  if (await platform.lookupLogin(email)) throw new Error(`${email} already signs in to a workspace`);
+  if (await platform.lookupLogin(email)) {
+    throw new AppError('INVALID_TRANSITION', `${email} already signs in to a workspace`, HttpStatus.CONFLICT);
+  }
 
   const base = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'workspace';
   const taken = new Set((await platform.listActiveTenants()).map((t) => t.slug));
@@ -34,7 +40,9 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
   const [tenantId, userId, mailboxId] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
   const intakeAddress = newIntakeAddress(slug);
 
+  const plan = PLANS[p.plan ?? 'pilot'];
   await platform.createTenant({ id: tenantId, slug, name: p.name });
+  await platform.setTenantPlan(tenantId, p.plan ?? 'pilot');
   await tenancy.withTenant(tenantId, async (tx) => {
     await tx.tenantSettings.create({
       data: {
@@ -42,6 +50,16 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
         vertical_pack: p.pack ?? 'fasteners',
         branding: { companyName: p.name },
         ...(p.timezone ? { timezone: p.timezone } : {}),
+      },
+    });
+    await tx.billingSubscription.create({
+      data: {
+        tenant_id: tenantId,
+        plan: p.plan ?? 'pilot',
+        status: plan.days ? 'trialing' : 'active',
+        included_units: plan.requests ?? PLANS.growth.requests!,
+        monthly_price: plan.monthly,
+        current_period_end: plan.days ? new Date(Date.now() + plan.days * 86_400_000) : null,
       },
     });
     await tx.user.create({ data: { id: userId, tenant_id: tenantId, name: p.adminName, email, role: 'admin', status: 'invited' } });

@@ -16,7 +16,7 @@ import { goesWith } from './goes-with.js';
 import { priceMemory } from '../pricing/price-memory.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
+import { AfterPlanEnded, CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
@@ -228,6 +228,7 @@ export class QuotationsController {
     });
   }
 
+  @AfterPlanEnded()
   @Post(':id/render')
   async renderPdf(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
     return this.quotes.renderPdf(session.tenantId, id);

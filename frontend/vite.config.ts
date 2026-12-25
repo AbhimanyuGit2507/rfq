@@ -20,7 +20,7 @@ const addresses: Plugin = {
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
       const path = (req.url ?? '/').split('?')[0]!;
-      if (/^\/(security|privacy)$/.test(path)) req.url = `${path}.html`;
+      if (/^\/(pricing|security|privacy)$/.test(path)) req.url = `${path}.html`;
       else if (path !== '/' && !/\.|^\/(@|v1|socket\.io|src|node_modules)/.test(path)) req.url = '/app.html';
       next();
     });
@@ -30,7 +30,7 @@ const addresses: Plugin = {
 export default defineConfig({
   plugins: [rulePacks, addresses, react(), tailwindcss()],
   build: {
-    rollupOptions: { input: ['index.html', 'security.html', 'privacy.html', 'app.html'] },
+    rollupOptions: { input: ['index.html', 'pricing.html', 'security.html', 'privacy.html', 'app.html'] },
   },
   server: {
     port: 5173,

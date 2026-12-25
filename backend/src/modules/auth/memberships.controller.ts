@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { sha256Bytes } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { CurrentSession } from './auth.guard.js';
+import { AfterPlanEnded, CurrentSession } from './auth.guard.js';
 import type { AuthenticatedSession } from './auth.service.js';
 import { AuthService } from './auth.service.js';
 import { setSessionCookie } from './session-cookie.js';
@@ -38,6 +38,7 @@ export class MembershipsController {
     };
   }
 
+  @AfterPlanEnded()
   @Post('switch-tenant')
   async switchTenant(
     @CurrentSession() session: AuthenticatedSession,

@@ -36,12 +36,45 @@ To go back, check out the previous version and run the same command. Migrations 
 
 Another provider can post the raw message to `/v1/webhooks/inbound-mail` instead, signed with the same secret.
 
-## 4. A new customer
+## 4. The super admin panel
+
+It is at `/super-admin` and has its own sign-in. Customers' accounts do not open it, and its accounts do not open a customer's
+workspace. Make the first account on the server, and one for each person who needs it:
+
+```
+docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml exec api \
+  node backend/dist/scripts/create-operator.js --email you@your-domain.example --name "Your name"
+```
+
+It prints a password and the key for an authenticator app, once. Both are always needed. Run it again for a new password and key,
+or with `--block` to take the access away. A sign-in ends after twelve hours.
+
+In the panel: every customer with their plan, use and state, what needs somebody today, pilot requests from the site, whether each
+part of the system works, and a log of what was done. It shows no requests, quotes, buyers or prices.
+
+**Plans.** `packages/contracts/src/plans.ts` is the price list for the site, the app and the panel. Change it there and build again;
+customers keep the price written on their own plan. A plan that ran out, or whose payment failed, works for 14 more days. Then
+people can only look and download. Their buyers' mail is kept, and read when the plan runs again.
+
+**Payments.** Without Stripe, use "Mark as paid" for each payment. With it:
+
+1. Make the customer and their subscription in Stripe, with the price that was agreed.
+2. Add a webhook to `https://<SITE_ADDRESS>/v1/webhooks/billing` for `invoice.paid`, `invoice.payment_failed`,
+   `customer.subscription.updated` and `customer.subscription.deleted`, and put its secret in `STRIPE_WEBHOOK_SECRET`.
+3. Write the customer's number (`cus_…`) on their plan in the panel. From then on payments move the last day, and a failed one starts
+   the 14 days.
+
+Requests above the plan are counted, not charged: add them to the invoice in Stripe. This has only been tried with made-up events,
+not with a real Stripe account. Do the first one in Stripe's test mode.
+
+## 5. A new customer
+
+Use **Add a customer** in the panel. The same can be done on the server:
 
 ```
 docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml exec api \
   node backend/dist/scripts/create-workspace.js --name "Bolt Barn" --admin-name "Lee" \
-  --admin-email lee@boltbarn.example --buyer-address quotes@boltbarn.example --timezone America/Chicago
+  --admin-email lee@boltbarn.example --buyer-address quotes@boltbarn.example --timezone America/Chicago --plan pilot
 ```
 
 It prints the intake address. The admin gets an invitation by email, or the command prints the link when `SMTP_URL` is empty.
@@ -61,19 +94,21 @@ check that the request shows the right sender. Setup marks the step done when th
 **Alerts.** Assignments, approvals and buyer answers that nobody has seen after ten minutes are emailed, at most once an hour for
 each person. That needs `SMTP_URL`.
 
-## 5. The public site
+## 6. The public site
 
-The same web container serves the home page, `/security` and `/privacy`. Before you send anybody there:
+The same web container serves the home page, `/pricing`, `/security` and `/privacy`. Before you send anybody there:
 
-- Set `PILOT_REQUESTS_TO` to a mailbox somebody reads every day. While it is empty, or `SMTP_URL` is, the home page says that
-  pilots are not open. Send one request yourself and answer it.
+- Pilot requests are kept in the super admin panel for a year at most, and are also sent to `PILOT_REQUESTS_TO`, a mailbox somebody
+  should read every day. While there is no such mailbox and nobody can open the panel, the home page says that pilots are not open.
+  Send one request yourself and answer it.
+- Read `/pricing` once more: those prices are a promise from the day the site is open. Set `SUPPORT_EMAIL`.
 - `WEB_BASE_URL` is built into the pages for search engines and link previews. Build the web image again when it changes.
 - Add the company's legal name and address to `frontend/src/site/PrivacyPage.tsx`, and let a lawyer read it and the security
   page. There are no terms of service yet.
 - `frontend/src/site/SecurityPage.tsx` describes what the code does. Change the page when the code changes.
 - The photos and where they come from: `docs/photo-credits.md`.
 
-## 6. Backups
+## 7. Backups
 
 - Turn on point-in-time recovery at the database provider, seven days or more.
 - Every night, on another machine with the PostgreSQL 16 tools: `ADMIN_DATABASE_URL=… sh scripts/backup-db.sh /backups`.
@@ -82,8 +117,9 @@ The same web container serves the home page, `/security` and `/privacy`. Before 
   `RESTORE_DATABASE_URL=… sh scripts/restore-db.sh /backups/<file>`. It prints the number of workspaces, requests and quotes.
 - Keep `TOKEN_ENCRYPTION_KEY` with the backups' owner, not with the backups.
 
-## 7. Watch
+## 8. Watch
 
 - `https://<SITE_ADDRESS>/v1/health` answers 200 while the database and Redis do. Point an uptime check at it.
 - The worker has the same check inside its container: `docker compose ps` shows it as healthy.
+- **System** in the super admin panel shows the database, queues, storage, document reader and AI of all customers.
 - Set `ERROR_TRACKING_DSN`. Failed jobs are under System in the app, with a button to run them again.

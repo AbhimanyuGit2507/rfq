@@ -2,18 +2,19 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import argon2 from 'argon2';
 import crypto from 'node:crypto';
 import * as OTPAuth from 'otpauth';
-import { Permission, ROLE_PERMISSIONS, UserRole, UserRoleSchema } from '@cd/contracts';
+import { Permission, ROLE_PERMISSIONS, UserRole, UserRoleSchema, planState } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
 import { constantTimeEqual, decryptAesGcm, encryptAesGcm, sha256Bytes, sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
+import { planRow, termsOf } from '../billing/plan.service.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
 // Pre-computed Argon2id dummy hash so non-existent emails execute constant-time verification (§9.1)
-const DUMMY_ARGON2_HASH =
+export const DUMMY_ARGON2_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQxMjM0NTY3OA$6d5xH8p7d9wE2c5tV2j1m4h8r3v9n0p2s4x6c8v1b3n';
 
 /** Wrong codes allowed for one sign-in, and for one user across sign-ins in the lock window. */
@@ -32,7 +33,7 @@ const deadLink = () =>
     HttpStatus.GONE,
   );
 
-function totpFor(email: string, secret: OTPAuth.Secret): OTPAuth.TOTP {
+export function totpFor(email: string, secret: OTPAuth.Secret): OTPAuth.TOTP {
   return new OTPAuth.TOTP({ issuer: 'Counterdesk', label: email, algorithm: 'SHA1', digits: 6, period: 30, secret });
 }
 
@@ -47,6 +48,8 @@ export interface AuthenticatedSession {
   mfaEnabled: boolean;
   /** The workspace asks everyone for sign-in codes and this person has none yet. */
   mustAddTwoStep: boolean;
+  /** People can look and take their data along, and change nothing. */
+  planEnded: boolean;
 }
 
 @Injectable()
@@ -300,6 +303,7 @@ export class AuthService {
         csrfToken,
         mfaEnabled: params.mfaEnabled,
         mustAddTwoStep: false,
+        planEnded: false,
       },
     };
   }
@@ -320,6 +324,7 @@ export class AuthService {
     const found = await this.tenancy.withTenant(rec.tenant_id, async (tx) => ({
       user: await tx.user.findUnique({ where: { id: rec.user_id } }),
       settings: await tx.tenantSettings.findUnique({ where: { tenant_id: rec.tenant_id }, select: { require_two_step: true } }),
+      plan: await planRow(tx),
     }));
     let user = found.user;
 
@@ -358,6 +363,7 @@ export class AuthService {
       csrfToken: this.deriveCsrfToken(tokenHash),
       mfaEnabled: false,
       mustAddTwoStep: Boolean(found.settings?.require_two_step) && !(await this.platform.lookupLogin(user.email))?.mfa_enabled,
+      planEnded: planState(termsOf(found.plan)) === 'ended',
     };
   }
 

@@ -4,6 +4,7 @@ import { Logo } from '../components/HexMark';
 const LINKS = [
   ['/#how', 'How it works'],
   ['/#erp', 'Your ERP'],
+  ['/pricing', 'Prices'],
   ['/security', 'Security'],
 ] as const;
 

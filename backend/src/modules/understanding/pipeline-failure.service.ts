@@ -5,7 +5,7 @@ import type { Job } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
-import { FinalError } from './final-error.js';
+import { FinalError, PlanEndedError } from './final-error.js';
 
 /** Pipeline jobs whose entityId is an RFQ, with what a rep should be told. */
 const RFQ_JOBS: Record<string, string> = {
@@ -54,7 +54,7 @@ export class PipelineFailureService implements OnApplicationBootstrap {
           });
           return;
         }
-        void reportError(error, { where: `job ${job.name}`, tenantId: (job.data as PipelineJobData | undefined)?.tenantId });
+        if (!(error instanceof PlanEndedError)) void reportError(error, { where: `job ${job.name}`, tenantId: (job.data as PipelineJobData | undefined)?.tenantId });
         this.handleFinalFailure(job, error).catch((err: unknown) =>
           logJson('error', 'Could not record a failed pipeline job', {
             jobId: job.id,
@@ -81,6 +81,7 @@ export class PipelineFailureService implements OnApplicationBootstrap {
     }
     if (!data.entityId || !(stage in RFQ_JOBS || stage === 'understand.classify')) return;
     const { entityId } = data;
+    const held = error instanceof PlanEndedError;
     const reason = error instanceof FinalError ? error.message : (RFQ_JOBS[stage] ?? UNREADABLE);
 
     await this.tenancy.withTenant(tenantId, async (tx) => {
@@ -107,10 +108,11 @@ export class PipelineFailureService implements OnApplicationBootstrap {
       if (stage !== 'notify.draft') {
         await tx.rfq.update({
           where: { id: rfq.id },
-          data: { status: 'failed', failure_code: `${stage}.failed`, updated_at: now },
+          data: { status: 'failed', failure_code: held ? 'plan.ended' : `${stage}.failed`, updated_at: now },
         });
       }
-      await this.notify(tx, tenantId, rfq.owner_user_id, 'rfq.failed', { rfqId: rfq.id, stage, reason });
+      // The admins were told about the plan. One more notice for each email would help nobody.
+      if (!held) await this.notify(tx, tenantId, rfq.owner_user_id, 'rfq.failed', { rfqId: rfq.id, stage, reason });
     });
   }
 

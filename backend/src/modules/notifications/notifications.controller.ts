@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { CurrentSession } from '../auth/auth.guard.js';
+import { AfterPlanEnded, CurrentSession } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
@@ -30,6 +30,7 @@ export class NotificationsController {
     });
   }
 
+  @AfterPlanEnded()
   @Post('read')
   async markRead(
     @CurrentSession() session: AuthenticatedSession,

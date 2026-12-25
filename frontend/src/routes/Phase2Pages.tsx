@@ -6,7 +6,7 @@ import { apiFetch, ApiError } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { HexMark } from '../components/HexMark';
 import { type Over, QuotedChart } from '../components/QuotedChart';
-import { DataTable, EmptyState, Loading, Meter, PageHeader, SectionCard, StatusBadge, Tabs, useToast } from '../components/ui';
+import { DataTable, EmptyState, Loading, PageHeader, SectionCard, StatusBadge, Tabs, useToast } from '../components/ui';
 import { formatDate, formatMinutes, formatMoney } from '../lib/format';
 import { useMail } from '../lib/mail';
 import { PastQuotesCard, ReplayCard } from './ReplayCard';
@@ -283,27 +283,10 @@ export function ReportsPage() {
       }>(`/v1/reports/executive?days=${days}`),
   });
 
-  const canSeePlan = useAuth().can('admin:billing');
-  const { data: billing } = useQuery({
-    queryKey: ['billing'],
-    queryFn: () =>
-      apiFetch<{
-        plan: string;
-        status: string;
-        includedUnits: number;
-        usedUnitsThisMonth: number;
-        overageUnits: number;
-        softWarning: boolean;
-      }>('/v1/billing'),
-    enabled: canSeePlan,
-  });
-
   const { data: erpHealth } = useQuery({
     queryKey: ['erp-health'],
     queryFn: () => apiFetch<{ provider?: string; ok: boolean; message: string }>('/v1/erp/health'),
   });
-
-  const usagePct = billing ? Math.min(100, Math.round((billing.usedUnitsThisMonth / Math.max(1, billing.includedUnits)) * 100)) : 0;
 
   const erp = erpHealth?.provider && erpHealth.provider !== 'CSV' ? erpHealth.provider : null;
 
@@ -360,22 +343,6 @@ export function ReportsPage() {
         <PastQuotesCard />
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          {billing && (
-            <SectionCard title="Plan" action={<StatusBadge value={billing.status} />}>
-              <p className="mb-2">
-                <span className="font-semibold capitalize">{billing.plan}</span>, {billing.usedUnitsThisMonth} of{' '}
-                {billing.includedUnits} documents used this month
-                {billing.overageUnits ? `, ${billing.overageUnits} over the plan` : ''}
-              </p>
-              <Meter value={usagePct} label="Documents used this month" warn={billing.softWarning} />
-              {data && (
-                <p className="mt-3 text-xs text-slate-600">
-                  AI cost ${Number(data.llmCostUsd).toFixed(2)} for {Number(data.llmCalls).toLocaleString()} calls
-                </p>
-              )}
-            </SectionCard>
-          )}
-
           <SectionCard
             title="ERP connection"
             action={

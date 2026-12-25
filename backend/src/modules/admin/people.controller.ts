@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from
 import { CreateUserRequestSchema, UserRoleSchema } from '@cd/contracts';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
+import { AfterPlanEnded, CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { PeopleService } from './people.service.js';
 
@@ -49,12 +49,16 @@ export class PeopleController {
     return this.people.inviteAgain(session, id);
   }
 
+  // From here on also after the plan ended: people still sign in, and whoever left must not keep their way in.
+
+  @AfterPlanEnded()
   @Delete(':id')
   async withdraw(@CurrentSession() session: AuthenticatedSession, @Param('id', ParseUUIDPipe) id: string) {
     await this.people.withdraw(session, id);
     return { ok: true };
   }
 
+  @AfterPlanEnded()
   @Post(':id/hand-over')
   handOver(
     @CurrentSession() session: AuthenticatedSession,
@@ -64,11 +68,13 @@ export class PeopleController {
     return this.people.handOver(session, id, body.to);
   }
 
+  @AfterPlanEnded()
   @Post(':id/password-link')
   passwordLink(@CurrentSession() session: AuthenticatedSession, @Param('id', ParseUUIDPipe) id: string) {
     return this.people.passwordLink(session, id);
   }
 
+  @AfterPlanEnded()
   @Post(':id/two-step/reset')
   async resetTwoStep(
     @CurrentSession() session: AuthenticatedSession,
@@ -79,6 +85,7 @@ export class PeopleController {
     return { ok: true };
   }
 
+  @AfterPlanEnded()
   @Patch(':id')
   change(
     @CurrentSession() session: AuthenticatedSession,

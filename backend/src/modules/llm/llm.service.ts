@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { type AppConfig, getConfig } from '../../common/config.js';
+import { planEnded, planRow, readingUsed } from '../billing/plan.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
-import { FinalError } from '../understanding/final-error.js';
+import { FinalError, PlanEndedError } from '../understanding/final-error.js';
 import {
   LlmProviderAdapter,
   LlmResponseError,
@@ -188,15 +189,12 @@ export class LlmService {
   }
 
   private async refuseOverLimit(tenantId: string): Promise<void> {
-    const [used] = await this.tenancy.withTenant(
-      tenantId,
-      (tx) => tx.$queryRaw<Array<{ calls: number; usd: number }>>`
-        SELECT count(*)::int AS calls, coalesce(sum(cost_usd), 0)::float AS usd
-        FROM public.llm_calls
-        WHERE tenant_id = ${tenantId}::uuid AND created_at > now() - interval '24 hours'
-      `,
-    );
-    if (used!.calls >= this.cfg.LLM_DAILY_CALL_LIMIT || used!.usd >= this.cfg.LLM_DAILY_USD_LIMIT) {
+    const { ended, used } = await this.tenancy.withTenant(tenantId, async (tx) => ({
+      ended: await planEnded(tx),
+      used: await readingUsed(tx, (await planRow(tx)).reading_factor, this.cfg),
+    }));
+    if (ended) throw new PlanEndedError();
+    if (used >= 1) {
       throw new FinalError('This workspace has reached its reading limit for today. Run it again tomorrow, or ask support to raise the limit.');
     }
   }

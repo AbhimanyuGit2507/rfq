@@ -28,6 +28,10 @@ export interface RequestWithSession extends Request {
 const BEFORE_TWO_STEP_KEY = 'cd_before_two_step';
 export const BeforeTwoStep = () => SetMetadata(BEFORE_TWO_STEP_KEY, true);
 
+/** What someone may still change after the plan of the workspace has ended: their own sign-in, and leaving with the data. */
+const AFTER_PLAN_KEY = 'cd_after_plan';
+export const AfterPlanEnded = () => SetMetadata(AFTER_PLAN_KEY, true);
+
 export const CurrentSession = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): AuthenticatedSession => {
     const req = ctx.switchToHttp().getRequest<RequestWithSession>();
@@ -73,6 +77,10 @@ export class SessionAuthGuard implements CanActivate {
 
     if (session.mustAddTwoStep && !this.reflector.get<boolean>(BEFORE_TWO_STEP_KEY, context.getHandler())) {
       throw new AppError('FORBIDDEN', 'Your company asks for sign-in codes. Set them up first.', HttpStatus.FORBIDDEN);
+    }
+
+    if (session.planEnded && !SAFE_METHODS.has(req.method.toUpperCase()) && !this.reflector.get<boolean>(AFTER_PLAN_KEY, context.getHandler())) {
+      throw new AppError('FORBIDDEN', 'The plan has ended, so nothing can be changed. You can still look at everything and download it.', HttpStatus.FORBIDDEN);
     }
 
     const requiredPerm = this.reflector.getAllAndOverride<Permission | undefined>(

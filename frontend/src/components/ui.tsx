@@ -229,7 +229,7 @@ export function Tabs<T extends string>({
 /** A table on a sheet. It can be scrolled with the keyboard when it is wider than the screen. */
 export function DataTable({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div tabIndex={0} role="region" aria-label={label} className="sheet overflow-x-auto">
+    <div tabIndex={0} role="region" aria-label={label} className="sheet relative overflow-x-auto">
       <table className="data">{children}</table>
     </div>
   );

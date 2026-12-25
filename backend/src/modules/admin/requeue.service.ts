@@ -4,7 +4,6 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
-import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 
@@ -34,6 +33,9 @@ const PIPELINE = [
 /** Gives the replay's database changes time to commit before a worker can pick the job up. */
 const REPLAY_DELAY_MS = 1_000;
 
+/** Who asks for it. Null is Counterdesk itself. */
+type Actor = { tenantId: string; userId: string | null };
+
 /** Runs the pipeline again for one request, from a stage of it. */
 @Injectable()
 export class RequeueService {
@@ -54,7 +56,7 @@ export class RequeueService {
   }
 
   /** What a rep may do: run a request that failed again, or open one that was filed as a copy. */
-  async retry(session: AuthenticatedSession, rfqId: string): Promise<void> {
+  async retry(session: Actor, rfqId: string): Promise<void> {
     const rfq = await this.tenancy.withTenant(session.tenantId, (tx) => tx.rfq.findUnique({ where: { id: rfqId } }));
     if (!rfq) throw new AppError('NOT_FOUND', 'RFQ not found', HttpStatus.NOT_FOUND);
     if (rfq.status === 'closed' && ['duplicate', 'auto_reply'].includes(rfq.failure_code ?? '')) {
@@ -69,7 +71,7 @@ export class RequeueService {
     await this.replay(session, rfqId, REPLAY_STAGES.find((s) => s === start) ?? 'understand.classify');
   }
 
-  async replay(session: AuthenticatedSession, rfqId: string, fromStage: ReplayStage): Promise<void> {
+  async replay(session: Actor, rfqId: string, fromStage: ReplayStage): Promise<void> {
     const startIdx = PIPELINE.findIndex((p) => p.stage === fromStage);
     const start = PIPELINE[startIdx]!;
     const toRun = PIPELINE.slice(startIdx);
@@ -134,7 +136,7 @@ export class RequeueService {
 
       await this.audit.log(tx, {
         tenantId: session.tenantId,
-        actorType: 'user',
+        actorType: session.userId ? 'user' : 'system',
         actorId: session.userId,
         action: 'rfq.replay',
         entity: 'rfq',

@@ -7,7 +7,7 @@ import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
-import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
+import { AfterPlanEnded, CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import { AuthService, type AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
@@ -161,7 +161,8 @@ export class AdminController {
       return {
         items: items.map((i) => ({
           ...i,
-          who: names.get(i.actor_id ?? '') ?? null,
+          // Nothing but the super admin panel changes somebody's sign-in without being that company's admin.
+          who: names.get(i.actor_id ?? '') ?? (i.entity === 'user' && i.actor_type === 'system' ? 'Counterdesk support' : null),
           about: i.entity === 'user' && i.entity_id !== i.actor_id ? names.get(i.entity_id ?? '') ?? null : null,
         })),
       };
@@ -185,6 +186,7 @@ export class AdminController {
   }
 
   /** A page that broke in someone's browser. Says where, never what was on the page. */
+  @AfterPlanEnded()
   @Post('client-errors')
   @HttpCode(204)
   async clientError(
@@ -198,6 +200,7 @@ export class AdminController {
     void reportError(err, { where: `browser ${body.page}`, tenantId: session.tenantId });
   }
 
+  @AfterPlanEnded()
   @Post('exports')
   @RequirePermission('admin:export')
   async createExport(@CurrentSession() session: AuthenticatedSession) {
@@ -211,6 +214,7 @@ export class AdminController {
   }
 
   /** Starts the waiting time. Until it is over, anyone with this permission can call it off. */
+  @AfterPlanEnded()
   @Post('workspace/deletion')
   @RequirePermission('admin:delete_workspace')
   async requestDeletion(
@@ -230,6 +234,7 @@ export class AdminController {
     return { deleteAfter };
   }
 
+  @AfterPlanEnded()
   @Delete('workspace/deletion')
   @RequirePermission('admin:delete_workspace')
   async cancelDeletion(@CurrentSession() session: AuthenticatedSession) {

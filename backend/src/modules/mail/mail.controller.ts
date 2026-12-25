@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpStatus, Param, Post } from '@nestjs/
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
+import { AfterPlanEnded, CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { MailService } from './mail.service.js';
@@ -40,6 +40,7 @@ export class MailController {
     return this.mail.connect(session, body.code, body.state);
   }
 
+  @AfterPlanEnded()
   @Delete('mail')
   disconnect(@CurrentSession() session: AuthenticatedSession) {
     return this.mail.disconnect(session);

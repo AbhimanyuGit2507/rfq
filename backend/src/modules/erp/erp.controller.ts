@@ -9,6 +9,7 @@ import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, Public, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { planEnded } from '../billing/plan.service.js';
 import { verifyWebhook } from '../intake/webhook-auth.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
@@ -157,6 +158,7 @@ export class ErpController {
     if (!realmId) return { ok: true, ignored: true };
     const tenantId = await this.platform.resolveExternal('intuit', realmId);
     if (!tenantId) return { ok: true, unknownRealm: true };
+    if (await this.tenancy.withTenant(tenantId, planEnded)) return { ok: true, ignored: true };
     await this.erp.syncEntity({ tenantId, entity: 'catalog', mode: 'delta' });
     return { ok: true, tenantId };
   }

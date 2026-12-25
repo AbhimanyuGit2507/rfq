@@ -49,3 +49,10 @@ platform.advance_tenant_deletions
 platform.is_being_deleted
 platform.finish_tenant_deletion
 public.delete_tenant_rows
+platform.operators
+platform.operator_sessions
+platform.operator_events
+platform.pilot_requests
+platform.lookup_operator
+platform.save_operator
+platform.set_tenant_suspended
