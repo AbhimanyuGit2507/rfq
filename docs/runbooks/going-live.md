@@ -64,7 +64,9 @@ people can only look and download. Their buyers' mail is kept, and read when the
 3. Write the customer's number (`cus_…`) on their plan in the panel. From then on payments move the last day, and a failed one starts
    the 14 days.
 
-Requests above the plan are counted, not charged: add them to the invoice in Stripe. This has only been tried with made-up events,
+Requests above the plan are counted, not charged. From the first of the month the panel says under "Needs you" how much to add to whose
+invoice in Stripe. It says so all month, so write what you billed in the note on the customer's page. The amount uses the plan as it is
+now: bill before you change a plan. This has only been tried with made-up events,
 not with a real Stripe account. Do the first one in Stripe's test mode.
 
 ## 5. A new customer
