@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Truck } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { useAuth } from '../lib/auth';
 import { Modal } from '../components/Modal';
 import { EmptyState, Loading, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
 import { formatQty, formatUnitPrice } from '../lib/format';
@@ -9,6 +10,8 @@ import { formatQty, formatUnitPrice } from '../lib/format';
 export function SourcingPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
+  const { can } = useAuth();
+  const canEdit = can('quote:edit');
   const [adding, setAdding] = useState(false);
   const [vendorNameDraft, setVendorName] = useState('');
   const [vendorCode, setVendorCode] = useState('');
@@ -105,9 +108,11 @@ export function SourcingPage() {
         title="Supplier quotes"
         subtitle="Ask suppliers for a price, paste in their reply, and use the cost in your quote."
         actions={
-          <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-            Add a supplier
-          </button>
+          can('rules:manage') && (
+            <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+              Add a supplier
+            </button>
+          )
         }
       />
 
@@ -168,7 +173,7 @@ export function SourcingPage() {
                         Costs {vq.lines.map((l) => `${formatUnitPrice(l.unit_price)}${l.lead_time_days ? ` in ${l.lead_time_days} days` : ''}`).join(', ')}
                       </span>
                     </span>
-                    {vq.status !== 'applied' && (
+                    {canEdit && vq.status !== 'applied' && (
                       <span className="flex items-center gap-2">
                         <label className="flex items-center gap-2">
                           Add
@@ -189,29 +194,31 @@ export function SourcingPage() {
                   </div>
                 ))}
 
-                <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4">
-                  <label className="min-w-64 flex-1">
-                    <span className="label">Their reply</span>
-                    <input
-                      placeholder="$4.25 each, 5 days"
-                      value={replyMap[vr.id]?.text ?? ''}
-                      onChange={(e) => setReplyMap((m) => ({ ...m, [vr.id]: { text: e.target.value, freight: m[vr.id]?.freight ?? '' } }))}
-                      className="field py-1.5"
-                    />
-                  </label>
-                  <label className="w-28">
-                    <span className="label">Freight in $</span>
-                    <input
-                      inputMode="decimal"
-                      value={replyMap[vr.id]?.freight ?? ''}
-                      onChange={(e) => setReplyMap((m) => ({ ...m, [vr.id]: { text: m[vr.id]?.text ?? '', freight: e.target.value } }))}
-                      className="field py-1.5"
-                    />
-                  </label>
-                  <button type="button" onClick={() => void parseReply(vr.id)} disabled={!replyMap[vr.id]?.text.trim()} className="btn btn-primary">
-                    Read the reply
-                  </button>
-                </div>
+                {canEdit && (
+                  <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4">
+                    <label className="min-w-64 flex-1">
+                      <span className="label">Their reply</span>
+                      <input
+                        placeholder="$4.25 each, 5 days"
+                        value={replyMap[vr.id]?.text ?? ''}
+                        onChange={(e) => setReplyMap((m) => ({ ...m, [vr.id]: { text: e.target.value, freight: m[vr.id]?.freight ?? '' } }))}
+                        className="field py-1.5"
+                      />
+                    </label>
+                    <label className="w-28">
+                      <span className="label">Freight in $</span>
+                      <input
+                        inputMode="decimal"
+                        value={replyMap[vr.id]?.freight ?? ''}
+                        onChange={(e) => setReplyMap((m) => ({ ...m, [vr.id]: { text: m[vr.id]?.text ?? '', freight: e.target.value } }))}
+                        className="field py-1.5"
+                      />
+                    </label>
+                    <button type="button" onClick={() => void parseReply(vr.id)} disabled={!replyMap[vr.id]?.text.trim()} className="btn btn-primary">
+                      Read the reply
+                    </button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

@@ -91,7 +91,7 @@ const STATUS_META: Record<string, { label: string; tone: string }> = {
   cancelled: { label: 'Cancelled', tone: 'bg-slate-100 text-slate-500 ring-slate-200' },
   replied: { label: 'Quoted', tone: 'bg-blue-50 text-blue-700 ring-blue-200' },
   applied: { label: 'Applied', tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
-  invited: { label: 'No password yet', tone: 'bg-amber-50 text-amber-800 ring-amber-200' },
+  invited: { label: 'Invited', tone: 'bg-amber-50 text-amber-800 ring-amber-200' },
   disabled: { label: 'Blocked', tone: 'bg-slate-100 text-slate-500 ring-slate-200' },
   success: { label: 'Done', tone: 'bg-emerald-50 text-emerald-700 ring-emerald-200' },
   running: { label: 'Running', tone: 'bg-blue-50 text-blue-700 ring-blue-200' },

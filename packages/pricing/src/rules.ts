@@ -17,6 +17,8 @@ export interface ThresholdConfig {
   volatileCategories: string[];
   requireShipTo: boolean;
   requireDueDate: boolean;
+  /** Quotes above this total need a manager. Null when there is no such limit. */
+  approvalTotal: string | null;
 }
 
 export interface LineRuleContext {
@@ -79,6 +81,11 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       severity: 'critical',
       message: 'Customer could not be identified; select customer before submitting',
     });
+  }
+
+  if (thresholds.approvalTotal !== null && dec(quote.total).gt(dec(thresholds.approvalTotal))) {
+    const limit = Number(thresholds.approvalTotal).toLocaleString('en-US', { minimumFractionDigits: 2 });
+    out.push({ code: 'OVER_APPROVAL_TOTAL', severity: 'critical', message: `Quotes over ${limit} go to a manager` });
   }
 
   if (!live || !live.live) {
@@ -347,6 +354,7 @@ export const BLOCKING_CODES: ReadonlySet<string> = new Set([
 const REQUIRES_MANAGER_APPROVAL = new Set([
   'CRITICAL_CREDIT_HOLD',
   'MARGIN_FLOOR_BREACH',
+  'OVER_APPROVAL_TOTAL',
   'LOW_SKU_CONFIDENCE',
 ]);
 

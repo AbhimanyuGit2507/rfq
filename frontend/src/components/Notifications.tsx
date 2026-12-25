@@ -2,36 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
+import { describeNotice as sayNotice, type NoticePayload } from '@cd/contracts';
 import { apiFetch } from '../api/client';
 import { formatRelativeAge } from '../lib/format';
 
 export interface Notice {
   id: string;
   kind: string;
-  payload: { quotationId?: string; quoteNumber?: string; rfqId?: string; buyerName?: string | null; note?: string | null; reason?: string };
+  payload: NoticePayload;
   readAt: string | null;
   createdAt: string;
 }
 
 /** What happened, in words, and where to go about it. */
-export function describeNotice(n: Notice): { title: string; detail?: string; to: string } {
-  const p = n.payload;
-  const who = p.buyerName || 'The buyer';
-  switch (n.kind) {
-    case 'buyer.accepted':
-      return { title: `${who} accepted ${p.quoteNumber}`, detail: p.note ?? undefined, to: `/quote/${p.quotationId}/preview` };
-    case 'buyer.question':
-      return { title: `${who} asked about ${p.quoteNumber}`, detail: p.note ?? undefined, to: `/quote/${p.quotationId}/preview` };
-    case 'followup.due':
-      return { title: `Time to follow up on ${p.quoteNumber}`, to: '/followups' };
-    case 'rfq.failed':
-      return { title: 'A request could not be quoted', detail: p.reason, to: `/rfq/${p.rfqId}` };
-    case 'intake.failed':
-      return { title: 'An email could not be read', detail: p.reason, to: '/inbox' };
-    default:
-      return { title: 'A new request is ready', to: p.rfqId ? `/rfq/${p.rfqId}` : '/inbox' };
-  }
-}
+export const describeNotice = (n: Notice) => sayNotice(n.kind, n.payload);
 
 export function useNotices() {
   return useQuery({
@@ -41,10 +25,18 @@ export function useNotices() {
   });
 }
 
+export function useMarkRead() {
+  const qc = useQueryClient();
+  return async (ids?: string[]) => {
+    await apiFetch('/v1/notifications/read', { method: 'POST', body: JSON.stringify(ids ? { ids } : {}) });
+    await qc.invalidateQueries({ queryKey: ['notifications'] });
+  };
+}
+
 export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' }) {
   const [open, setOpen] = useState(false);
   const { data } = useNotices();
-  const qc = useQueryClient();
+  const markRead = useMarkRead();
   const navigate = useNavigate();
   const box = useRef<HTMLDivElement>(null);
   const unread = data?.unread ?? 0;
@@ -61,11 +53,6 @@ export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' 
       document.removeEventListener('keydown', close);
     };
   }, [open]);
-
-  const markRead = async (ids?: string[]) => {
-    await apiFetch('/v1/notifications/read', { method: 'POST', body: JSON.stringify(ids ? { ids } : {}) });
-    await qc.invalidateQueries({ queryKey: ['notifications'] });
-  };
 
   return (
     <div ref={box} className="relative">

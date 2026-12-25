@@ -108,7 +108,6 @@ const BaseEnvSchema = z.object({
   META_VERIFY_TOKEN: z.string().optional().default(''),
   META_APP_SECRET: z.string().optional().default(''),
   GRAPH_WEBHOOK_CLIENT_STATE: z.string().optional().default(''),
-  SSO_CALLBACK_SECRET: z.string().optional().default(''),
   /** Shared secret for the Gmail push route (sent as ?token=), whose payload is not signed. */
   GMAIL_WEBHOOK_TOKEN: z.string().optional().default(''),
   /** Verifies X-Twilio-Signature on the SMS route. */

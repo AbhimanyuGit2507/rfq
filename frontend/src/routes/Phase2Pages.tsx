@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { Link } from 'react-router-dom';
 import { CalendarClock, Copy, Download, PackageCheck, RefreshCw } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { useAuth } from '../lib/auth';
 import { HexMark } from '../components/HexMark';
 import { type Over, QuotedChart } from '../components/QuotedChart';
 import { DataTable, EmptyState, Loading, Meter, PageHeader, SectionCard, StatusBadge, Tabs, useToast } from '../components/ui';
@@ -112,6 +113,7 @@ const DONE = { skip: 'Follow-up skipped', 'mark-sent': 'Marked as sent' };
 export function FollowupsPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
+  const canSend = useAuth().can('quote:send');
   const [filter, setFilter] = useState<FollowupFilter>('');
   const { data, isLoading } = useQuery({
     queryKey: ['followups', filter],
@@ -177,9 +179,11 @@ export function FollowupsPage() {
         title="Follow-ups"
         subtitle="Drafts written 3, 7 and 14 days after a quote is sent. They stop when the buyer answers or orders."
         actions={
-          <button type="button" onClick={() => void runTick()} className="btn">
-            <RefreshCw className="h-3.5 w-3.5" /> Write due drafts
-          </button>
+          canSend && (
+            <button type="button" onClick={() => void runTick()} className="btn">
+              <RefreshCw className="h-3.5 w-3.5" /> Write due drafts
+            </button>
+          )
         }
       />
 
@@ -213,7 +217,7 @@ export function FollowupsPage() {
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {!open || f.status === 'scheduled' ? <StatusBadge value={f.status} /> : null}
-                      {open && (
+                      {open && canSend && (
                         <button type="button" onClick={() => void act(f.id, 'skip')} className="btn btn-quiet">
                           Skip
                         </button>
@@ -230,12 +234,12 @@ export function FollowupsPage() {
                           <Copy className="h-3.5 w-3.5" /> Copy
                         </button>
                       )}
-                      {open && (
+                      {open && canSend && (
                         <button type="button" onClick={() => void act(f.id, 'mark-sent')} className="btn">
                           I sent it myself
                         </button>
                       )}
-                      {f.status === 'drafted' && mailbox && (
+                      {f.status === 'drafted' && canSend && mailbox && (
                         <button type="button" disabled={sending === f.id} onClick={() => void sendNow(f.id)} className="btn btn-primary">
                           {sending === f.id ? 'Sending…' : 'Send now'}
                         </button>
@@ -279,6 +283,7 @@ export function ReportsPage() {
       }>(`/v1/reports/executive?days=${days}`),
   });
 
+  const canSeePlan = useAuth().can('admin:billing');
   const { data: billing } = useQuery({
     queryKey: ['billing'],
     queryFn: () =>
@@ -290,6 +295,7 @@ export function ReportsPage() {
         overageUnits: number;
         softWarning: boolean;
       }>('/v1/billing'),
+    enabled: canSeePlan,
   });
 
   const { data: erpHealth } = useQuery({
@@ -354,19 +360,21 @@ export function ReportsPage() {
         <PastQuotesCard />
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <SectionCard title="Plan" action={<StatusBadge value={billing?.status ?? 'active'} />}>
-            <p className="mb-2">
-              <span className="font-semibold capitalize">{billing?.plan ?? 'pilot'}</span>, {billing?.usedUnitsThisMonth ?? 0} of{' '}
-              {billing?.includedUnits ?? 300} documents used this month
-              {billing?.overageUnits ? `, ${billing.overageUnits} over the plan` : ''}
-            </p>
-            <Meter value={usagePct} label="Documents used this month" warn={billing?.softWarning} />
-            {data && (
-              <p className="mt-3 text-xs text-slate-600">
-                AI cost ${Number(data.llmCostUsd).toFixed(2)} for {Number(data.llmCalls).toLocaleString()} calls
+          {billing && (
+            <SectionCard title="Plan" action={<StatusBadge value={billing.status} />}>
+              <p className="mb-2">
+                <span className="font-semibold capitalize">{billing.plan}</span>, {billing.usedUnitsThisMonth} of{' '}
+                {billing.includedUnits} documents used this month
+                {billing.overageUnits ? `, ${billing.overageUnits} over the plan` : ''}
               </p>
-            )}
-          </SectionCard>
+              <Meter value={usagePct} label="Documents used this month" warn={billing.softWarning} />
+              {data && (
+                <p className="mt-3 text-xs text-slate-600">
+                  AI cost ${Number(data.llmCostUsd).toFixed(2)} for {Number(data.llmCalls).toLocaleString()} calls
+                </p>
+              )}
+            </SectionCard>
+          )}
 
           <SectionCard
             title="ERP connection"

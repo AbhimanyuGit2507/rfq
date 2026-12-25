@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { PaginationQuerySchema } from '@cd/contracts';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
@@ -6,6 +6,8 @@ import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { isLimitedToOwn } from '../auth/request-visibility.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { AuditService } from '../audit/audit.service.js';
+import { assertCanHaveCustomers, namesOf } from '../workspace/ownership.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { normEmail } from '../catalog/normalise.js';
 
@@ -24,9 +26,14 @@ const CreateCustomerSchema = z.object({
   creditLimit: z.string().nullable().optional(),
 });
 
+const PatchCustomerSchema = z.object({ ownerUserId: z.string().uuid().nullable() });
+
 @Controller('v1/customers')
 export class CustomersController {
-  constructor(private readonly tenancy: TenancyService) {}
+  constructor(
+    private readonly tenancy: TenancyService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Get()
   async list(
@@ -57,10 +64,12 @@ export class CustomersController {
         _count: { _all: true },
         _max: { created_at: true },
       });
+      const names = await namesOf(tx, items.map((c) => c.owner_user_id));
       const quotedOf = new Map(quoted.map((c) => [c.customer_id, c]));
       return {
         items: items.map((c) => ({
           ...c,
+          owner_name: c.owner_user_id ? names.get(c.owner_user_id) ?? null : null,
           quote_count: quotedOf.get(c.id)?._count._all ?? 0,
           last_quoted_at: quotedOf.get(c.id)?._max.created_at ?? null,
         })),
@@ -87,6 +96,31 @@ export class CustomersController {
           credit_limit_cache: body.creditLimit ?? null,
         },
       });
+    });
+  }
+
+  /** Whose customer it is. New requests from them go to that person. */
+  @Patch(':id')
+  @RequirePermission('rules:manage')
+  async patch(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(PatchCustomerSchema)) body: z.infer<typeof PatchCustomerSchema>,
+  ) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      await assertCanHaveCustomers(tx, body.ownerUserId);
+      const { count } = await tx.customer.updateMany({ where: { id }, data: { owner_user_id: body.ownerUserId, updated_at: new Date() } });
+      if (!count) throw new AppError('NOT_FOUND', 'Customer not found', HttpStatus.NOT_FOUND);
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'customer.rep',
+        entity: 'customer',
+        entityId: id,
+        after: body,
+      });
+      return { ok: true };
     });
   }
 
@@ -123,7 +157,8 @@ export class CustomersController {
         orderBy: { created_at: 'desc' },
         take: 20,
       });
-      return { customer, rules, history, quotes, orders };
+      const owner = customer.owner_user_id;
+      return { customer: { ...customer, owner_name: owner ? ((await namesOf(tx, [owner])).get(owner) ?? null) : null }, rules, history, quotes, orders };
     });
   }
 

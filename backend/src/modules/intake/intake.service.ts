@@ -207,7 +207,7 @@ export class IntakeService {
           external_message_id: uploadRef,
           sender_address: params.userEmail,
           sender_name: params.userName,
-          subject: params.subject ?? (params.files[0]?.filename ? `Upload: ${params.files[0].filename}` : 'Manual Upload'),
+          subject: params.subject ?? (params.files[0]?.filename ? `Upload: ${params.files[0].filename}` : 'Pasted email'),
           body_text: params.bodyText ?? '',
           raw_key: rawKey,
           received_at: new Date(),

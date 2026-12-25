@@ -71,7 +71,7 @@ export class EventsGateway implements OnGatewayConnection, OnModuleDestroy {
     const cookies = parseCookies(client.handshake.headers.cookie);
     const token = cookies['cd_session'] ?? '';
     const session = await this.auth.validateSession(token);
-    if (!session) {
+    if (!session || session.mustAddTwoStep) {
       client.disconnect(true);
       return;
     }

@@ -11,13 +11,16 @@ import { MaintenanceProcessor } from './modules/admin/maintenance.processor.js';
 import { ExportsService } from './modules/admin/exports.service.js';
 import { RequeueService } from './modules/admin/requeue.service.js';
 import { PartnersController } from './modules/admin/partners.controller.js';
+import { PeopleController } from './modules/admin/people.controller.js';
+import { PeopleService } from './modules/admin/people.service.js';
+import { AlertsService } from './modules/notifications/alerts.service.js';
 import { SettingsController } from './modules/admin/settings.controller.js';
 import { AuditService } from './modules/audit/audit.service.js';
 import { AuthController } from './modules/auth/auth.controller.js';
 import { RequestVisibilityGuard } from './modules/auth/request-visibility.js';
 import { SessionAuthGuard } from './modules/auth/auth.guard.js';
 import { AuthService } from './modules/auth/auth.service.js';
-import { SsoController } from './modules/auth/sso.controller.js';
+import { MembershipsController } from './modules/auth/memberships.controller.js';
 import { BillingController } from './modules/billing/billing.controller.js';
 import { CatalogController } from './modules/catalog/catalog.controller.js';
 import { CatalogService } from './modules/catalog/catalog.service.js';
@@ -129,7 +132,7 @@ const workerProviders =
   ],
   controllers: [
     AuthController,
-    SsoController,
+    MembershipsController,
     HealthController,
     PilotRequestsController,
     IntakeController,
@@ -155,6 +158,7 @@ const workerProviders =
     CopilotController,
     PartnersController,
     SettingsController,
+    PeopleController,
     AdminController,
   ],
   providers: [
@@ -184,6 +188,8 @@ const workerProviders =
     ReplayService,
     ResultsService,
     WeeklyService,
+    AlertsService,
+    PeopleService,
     OrdersService,
     SourcingService,
     CopilotService,

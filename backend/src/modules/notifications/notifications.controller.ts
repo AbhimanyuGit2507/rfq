@@ -5,6 +5,9 @@ import { CurrentSession } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
+/** Someone who can only look cannot act on what belongs to nobody, and must not clear it for the others. */
+const theirs = (s: AuthenticatedSession) => ({ OR: [{ user_id: s.userId }, ...(s.role === 'readonly' ? [] : [{ user_id: null }])] });
+
 const ReadSchema = z.object({ ids: z.array(z.string().uuid()).max(100).optional() });
 
 /** What happened that this person should know about: theirs, and what belongs to nobody yet. */
@@ -15,7 +18,7 @@ export class NotificationsController {
   @Get()
   async list(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const mine = { OR: [{ user_id: session.userId }, { user_id: null }] };
+      const mine = theirs(session);
       const [items, unread] = await Promise.all([
         tx.notification.findMany({ where: mine, orderBy: { created_at: 'desc' }, take: 30 }),
         tx.notification.count({ where: { ...mine, read_at: null } }),
@@ -35,7 +38,7 @@ export class NotificationsController {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const { count } = await tx.notification.updateMany({
         where: {
-          OR: [{ user_id: session.userId }, { user_id: null }],
+          ...theirs(session),
           read_at: null,
           ...(body.ids ? { id: { in: body.ids } } : {}),
         },

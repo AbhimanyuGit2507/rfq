@@ -79,6 +79,8 @@ export class QuotePricingService {
         .filter(Boolean),
       requireShipTo: settings?.require_ship_to ?? false,
       requireDueDate: settings?.require_due_date ?? false,
+      // Zero is how the Settings page says there is no limit.
+      approvalTotal: Number(map.get('approval.total') ?? 0) > 0 ? map.get('approval.total')! : null,
     };
   }
 

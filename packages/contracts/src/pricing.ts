@@ -122,6 +122,7 @@ export const ExceptionCodeSchema = z.enum([
   'CUSTOMER_UNKNOWN',
   'CRITICAL_CREDIT_HOLD',
   'MARGIN_FLOOR_BREACH',
+  'OVER_APPROVAL_TOTAL',
   'NO_PRICE',
   'UOM_UNKNOWN',
   'UOM_AMBIGUOUS',

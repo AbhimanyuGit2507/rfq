@@ -17,6 +17,10 @@ export interface AuthMeResponse {
     role: UserRole;
     permissions: Permission[];
     twoStep: boolean;
+    /** The workspace asks everyone for sign-in codes and this person has none yet. */
+    mustAddTwoStep: boolean;
+    emailAlerts: boolean;
+    firstStepsHidden: boolean;
   };
   settings: {
     currency: string;
@@ -91,6 +95,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (payload?.id) void qc.invalidateQueries({ queryKey: ['quote', payload.id] });
     });
     socket.on('approval.requested', () => {
+      alerts();
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
     });
     return () => {

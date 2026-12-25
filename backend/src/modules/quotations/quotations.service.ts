@@ -25,6 +25,7 @@ import { FollowupsService, QUOTE_REVISED } from '../followups/followups.service.
 import { retireAcceptanceOrders } from '../orders/acceptance.js';
 import { LlmService } from '../llm/llm.service.js';
 import { DraftClarificationOutput } from '../llm/llm.types.js';
+import { approvalSettled, tellApprovers, tellSubmitter } from '../notifications/approval-notices.js';
 import { MatchingService } from '../matching/matching.service.js';
 import { QuotePricingService, RecomputeLineInput } from '../pricing/quote-pricing.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -1177,6 +1178,10 @@ export class QuotationsService {
         entityId: version.id,
       });
 
+      if (nextStatus === 'awaiting_approval') {
+        await tellApprovers(tx, { tenantId: params.tenantId, quotation, byUserId: params.userId });
+      }
+
       return { nextStatus };
     });
 
@@ -1228,6 +1233,16 @@ export class QuotationsService {
       if (v.version !== params.version || v.row_version !== params.rowVersion) {
         throw new AppError('VERSION_CONFLICT', 'This quote has changed since you opened it. Look at it again, then decide.', HttpStatus.CONFLICT);
       }
+
+      await approvalSettled(tx, q.id);
+      await tellSubmitter(tx, {
+        tenantId: params.tenantId,
+        quotation: q,
+        submitterId: v.submitted_by,
+        byUserId: params.userId,
+        kind: params.decision === 'approve' ? 'quote.approved' : 'quote.sent_back',
+        note: params.note ?? null,
+      });
 
       if (params.decision === 'approve') {
         await tx.quoteVersion.update({
@@ -1327,6 +1342,7 @@ export class QuotationsService {
       }
 
       await tx.quoteVersion.update({ where: { id: v.id }, data: { status: 'superseded' } });
+      await approvalSettled(tx, quotationId);
       // Drafted follow-ups and an unwritten online acceptance belong to the figures being replaced.
       await this.followups.cancelAllForQuotation(tx, q.id, QUOTE_REVISED);
       await retireAcceptanceOrders(tx, tenantId, q.id);

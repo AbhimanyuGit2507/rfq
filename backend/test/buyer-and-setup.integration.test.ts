@@ -41,6 +41,11 @@ describe('a buyer who answers', () => {
     token = (await stack.api('post', `/v1/quotes/${quoteId}/buyer-link`).expect(201)).body.token;
   });
 
+  it('has no quote yet as long as it is only approved', async () => {
+    const setup = await stack.api('get', '/v1/settings/setup').expect(200);
+    expect(setup.body.steps.find((s: { id: string }) => s.id === 'quote').done).toBe(false);
+  });
+
   it('sees who is selling and a price that adds up', async () => {
     const view = await anyone().get(`/v1/buyer-links/${token}`).expect(200);
     expect(view.body.seller).toMatchObject({ name: 'Acme Fasteners', address: '1 Mill Rd' });

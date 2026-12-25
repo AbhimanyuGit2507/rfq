@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Patch, Post, Req, Res } from '@nestjs/common';
 import { LoginRequestSchema, MfaVerifyRequestSchema, PRODUCT_NAME } from '@cd/contracts';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
-import { CurrentSession, Public } from './auth.guard.js';
+import { BeforeTwoStep, CurrentSession, Public } from './auth.guard.js';
 import type { RequestWithSession } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import type { AuthenticatedSession } from './auth.service.js';
@@ -22,7 +22,15 @@ const MfaConfirmSchema = z.object({
 
 const LinkTokenSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
 const ForgottenSchema = z.object({ email: z.string().email() });
-const SetPasswordSchema = LinkTokenSchema.extend({ password: z.string().min(10).max(128) });
+const NewPasswordSchema = z.string().min(10).max(128);
+const SetPasswordSchema = LinkTokenSchema.extend({ password: NewPasswordSchema, name: z.string().trim().min(1).max(200).optional() });
+const ChangePasswordSchema = z.object({ current: z.string().min(1).max(200), next: NewPasswordSchema });
+/** What people decide about themselves. Role and status are an admin's to change. */
+const PatchMeSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  emailAlerts: z.boolean().optional(),
+  firstStepsHidden: z.boolean().optional(),
+});
 
 @Controller('v1/auth')
 export class AuthController {
@@ -119,10 +127,45 @@ export class AuthController {
   @Public()
   @Post('password-link/use')
   @HttpCode(200)
-  async usePasswordLink(@Body(new ZodValidationPipe(SetPasswordSchema)) body: z.infer<typeof SetPasswordSchema>) {
-    return this.auth.usePasswordLink(body.token, body.password);
+  async usePasswordLink(
+    @Body(new ZodValidationPipe(SetPasswordSchema)) body: z.infer<typeof SetPasswordSchema>,
+    @Req() req: RequestWithSession,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { email, signIn } = await this.auth.usePasswordLink(body.token, body.password, {
+      name: body.name,
+      ip: req.ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+    });
+    if (signIn) setSessionCookie(res, signIn.sessionToken);
+    return { email, signedIn: Boolean(signIn), csrfToken: signIn?.csrfToken };
   }
 
+  @Post('password')
+  async changePassword(
+    @CurrentSession() session: AuthenticatedSession,
+    @Body(new ZodValidationPipe(ChangePasswordSchema)) body: z.infer<typeof ChangePasswordSchema>,
+    @Req() req: RequestWithSession,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const fresh = await this.auth.changePassword(session, body.current, body.next, { ip: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null });
+    setSessionCookie(res, fresh.sessionToken);
+    return { csrfToken: fresh.csrfToken };
+  }
+
+  @Patch('me')
+  async patchMe(@CurrentSession() session: AuthenticatedSession, @Body(new ZodValidationPipe(PatchMeSchema)) body: z.infer<typeof PatchMeSchema>) {
+    const { name, ...preferences } = body;
+    await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      await tx.$executeRaw`
+        UPDATE public.users SET name = coalesce(${name ?? null}, name), preferences = preferences || ${JSON.stringify(preferences)}::jsonb, updated_at = now()
+        WHERE id = ${session.userId}::uuid
+      `;
+    });
+    return { ok: true };
+  }
+
+  @BeforeTwoStep()
   @Post('logout')
   @HttpCode(200)
   async logout(@Req() req: RequestWithSession, @Res({ passthrough: true }) res: Response) {
@@ -132,11 +175,13 @@ export class AuthController {
     return { ok: true };
   }
 
+  @BeforeTwoStep()
   @Get('me')
   async me(@CurrentSession() session: AuthenticatedSession) {
-    const settings = await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      return tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
-    });
+    const { settings, preferences } = await this.tenancy.withTenant(session.tenantId, async (tx) => ({
+      settings: await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } }),
+      preferences: ((await tx.user.findUnique({ where: { id: session.userId }, select: { preferences: true } }))?.preferences ?? {}) as Record<string, unknown>,
+    }));
     const workspace = await this.platform.getWorkspace(session.tenantId);
     return {
       productName: PRODUCT_NAME,
@@ -149,6 +194,9 @@ export class AuthController {
         name: session.name,
         role: session.role,
         permissions: session.permissions,
+        emailAlerts: preferences.emailAlerts !== false,
+        firstStepsHidden: preferences.firstStepsHidden === true,
+        mustAddTwoStep: session.mustAddTwoStep,
         twoStep: (await this.platform.lookupLogin(session.email))?.mfa_enabled ?? false,
       },
       settings: settings
@@ -166,11 +214,13 @@ export class AuthController {
     };
   }
 
+  @BeforeTwoStep()
   @Post('mfa/setup')
   async setupMfa(@CurrentSession() session: AuthenticatedSession) {
     return this.auth.setupMfa(session.userId, session.email);
   }
 
+  @BeforeTwoStep()
   @Post('mfa/confirm')
   async confirmMfa(
     @CurrentSession() session: AuthenticatedSession,

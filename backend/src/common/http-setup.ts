@@ -64,10 +64,11 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
   });
 
   // The routes anyone can call without signing in, before a body is read.
-  // Every page load asks who is signed in, and an office shares one address, so that is counted apart from sign-ins.
+  // Every page load asks who is signed in and where, and an office shares one address, so that is counted apart from
+  // sign-ins. Everything that tries a password, a code or a link is a POST.
   const signIns = rateLimit(counter, 'auth', 60);
   const whoAmI = rateLimit(counter, 'me', 1_200);
-  app.use('/v1/auth', (req: Request, res: Response, next: NextFunction) => (req.method === 'GET' && req.path === '/me' ? whoAmI : signIns)(req, res, next));
+  app.use('/v1/auth', (req: Request, res: Response, next: NextFunction) => (req.method === 'GET' ? whoAmI : signIns)(req, res, next));
   app.use('/v1/buyer-links', rateLimit(counter, 'buyer', 60));
   app.use('/v1/pilot-requests', rateLimit(counter, 'pilot', 20));
   app.use('/v1/webhooks', rateLimit(counter, 'webhooks', 600));

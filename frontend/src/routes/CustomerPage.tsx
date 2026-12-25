@@ -1,8 +1,10 @@
-import React from 'react';
-import { useQuery } from '@tanstack/react-query';
+import React, { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { apiFetch } from '../api/client';
-import { PageHeader, SectionCard, StatusBadge } from '../components/ui';
+import { apiFetch, ApiError } from '../api/client';
+import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
+import { useAuth } from '../lib/auth';
+import { useTeam } from '../lib/team';
 import { CustomerMemory } from './CustomerMemory';
 import { customerNumber, formatDate, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 
@@ -11,6 +13,8 @@ interface CustomerDetail {
     name: string;
     erp_customer_id: string;
     terms: string | null;
+    owner_user_id: string | null;
+    owner_name: string | null;
     email_domains: string[];
     contacts: Array<{ id: string; name: string | null; email: string }>;
     ship_tos: Array<{ id: string; label: string | null; address: unknown }>;
@@ -26,6 +30,44 @@ interface CustomerDetail {
   rules: Array<{ id: string }>;
   quotes: Array<{ id: string; rfqId: string | null; quoteNumber: string; status: string; outcome: string | null; total: string | null; createdAt: string }>;
   orders: Array<{ id: string; buyer_po_number: string | null; status: string; created_at: string }>;
+}
+
+/** Whose customer it is. New requests from them go to that person. */
+function Rep({ id, owner, ownerName }: { id: string; owner: string | null; ownerName: string | null }) {
+  const qc = useQueryClient();
+  const { notify } = useToast();
+  const { can } = useAuth();
+  const { data: team } = useTeam();
+  const [saving, setSaving] = useState(false);
+  if (!can('rules:manage')) return <p className={ownerName ? 'font-semibold' : 'text-slate-600'}>{ownerName ?? 'Nobody yet. Every rep sees their requests.'}</p>;
+
+  const choose = async (ownerUserId: string | null) => {
+    setSaving(true);
+    try {
+      await apiFetch(`/v1/customers/${id}`, { method: 'PATCH', body: JSON.stringify({ ownerUserId }) });
+      notify('success', 'New requests from them go to the rep you chose');
+    } catch (err) {
+      notify('error', err instanceof ApiError ? err.message : 'The rep was not saved. Try again.');
+    } finally {
+      setSaving(false);
+      void qc.invalidateQueries({ queryKey: ['customers'] });
+    }
+  };
+  const people = team?.items ?? [];
+  return (
+    <>
+      <select aria-label="Sales rep" className="field" disabled={saving} value={owner ?? ''} onChange={(e) => void choose(e.target.value || null)}>
+        <option value="">Nobody yet</option>
+        {owner && !people.some((p) => p.id === owner) && <option value={owner}>{ownerName} (not here yet)</option>}
+        {people.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <p className="mt-1 text-xs text-slate-600">Their new requests go to this person.</p>
+    </>
+  );
 }
 
 const day = formatDate;
@@ -120,6 +162,9 @@ export function CustomerPage() {
         </div>
 
         <div className="min-w-0 space-y-5">
+          <SectionCard title="Sales rep">
+            <Rep id={id!} owner={customer.owner_user_id} ownerName={customer.owner_name} />
+          </SectionCard>
           <SectionCard title="People">
             {!customer.contacts.length ? (
               none('No contacts yet.')
@@ -128,9 +173,11 @@ export function CustomerPage() {
                 {customer.contacts.map((c) => (
                   <li key={c.id}>
                     {c.name && <span className="block font-medium">{c.name}</span>}
-                    <a href={`mailto:${c.email}`} className="link break-all">
-                      {c.email}
-                    </a>
+                    {c.email && (
+                      <a href={`mailto:${c.email}`} className="link break-all">
+                        {c.email}
+                      </a>
+                    )}
                   </li>
                 ))}
               </ul>

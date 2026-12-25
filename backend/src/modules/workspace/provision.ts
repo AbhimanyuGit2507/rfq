@@ -59,6 +59,6 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
   await platform.registerIntakeRoute(intakeAddress, tenantId, mailboxId, true);
 
   const link = await auth.issuePasswordLink(tenantId, userId, userId);
-  const emailed = await app.get(SystemMailService).invite(email, { name: p.adminName, workspace: p.name, ...link });
+  const emailed = await app.get(SystemMailService).invite(email, { name: p.adminName, workspace: p.name, role: 'admin', ...link });
   return { tenantId, slug, intakeAddress, passwordLink: link.url, linkExpiresAt: link.expiresAt, emailed };
 }

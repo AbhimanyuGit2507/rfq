@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
 import { PageHeader, StatusBadge, useToast } from '../components/ui';
+import { useAuth } from '../lib/auth';
 import { type ErpWriteResult, finishErpWrite } from '../lib/erp';
 import { formatQty, formatUnitPrice } from '../lib/format';
 import { CatalogDialog, EmailTextDialog } from './workbench/dialogs';
@@ -71,6 +72,7 @@ export function OrderReviewPage() {
   const { id } = useParams<{ id: string }>();
   const qc = useQueryClient();
   const { notify } = useToast();
+  const canEdit = useAuth().can('quote:edit');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [letter, setLetter] = useState<{ to: string | null; subject: string; body: string } | null>(null);
@@ -137,7 +139,7 @@ export function OrderReviewPage() {
                 Open quote {data.linkedQuote.quote_number}
               </Link>
             )}
-            {data.status === 'pending_review' && (
+            {canEdit && data.status === 'pending_review' && (
               <button
                 type="button"
                 disabled={busy || mustSettle > 0}
@@ -147,12 +149,12 @@ export function OrderReviewPage() {
                 {mustSettle > 0 ? `Settle ${mustSettle} to approve` : 'Approve order'}
               </button>
             )}
-            {['approved', 'written'].includes(data.status) && !unlinked && (
+            {canEdit && ['approved', 'written'].includes(data.status) && !unlinked && (
               <button type="button" className="btn" onClick={() => void confirmToBuyer()}>
                 Confirm to the buyer
               </button>
             )}
-            {data.status === 'approved' && (
+            {canEdit && data.status === 'approved' && (
               <button
                 type="button"
                 disabled={busy || unlinked}
@@ -179,7 +181,7 @@ export function OrderReviewPage() {
           </p>
         )}
 
-        {unlinked && (
+        {unlinked && canEdit && (
           <section className="rounded-xl bg-amber-200 p-4">
             <h2 className="font-semibold">Which quote does this order answer?</h2>
             <p className="mb-2 text-sm">Without a quote there are no agreed prices to check it against.</p>
@@ -209,7 +211,7 @@ export function OrderReviewPage() {
             <h2 id="diff-heading" className="mb-2 text-lg font-semibold">
               {open.length === 1 ? 'One difference from the quote' : `${open.length} differences from the quote`}
             </h2>
-            {data.status === 'pending_review' && mustSettle === 0 && (
+            {canEdit && data.status === 'pending_review' && mustSettle === 0 && (
               <p className="mb-2 text-sm text-slate-600">
                 None of these stop you. Approving uses the quantities they ordered at the prices you quoted.
               </p>
@@ -228,19 +230,21 @@ export function OrderReviewPage() {
                               <span className="block font-semibold">{a.sku}</span>
                               <span className="block truncate text-xs text-slate-600">{a.name}</span>
                             </span>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              className="btn btn-quiet"
-                              onClick={() => void post('resolve', { diffId: d.id, catalogItemId: a.catalogItemId })}
-                            >
-                              Use
-                            </button>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className="btn btn-quiet"
+                                onClick={() => void post('resolve', { diffId: d.id, catalogItemId: a.catalogItemId })}
+                              >
+                                Use
+                              </button>
+                            )}
                           </li>
                         ))}
                       </ul>
                     )}
-                    {data.status === 'pending_review' && (
+                    {canEdit && data.status === 'pending_review' && (
                       <div className={d.data?.needsChoice ? '-ml-3 mt-1 flex flex-wrap' : 'flex flex-wrap'}>
                         {d.data?.needsChoice && (
                           <button type="button" className="btn btn-quiet" onClick={() => setSearching(d.id)}>

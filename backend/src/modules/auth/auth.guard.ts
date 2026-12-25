@@ -24,6 +24,10 @@ export interface RequestWithSession extends Request {
   requestId?: string;
 }
 
+/** What someone may still do while the workspace waits for them to add sign-in codes. */
+const BEFORE_TWO_STEP_KEY = 'cd_before_two_step';
+export const BeforeTwoStep = () => SetMetadata(BEFORE_TWO_STEP_KEY, true);
+
 export const CurrentSession = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): AuthenticatedSession => {
     const req = ctx.switchToHttp().getRequest<RequestWithSession>();
@@ -65,6 +69,10 @@ export class SessionAuthGuard implements CanActivate {
       if (!this.auth.verifyCsrf(session, token)) {
         throw new AppError('FORBIDDEN', 'Invalid or missing X-CSRF-Token', HttpStatus.FORBIDDEN);
       }
+    }
+
+    if (session.mustAddTwoStep && !this.reflector.get<boolean>(BEFORE_TWO_STEP_KEY, context.getHandler())) {
+      throw new AppError('FORBIDDEN', 'Your company asks for sign-in codes. Set them up first.', HttpStatus.FORBIDDEN);
     }
 
     const requiredPerm = this.reflector.getAllAndOverride<Permission | undefined>(
