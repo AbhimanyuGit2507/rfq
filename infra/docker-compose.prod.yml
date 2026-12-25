@@ -60,6 +60,8 @@ services:
     build:
       context: ..
       dockerfile: infra/Dockerfile.web
+      args:
+        SITE_URL: ${WEB_BASE_URL:-}
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}

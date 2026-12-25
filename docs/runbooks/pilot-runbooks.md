@@ -18,7 +18,7 @@
 
 ## 5. Backup & Restore Drill
 - PostgreSQL managed PITR (≥ 7-day window, RPO ≤ 15 min, RTO ≤ 4 h) + daily logical `pg_dump` backups.
-- Quarterly restore with `scripts/restore-db.sh`. The steps are in [going-live.md](going-live.md), section 5.
+- Quarterly restore with `scripts/restore-db.sh`. The steps are in [going-live.md](going-live.md), section 6.
 
 
 ## 6. Database Passwords

@@ -3,6 +3,8 @@ import { Logo } from '../components/HexMark';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
+import { PublicNotice } from '../components/PublicPage';
+import { linkProblem } from '../lib/buyer-link';
 import { formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 
 interface BuyerQuote {
@@ -59,10 +61,10 @@ export function BuyerQuoteLinkPage() {
   const [done, setDone] = useState<'accept' | 'comment' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const { data, error } = useQuery({
+  const { data, error, refetch, isFetching } = useQuery({
     queryKey: ['buyer-link', token],
     queryFn: () => apiFetch<BuyerQuote>(`/v1/buyer-links/${token}`),
-    retry: false,
+    retry: (count, e) => linkProblem(e).retry && count < 2,
   });
 
   const respond = useMutation({
@@ -86,18 +88,20 @@ export function BuyerQuoteLinkPage() {
     respond.mutate(action);
   };
 
-  if (error) {
+  // A failed refresh must not take away a quote that is already on the screen.
+  if (error && !data) {
+    const problem = linkProblem(error);
     return (
-      <main className="flex min-h-screen items-center justify-center p-6">
-        <p className="max-w-sm sheet p-8 text-center">
-          {error instanceof ApiError && error.status === 409
-            ? error.message
-            : 'This link is not valid any more. Ask your supplier to send you a new one.'}
-        </p>
-      </main>
+      <PublicNotice title={problem.title} text={problem.text}>
+        {problem.retry && (
+          <button type="button" className="btn btn-primary mt-6" disabled={isFetching} onClick={() => void refetch()}>
+            Try again
+          </button>
+        )}
+      </PublicNotice>
     );
   }
-  if (!data) return <p className="p-12 text-center text-slate-600">Opening your quote…</p>;
+  if (!data) return <main className="p-12 text-center text-slate-600">Opening your quote…</main>;
 
   const { seller, header } = data;
   const money = (v: string) => formatMoney(v, data.currency);

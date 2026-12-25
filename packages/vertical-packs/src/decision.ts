@@ -1,4 +1,5 @@
 import type { Evidence, MatchCandidate, MatchDecision } from '@cd/contracts';
+import { sayValue } from './compare.js';
 
 /** Two agreeing high-reliability facts (e.g. product and diameter) are the least that can identify an item. */
 const MIN_HIGH_MATCHES = 2;
@@ -25,7 +26,6 @@ function highMatches(evidence: readonly Evidence[]): number {
 }
 
 const label = (key: string) => key.replaceAll('_', ' ');
-const show = (v: string | null) => (v ?? '').replaceAll('_', ' ');
 const list = (parts: string[]) =>
   parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 
@@ -37,20 +37,20 @@ export function describeEvidence(e: Evidence): string {
   const a = label(e.attribute);
   switch (e.state) {
     case 'match':
-      if (e.attribute === 'wording') return `${show(e.item)} is on both`;
-      return `${a} ${show(e.item)} agrees`;
+      if (e.attribute === 'wording') return `${sayValue(e.item)} is on both`;
+      return `${a} ${sayValue(e.item)} agrees`;
     case 'conflict':
-      return `buyer asked for ${a} ${show(e.requested)}, item is ${show(e.item)}`;
+      return `buyer asked for ${a} ${sayValue(e.requested)}, item is ${sayValue(e.item)}`;
     case 'missing_on_item':
-      return `buyer asked for ${a} ${show(e.requested)}, the catalog does not say`;
+      return `buyer asked for ${a} ${sayValue(e.requested)}, the catalog does not say`;
     case 'item_less_specific':
-      return `buyer asked for ${a} ${show(e.requested)}, the catalog only says ${show(e.item)}`;
+      return `buyer asked for ${a} ${sayValue(e.requested)}, the catalog only says ${sayValue(e.item)}`;
     case 'buyer_less_specific':
-      return `buyer only said ${show(e.requested)}, item is ${show(e.item)}`;
+      return `buyer only said ${sayValue(e.requested)}, item is ${sayValue(e.item)}`;
     case 'buyer_ambiguous':
       return `buyer gave more than one ${a}`;
     case 'not_stated':
-      return `buyer did not give the ${a}, item is ${show(e.item)}`;
+      return `buyer did not give the ${a}, item is ${sayValue(e.item)}`;
     case 'buyer_adds':
       return `buyer wrote “${e.requested}”, the item does not mention it`;
     case 'item_adds':
@@ -130,9 +130,10 @@ export function decideFromSearch(
   if (viable.length === 0) {
     const old = all.find((c) => c.retired && !hasConflict(c.evidence));
     if (old) return askAboutRetired(old, `Only ${old.sku ?? 'an old item'} fits`);
-    const closest = [...ordered]
-      .sort((a, b) => a.conflicts.length - b.conflicts.length || distance(a) - distance(b))
-      .slice(0, 3);
+    const byDistance = [...ordered].sort((a, b) => a.conflicts.length - b.conflicts.length || distance(a) - distance(b));
+    // A washer is no help to someone who asked for a screw, unless there is nothing nearer.
+    const otherKind = (c: DecisionCandidate) => c.evidence.some((e) => e.attribute === 'product' && e.state === 'conflict');
+    const closest = byDistance.filter((c) => !otherKind(c) || otherKind(byDistance[0]!)).slice(0, 3);
     return {
       decision: 'no_match',
       chosen: null,

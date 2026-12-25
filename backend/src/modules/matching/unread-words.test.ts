@@ -1,8 +1,7 @@
 import { syntheticCatalogCsv } from '@cd/eval';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { decideFromSearch, type DecisionCandidate, evidenceFor, isRetired, loadDefaultPack, unreadWords, withoutQuantity } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
-import { decideFromSearch, type DecisionCandidate } from './decision.js';
-import { aliasKey, changesTheItem, evidenceFor, isRetired, unreadWords, withoutQuantity } from './match-inputs.js';
+import { aliasKey, changesTheItem } from './match-inputs.js';
 
 const pack = loadDefaultPack('fasteners');
 const synthetic = syntheticCatalogCsv()

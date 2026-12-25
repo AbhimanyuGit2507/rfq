@@ -1,6 +1,5 @@
-import { compareAttributes, LoadedVerticalPack } from '@cd/vertical-packs';
+import { compareAttributes, type LoadedVerticalPack, sayValue } from '@cd/vertical-packs';
 
-const words = (v: string) => v.replaceAll('_', ' ');
 
 /**
  * Whether one item can stand in for another. Anything that decides if it fits (size, thread,
@@ -27,10 +26,10 @@ export function substituteDifferences(
   for (const e of evidence) {
     if (e.state === 'match') continue;
     if (fit.has(e.attribute)) return null;
-    const name = words(e.attribute);
+    const name = sayValue(e.attribute);
     if (e.state === 'missing_on_item') differences.push(`${name} not listed`);
-    else if (e.state === 'not_stated') differences.push(`adds ${name} ${words(e.item!)}`);
-    else differences.push(`${name} ${words(e.item!)} instead of ${words(e.requested!)}`);
+    else if (e.state === 'not_stated') differences.push(`adds ${name} ${sayValue(e.item!)}`);
+    else differences.push(`${name} ${sayValue(e.item!)} instead of ${sayValue(e.requested!)}`);
   }
   return differences;
 }

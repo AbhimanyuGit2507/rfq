@@ -14,7 +14,7 @@ import {
 } from '@cd/contracts';
 import { classifySubmission } from '@cd/pricing';
 import { Prisma, QuoteLine, Rfq } from '@prisma/client';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { evidenceFor, loadDefaultPack, withoutQuantity } from '@cd/vertical-packs';
 import { Decimal } from 'decimal.js';
 import { rememberSentQuote } from '../pricing/price-memory.js';
 import { AppError } from '../../common/errors.js';
@@ -25,7 +25,6 @@ import { FollowupsService, QUOTE_REVISED } from '../followups/followups.service.
 import { retireAcceptanceOrders } from '../orders/acceptance.js';
 import { LlmService } from '../llm/llm.service.js';
 import { DraftClarificationOutput } from '../llm/llm.types.js';
-import { evidenceFor, withoutQuantity } from '../matching/match-inputs.js';
 import { MatchingService } from '../matching/matching.service.js';
 import { QuotePricingService, RecomputeLineInput } from '../pricing/quote-pricing.service.js';
 import { StorageService } from '../storage/storage.service.js';

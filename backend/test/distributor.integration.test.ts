@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import { asEmail, dummyDistributor } from '@cd/eval';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { CatalogService } from '../src/modules/catalog/catalog.service.js';
 import { LlmService } from '../src/modules/llm/llm.service.js';
-import { type Stack, startStack } from './harness.js';
+import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
+import { TENANT, type Stack, startStack } from './harness.js';
 
 /**
  * The matching half of odoo-distributor.integration.test.ts, which needs no ERP and so runs every time.
@@ -62,6 +64,28 @@ it.skipIf(provider)('finds the right one of 5,000 items, or asks', async () => {
   // Of 292 lines that name one item. The rest leave out the class of a stainless screw, or share only a number or "cap".
   expect(asked.length, asked.join('\n')).toBeLessThanOrEqual(7);
 }, 200_000);
+
+it.skipIf(provider)('finds the same items however the database happens to store them', async () => {
+  const texts = d.requests.flatMap((r) => r.lines.map((l) => l.text)).slice(0, 120);
+  const tenant = TENANT;
+  const search = () =>
+    stack.get<TenancyService>(TenancyService).withTenant(
+      tenant,
+      async (tx) => {
+        const found: string[] = [];
+        for (const cleanedQuery of texts) {
+          const { candidates } = await stack.get<CatalogService>(CatalogService).tieredRetrievalInTx(tx, { tenantId: tenant, cleanedQuery, extractedAttrs: {}, limit: 25 });
+          found.push(`${cleanedQuery}: ${candidates.map((c) => c.sku).join(' ')}`);
+        }
+        return found;
+      },
+      { timeoutMs: 60_000 },
+    );
+  const before = await search();
+  // An update stores the row again at another place, as every import does.
+  await stack.get<TenancyService>(TenancyService).withTenant(tenant, (tx) => tx.$executeRaw`UPDATE catalog_items SET updated_at = now() WHERE abs(hashtext(sku)) % 2 = 0`);
+  expect(await search()).toEqual(before);
+}, 150_000);
 
 it.runIf(provider)('reads every line of an email the way people write them', async () => {
   const count = { lines: 0, right: 0, openRightly: 0, asked: 0 };

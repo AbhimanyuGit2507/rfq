@@ -1,3 +1,5 @@
+import { sayValue } from '@cd/vertical-packs/rules';
+
 /** Stored codes, said the way a person would say them. */
 const plain = (code: string) => {
   const s = code.replaceAll('_', ' ').replaceAll('.', ' ').toLowerCase();
@@ -69,7 +71,7 @@ export const activityName = lookup({
 export const meterName = lookup({ document_units: 'Documents read', lines: 'Lines quoted' });
 
 export const specText = (key: string, value: unknown) => {
-  const [name, text] = [key, String(value)].map((t) => t.replaceAll('_', ' '));
+  const [name, text] = [key, String(value)].map(sayValue);
   // "grade 8" already says what it is.
   return text!.startsWith(`${name} `) ? text! : `${name} ${text}`;
 };

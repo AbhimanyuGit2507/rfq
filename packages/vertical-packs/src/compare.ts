@@ -1,4 +1,4 @@
-import type { VerticalPackSpec } from './index.js';
+import type { VerticalPackSpec } from './schema.js';
 
 /**
  * How one attribute of a catalog item stands against what the buyer wrote.
@@ -20,6 +20,10 @@ export interface AttributeEvidence {
   item: string | null;
   reliability: 'high' | 'medium' | 'low';
 }
+
+/** A stored value the way it is written on a drawing: class 12.9, A2-70, lock nut. */
+export const sayValue = (v: string | null): string =>
+  (v ?? '').replace(/^class_(\d+)_(\d+)$/, 'class $1.$2').replace(/^(a\d)_(\d+)$/, '$1-$2').replaceAll('_', ' ');
 
 /** An 8 in tee and an 8 x 6 in tee may be the same one: the first says less. */
 const startsWithSizes = (all: string, some: string) => all.startsWith(`${some} x `);

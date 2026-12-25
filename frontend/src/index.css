@@ -210,3 +210,53 @@ dialog::backdrop {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* The public pages: larger type and more room than the app, from the same colours and typeface. */
+@layer components {
+  .site {
+    @apply mx-auto w-full max-w-[80rem] px-5 sm:px-8;
+  }
+  .site-h1 {
+    font-size: clamp(2.25rem, 1.4rem + 3.4vw, 4rem);
+    font-weight: 650;
+    font-stretch: 112%;
+    line-height: 1.06;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .site-h2 {
+    font-size: clamp(1.75rem, 1.35rem + 1.5vw, 2.625rem);
+    font-weight: 650;
+    font-stretch: 108%;
+    line-height: 1.12;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+  }
+  .site-steps {
+    @apply grid gap-8;
+  }
+  .site-btn {
+    @apply inline-flex min-h-11 items-center justify-center rounded-lg px-5 text-base font-semibold transition-colors disabled:opacity-60;
+  }
+  .site-btn.hidden {
+    display: none;
+  }
+  .site-btn-blue {
+    @apply bg-blue-600 text-white hover:bg-blue-700;
+  }
+  .site-btn-white {
+    @apply bg-white text-blue-900 hover:bg-blue-100;
+  }
+
+  /* Drawn once, the way a line is scribed. */
+  .scribe {
+    stroke-dasharray: 1;
+    animation: scribe 900ms ease-out both;
+  }
+}
+
+@keyframes scribe {
+  from {
+    stroke-dashoffset: 1;
+  }
+}

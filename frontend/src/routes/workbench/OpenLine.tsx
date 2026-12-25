@@ -2,7 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { HexMark } from '../../components/HexMark';
 import { EditableCell } from './EditableCell';
 import { formatQty } from '../../lib/format';
-import { differences, openQuestion, type QuoteIssue, type QuoteLine } from './types';
+import { openQuestion } from '../../lib/open-question';
+import { differences, type QuoteIssue, type QuoteLine } from './types';
 
 export interface LineActions {
   pick: (lineId: string, catalogItemId: string) => void;

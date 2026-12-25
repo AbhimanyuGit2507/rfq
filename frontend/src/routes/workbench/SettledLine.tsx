@@ -1,10 +1,11 @@
 import React, { useEffect, useRef } from 'react';
+import { sayValue } from '@cd/vertical-packs/rules';
 import { HexMark } from '../../components/HexMark';
 import { formatMoney, formatPct, formatQty, formatUnitPrice } from '../../lib/format';
 import { EditableCell } from './EditableCell';
 import { PriceHint, type PriceMemory } from './PriceHint';
 import type { LineActions } from './OpenLine';
-import { EVIDENCE_WORD, lineState, priceSource, type QuoteIssue, type QuoteLine, words } from './types';
+import { EVIDENCE_WORD, lineState, priceSource, type QuoteIssue, type QuoteLine } from './types';
 
 export const SETTLED_COLUMNS = 'grid-cols-[1.25rem_minmax(0,1fr)_auto] sm:grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_6rem_6rem_4.5rem]';
 
@@ -113,9 +114,9 @@ export function SettledLine({
                 <tbody>
                   {line.match_evidence!.map((e) => (
                     <tr key={e.attribute} className="border-t border-slate-100">
-                      <td className="py-1 pr-3 text-slate-500">{words(e.attribute)}</td>
-                      <td className="py-1 pr-3">{words(e.requested) || '—'}</td>
-                      <td className="py-1 pr-3">{words(e.item) || '—'}</td>
+                      <td className="py-1 pr-3 text-slate-500">{sayValue(e.attribute)}</td>
+                      <td className="py-1 pr-3">{sayValue(e.requested) || '—'}</td>
+                      <td className="py-1 pr-3">{sayValue(e.item) || '—'}</td>
                       <td
                         className={`py-1 text-right ${
                           e.state === 'match' ? 'text-emerald-700' : e.state === 'conflict' ? 'font-semibold text-red-700' : 'text-slate-500'

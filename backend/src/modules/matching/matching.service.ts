@@ -4,7 +4,22 @@ import { Queue } from 'bullmq';
 import { logJson } from '../../common/logger.js';
 import { Evidence, MatchCandidate, MatchResult } from '@cd/contracts';
 import type { RfqLine } from '@prisma/client';
-import { loadDefaultPack, LoadedVerticalPack } from '@cd/vertical-packs';
+import {
+  decideFromSearch,
+  decideKnown,
+  type Decision,
+  type DecisionCandidate,
+  describeEvidence,
+  evidenceFor,
+  hasConflict,
+  isRetired,
+  loadDefaultPack,
+  type LoadedVerticalPack,
+  offerRemembered,
+  openQuestions,
+  unreadWords,
+  withoutQuantity,
+} from '@cd/vertical-packs';
 import { CatalogSearchRow, CatalogService } from '../catalog/catalog.service.js';
 import { normId } from '../catalog/normalise.js';
 import { RerankOutput } from '../llm/llm.types.js';
@@ -14,9 +29,8 @@ import { AtMost } from '../../common/turns.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
-import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, offerRemembered, openQuestions } from './decision.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, evidenceFor, isOfAnother, isRetired, itemWithSameWording, unreadWords, typedNumbers, withMaker, withoutQuantity } from './match-inputs.js';
+import { aliasKey, changesTheItem, isOfAnother, itemWithSameWording, typedNumbers, withMaker } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {

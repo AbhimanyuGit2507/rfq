@@ -54,7 +54,7 @@ const basic = (password: string) => `Basic ${Buffer.from(`inbound:${password}`).
 
 beforeAll(async () => {
   const port = await fakeSmtp();
-  s = await startStack({ SMTP_URL: `smtp://127.0.0.1:${port}?ignoreTLS=true`, MAIL_FROM: 'Counterdesk <hello@counterdesk.test>' });
+  s = await startStack({ SMTP_URL: `smtp://127.0.0.1:${port}?ignoreTLS=true`, MAIL_FROM: 'Counterdesk <hello@counterdesk.test>', PILOT_REQUESTS_TO: 'pilots@counterdesk.test' });
 });
 afterAll(async () => {
   await s?.close();
@@ -144,5 +144,32 @@ describe('people', () => {
     expect((await http().post('/v1/auth/login').send({ email: 'rae@acme.test', password: 'A-longer-one-2' }).expect(200)).body.mfaRequired).toBe(false);
     const logged = await s.get(TenancyService).withTenant(login.body.user.tenantId, (tx) => tx.auditEvent.count({ where: { action: 'user.two_step_reset' } }));
     expect(logged).toBe(1);
+  });
+});
+
+describe('a pilot request from the website', () => {
+  const asked = { name: 'Dana Ruiz', email: 'dana@harbor.test', company: 'Harbor <b>Marine</b>', erp: 'QuickBooks Desktop', note: 'Fasteners.\nMostly by email.', website: '' };
+  const ask = (body: object) => http().post('/v1/pilot-requests').send(body);
+
+  it('reaches us by email, and an answer goes to the person who asked', async () => {
+    expect((await http().get('/v1/pilot-requests').expect(200)).body).toEqual({ open: true });
+    await ask(asked).expect(204);
+    const mail = await mailTo('pilots@counterdesk.test');
+    expect(mail).toMatch(/^Reply-To: dana@harbor\.test/m);
+    expect(mail).toContain('QuickBooks Desktop');
+    expect(mail).toContain('Mostly by email.');
+    expect(mail).not.toContain('<b>Marine</b></p>');
+  });
+
+  it('is refused with a reason when it is not complete, and dropped when a program filled it in', async () => {
+    expect((await ask({ ...asked, email: 'dana' }).expect(400)).body.error.message).toBe('Check the email address: we answer there.');
+    expect((await ask({ ...asked, name: ' ' }).expect(400)).body.error.message).toBe('Fill in your name.');
+    await ask({ ...asked, email: 'dana@harbor.test\r\nBcc: all@example.test' }).expect(400);
+    const sent = vi.spyOn(s.get(SystemMailService), 'send');
+    await ask({ ...asked, website: 'https://spam.test' }).expect(204);
+    expect(sent).not.toHaveBeenCalled();
+    sent.mockResolvedValueOnce(false);
+    await ask(asked).expect(503);
+    sent.mockRestore();
   });
 });

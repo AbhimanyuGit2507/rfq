@@ -3,6 +3,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HexMark } from './components/HexMark';
 import { AppShell } from './components/AppShell';
+import { PublicNotice } from './components/PublicPage';
 import { ToastProvider } from './components/ui';
 import { AuthProvider, useAuth } from './lib/auth';
 import { InboxPage } from './routes/InboxPage';
@@ -58,16 +59,34 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function NotFound() {
+/** An unknown address: with the menu for people who are signed in, and with the way home for everybody else. */
+function UnknownAddress() {
+  const { session, loading } = useAuth();
+  if (loading) return null;
+  const title = 'There is no page at this address';
+  const text = 'The link may be old, or cut off when it was copied.';
+  if (!session)
+    return (
+      <PublicNotice title={title} text={text}>
+        <a href="/" className="btn btn-primary mt-6">
+          Go to the home page
+        </a>
+        <Link to="/login" className="btn ml-2 mt-6">
+          Sign in
+        </Link>
+      </PublicNotice>
+    );
   return (
-    <div className="mx-auto flex max-w-md flex-col items-center px-6 py-24 text-center">
-      <HexMark state="open" label="Nothing here" className="h-14 w-14" />
-      <h1 className="mt-6 text-xl font-semibold">There is no page at this address</h1>
-      <p className="mt-2 text-slate-600">The link may be old, or cut off when it was copied.</p>
-      <Link to="/today" className="btn btn-primary mt-4">
-        Go to Today
-      </Link>
-    </div>
+    <AppShell>
+      <div className="mx-auto flex max-w-md flex-col items-center px-6 py-24 text-center">
+        <HexMark state="open" label="Nothing here" className="h-14 w-14" />
+        <h1 className="mt-6 text-xl font-semibold">{title}</h1>
+        <p className="mt-2 text-slate-600">{text}</p>
+        <Link to="/today" className="btn btn-primary mt-4">
+          Go to Today
+        </Link>
+      </div>
+    </AppShell>
   );
 }
 
@@ -111,8 +130,8 @@ export function App() {
                 <Route path="onboarding" element={<OnboardingPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="admin" element={<AdminPage />} />
-                <Route path="*" element={<NotFound />} />
               </Route>
+              <Route path="*" element={<UnknownAddress />} />
             </Routes>
             </Suspense>
           </AuthProvider>

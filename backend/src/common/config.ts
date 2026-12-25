@@ -101,6 +101,8 @@ const BaseEnvSchema = z.object({
   /** The mail account Counterdesk itself writes from: invitations and password links. Empty = links are shown to the admin. */
   SMTP_URL: z.string().optional().default(''),
   MAIL_FROM: z.string().optional().default(''),
+  /** Where the pilot form on the public site sends to. Empty = the site says that pilots are not open. */
+  PILOT_REQUESTS_TO: z.string().optional().default(''),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(''),
   INTUIT_WEBHOOK_VERIFIER_TOKEN: z.string().optional().default(''),
   META_VERIFY_TOKEN: z.string().optional().default(''),
@@ -139,6 +141,8 @@ export const EnvSchema = BaseEnvSchema.superRefine((env, ctx) => {
   }
 
   if (env.SMTP_URL && !env.MAIL_FROM) fail('MAIL_FROM', 'required when SMTP_URL is set, for example: Counterdesk <hello@your-domain>');
+
+  if (env.PILOT_REQUESTS_TO && !env.SMTP_URL) fail('PILOT_REQUESTS_TO', 'needs SMTP_URL, because pilot requests go out by email');
 
   if (env.LLM_PRIMARY_PROVIDER === 'mock') {
     if (env.NODE_ENV === 'production') {

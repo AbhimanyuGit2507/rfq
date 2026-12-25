@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
-import { Logo } from '../components/HexMark';
+import { Brand } from '../components/PublicPage';
 
 const MIN_LENGTH = 10;
 
@@ -16,7 +16,7 @@ export function SetPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const { data: link, error: linkError } = useQuery({
+  const { data: link, error: linkError, refetch, isFetching } = useQuery({
     queryKey: ['password-link', token],
     queryFn: () =>
       apiFetch<{ email: string; workspace: string }>('/v1/auth/password-link/check', {
@@ -53,10 +53,7 @@ export function SetPasswordPage() {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-white px-6 py-12">
       <main className="w-full max-w-sm">
-        <div className="mb-10 flex items-center gap-2.5">
-          <Logo className="h-9 w-9" />
-          <span className="wide text-lg font-semibold">Counterdesk</span>
-        </div>
+        <Brand />
 
         {linkError ? (
           <>
@@ -64,15 +61,21 @@ export function SetPasswordPage() {
             <p className="mt-2 text-sm text-slate-600">
               {dead
                 ? 'It has expired, was already used, or was replaced by a newer one. Ask your administrator for a new link.'
-                : 'Check your connection, then load this page again.'}
+                : 'Check your connection, then try again.'}
             </p>
-            <Link to="/login" className="btn mt-6">
-              Go to sign in
-            </Link>
+            {dead ? (
+              <Link to="/login" className="btn mt-6">
+                Go to sign in
+              </Link>
+            ) : (
+              <button type="button" className="btn btn-primary mt-6" disabled={isFetching} onClick={() => void refetch()}>
+                Try again
+              </button>
+            )}
           </>
         ) : link ? (
           <>
-            <h1 className="text-xl font-semibold">Choose your password</h1>
+            <h1 className="text-2xl font-semibold">Choose your password</h1>
             <p className="mt-1 text-sm text-slate-600">
               For {link.email} at {link.workspace}.
             </p>

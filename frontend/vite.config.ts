@@ -1,9 +1,37 @@
-import { defineConfig } from 'vite';
+import { VerticalPackSchema } from '@cd/vertical-packs';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import yaml from 'yaml';
+
+/** Rule packs are checked while building, so the browser gets plain data and needs no parser. */
+const rulePacks: Plugin = {
+  name: 'rule-packs',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.endsWith('.yaml')) return null;
+    return { code: `export default ${JSON.stringify(VerticalPackSchema.parse(yaml.parse(code)))}`, map: null };
+  },
+};
+
+/** The same addresses as in infra/Caddyfile: a page of the public site, or else the app. */
+const addresses: Plugin = {
+  name: 'addresses',
+  configureServer(server) {
+    server.middlewares.use((req, _res, next) => {
+      const path = (req.url ?? '/').split('?')[0]!;
+      if (/^\/(security|privacy)$/.test(path)) req.url = `${path}.html`;
+      else if (path !== '/' && !/\.|^\/(@|v1|socket\.io|src|node_modules)/.test(path)) req.url = '/app.html';
+      next();
+    });
+  },
+};
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [rulePacks, addresses, react(), tailwindcss()],
+  build: {
+    rollupOptions: { input: ['index.html', 'security.html', 'privacy.html', 'app.html'] },
+  },
   server: {
     port: 5173,
     proxy: {
@@ -12,4 +40,3 @@ export default defineConfig({
     },
   },
 });
-

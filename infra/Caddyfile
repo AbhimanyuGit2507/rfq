@@ -21,9 +21,17 @@
 		file_server
 	}
 
+	# Photos of the public site. Their names do not change with their content.
+	handle /site/* {
+		root * /srv
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+
+	# The public pages are files: / is index.html and /security is security.html. Every other address is the app.
 	handle {
 		root * /srv
-		try_files {path} /index.html
+		try_files {path} {path}/index.html {path}.html /app.html
 		header {
 			Cache-Control "no-cache"
 			# Uploads and the preview of a buyer's PDF go straight to storage.

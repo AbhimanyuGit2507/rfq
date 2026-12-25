@@ -70,7 +70,7 @@ export class WeeklyService {
         ...(week.medianTimeToDraftMins > 0 ? [`A draft was usually ready in ${week.medianTimeToDraftMins} minutes`] : []),
         `Waiting now: ${count(r.waiting, 'quote', 'quotes')} to finish, ${count(r.followups, 'follow-up', 'follow-ups')} to send.`,
       ],
-      button: { label: 'Open Counterdesk', url: getConfig().WEB_BASE_URL },
+      button: { label: 'Open Counterdesk', url: `${getConfig().WEB_BASE_URL.replace(/\/$/, '')}/today` },
       after: 'An admin can turn this email off in Settings.',
     });
   }
