@@ -1,9 +1,15 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job } from 'bullmq';
+import { DelayedError, Job } from 'bullmq';
 import { logJson } from '../../common/logger.js';
+import { isErpBusy } from '../erp/erp.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { AT_ONCE } from '../understanding/turns.js';
 import { QuotationsService } from './quotations.service.js';
+
+/** While the ERP is busy, say with an update of its item list, a draft steps aside for others and comes back. */
+const COME_BACK_MS = 3_000;
+/** After this long it is drafted at saved prices, with a warning. */
+const GIVE_UP_MS = 10 * 60_000;
 
 @Processor(QUEUES.PRICE, { concurrency: AT_ONCE.QUICK })
 export class PriceProcessor extends WorkerHost {
@@ -11,18 +17,26 @@ export class PriceProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<{ tenantId: string; entityId: string; requestId: string }>): Promise<unknown> {
+  async process(job: Job<{ tenantId: string; entityId: string; requestId: string }>, token?: string): Promise<unknown> {
     logJson('info', 'Processing price.draft', {
       requestId: job.data.requestId,
       tenantId: job.data.tenantId,
       jobId: job.id,
       stage: 'price.draft',
     });
-    return this.quotations.runPriceDraft({
-      tenantId: job.data.tenantId,
-      rfqId: job.data.entityId,
-      requestId: job.data.requestId,
-    });
+    const orBusy = Date.now() - job.timestamp < GIVE_UP_MS;
+    try {
+      return await this.quotations.runPriceDraft({
+        tenantId: job.data.tenantId,
+        rfqId: job.data.entityId,
+        requestId: job.data.requestId,
+        orBusy,
+      });
+    } catch (err) {
+      if (!orBusy || !isErpBusy(err)) throw err;
+      await job.moveToDelayed(Date.now() + COME_BACK_MS, token);
+      throw new DelayedError();
+    }
   }
 }
 

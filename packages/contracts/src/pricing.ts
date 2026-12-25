@@ -45,6 +45,8 @@ export type LiveItem = z.infer<typeof LiveItemSchema>;
 export const LiveCommercialSnapshotSchema = z.object({
   at: z.string(),
   live: z.boolean(),
+  /** An ERP is connected but gave no answer, so the customer's own prices may be missing. */
+  unchecked: z.boolean().optional(),
   items: z.record(z.string(), LiveItemSchema),
   customer: z
     .object({

@@ -142,7 +142,7 @@ export function TodayPage() {
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">
                       {o.header?.source === 'buyer_acceptance'
-                        ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}`
+                        ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}${o.buyer_po_number ? `, PO ${o.buyer_po_number}` : ''}`
                         : o.buyer_po_number
                           ? `Order ${o.buyer_po_number}`
                           : 'Order without a PO number'}

@@ -18,6 +18,8 @@ const RespondSchema = z
   .object({
     action: z.enum(['accept', 'comment']),
     buyerName: z.string().trim().min(1).max(200).optional(),
+    /** What QuickBooks has room for. */
+    poNumber: z.string().trim().max(25, 'A PO number can be 25 characters at most').optional(),
     note: z.string().trim().max(2000).optional(),
   })
   .refine((b) => b.action !== 'accept' || b.buyerName, {
@@ -228,6 +230,7 @@ export class BuyerLinksController {
     const route = routes[0];
     if (!route) throw new AppError('NOT_FOUND', 'Buyer quote link invalid or expired', HttpStatus.NOT_FOUND);
 
+    const note = [body.poNumber && `PO ${body.poNumber}`, body.note].filter(Boolean).join('\n') || null;
     const result = await this.tenancy.withTenant(route.tenant_id, async (tx) => {
       const link = await tx.buyerQuoteLink.findUnique({ where: { id: route.link_id } });
       if (!link) throw new AppError('NOT_FOUND', 'Link not found', HttpStatus.NOT_FOUND);
@@ -283,7 +286,7 @@ export class BuyerLinksController {
         data: {
           status: nextStatus,
           buyer_name: body.buyerName ?? null,
-          buyer_note: body.note ?? null,
+          buyer_note: note,
           responded_at: new Date(),
         },
       });
@@ -295,13 +298,13 @@ export class BuyerLinksController {
           version: link.version,
           action: body.action,
           buyer_name: body.buyerName ?? null,
-          note: body.note ?? null,
+          note,
         },
       });
       if (body.action === 'accept') {
         await tx.quotation.update({ where: { id: link.quotation_id }, data: { outcome: 'won' } });
         await this.followups.cancelAllForQuotation(tx, link.quotation_id, 'buyer_accepted_link');
-        await createAcceptanceOrder(tx, route.tenant_id, link.quotation_id, link.version, body.buyerName ?? null);
+        await createAcceptanceOrder(tx, route.tenant_id, link.quotation_id, link.version, { buyerName: body.buyerName ?? null, poNumber: body.poNumber || null });
       } else {
         // No "just following up" while a question is waiting for an answer.
         await this.followups.cancelAllForQuotation(tx, link.quotation_id, BUYER_REPLIED);
@@ -317,7 +320,7 @@ export class BuyerLinksController {
             quotationId: link.quotation_id,
             quoteNumber: q.quote_number,
             buyerName: body.buyerName ?? null,
-            note: body.note?.slice(0, 280) ?? null,
+            note: note?.slice(0, 280) ?? null,
           },
         },
       });

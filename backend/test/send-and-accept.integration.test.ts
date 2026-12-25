@@ -97,13 +97,18 @@ describe('sending from a rep’s own mailbox', () => {
 
     const token = text(google.sent[0]!).match(/\/q\/([a-f0-9]+)/)![1]!;
     await request(stack.app.getHttpServer()).get(`/v1/buyer-links/${token}`).expect(200);
-    await request(stack.app.getHttpServer()).post(`/v1/buyer-links/${token}/respond`).send({ action: 'accept', buyerName: 'Pat' }).expect(201);
+    const accept = (poNumber: string) => request(stack.app.getHttpServer()).post(`/v1/buyer-links/${token}/respond`).send({ action: 'accept', buyerName: 'Pat', poNumber });
+    // QuickBooks takes 25 characters, so a longer one would only fail later, when nobody can ask the buyer.
+    await accept('P'.repeat(26)).expect(400);
+    await accept(' 4500-1182 ').expect(201);
   });
 
   it('leaves an order to check when the buyer accepts', async () => {
     const orders = await stack.api('get', '/v1/orders').expect(200);
     expect(orders.body.items).toHaveLength(1);
-    expect(orders.body.items[0]).toMatchObject({ quote_id: quoteId, status: 'pending_review', header: { source: 'buyer_acceptance', acceptedBy: 'Pat' } });
+    expect(orders.body.items[0]).toMatchObject({ quote_id: quoteId, status: 'pending_review', buyer_po_number: '4500-1182', header: { source: 'buyer_acceptance', acceptedBy: 'Pat', buyerReference: '4500-1182' } });
+    const { items: answers } = (await stack.api('get', `/v1/quotes/${quoteId}/buyer-responses`).expect(200)).body;
+    expect(answers[0]).toMatchObject({ action: 'accept', note: 'PO 4500-1182' });
     expect(orders.body.items[0].lines).toHaveLength(1);
     expect(Number(orders.body.items[0].lines[0].unit_price)).toBe(0.71);
     await stack.api('post', `/v1/orders/${orders.body.items[0].id}/approve`).expect(201);

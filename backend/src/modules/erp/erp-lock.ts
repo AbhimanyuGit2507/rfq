@@ -33,3 +33,23 @@ export async function withRenewedLock<T>(
     await client.eval(RELEASE, 1, key, token).catch(() => undefined);
   }
 }
+
+const STEP_MS = 250;
+
+/** Runs `fn` under the first of `keys` that is free, waiting up to `waitMs` for one. */
+export async function withAnyLock<T>(
+  client: Pick<Redis, 'set' | 'eval'>,
+  keys: readonly string[],
+  ttlMs: number,
+  waitMs: number,
+  fn: (lock: ErpLock) => Promise<T>,
+): Promise<{ busy: true } | { busy: false; value: T }> {
+  for (let waited = 0; ; waited += STEP_MS) {
+    for (const key of keys) {
+      const res = await withRenewedLock(client, key, ttlMs, fn);
+      if (!res.busy) return res;
+    }
+    if (waited >= waitMs) return { busy: true };
+    await new Promise((r) => setTimeout(r, STEP_MS));
+  }
+}

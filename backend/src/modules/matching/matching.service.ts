@@ -16,7 +16,7 @@ import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { decideFromSearch, decideKnown, Decision, DecisionCandidate, describeEvidence, hasConflict, offerRemembered, openQuestions } from './decision.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, evidenceFor, itemWithSameWording, unreadWords, withMaker, withoutQuantity } from './match-inputs.js';
+import { aliasKey, changesTheItem, evidenceFor, isOfAnother, isRetired, itemWithSameWording, unreadWords, typedNumbers, withMaker, withoutQuantity } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
@@ -45,6 +45,7 @@ function toCandidate(
     ...(tier !== undefined ? { tier } : {}),
     sku: item.sku,
     name: item.name,
+    ...(isRetired(item) ? { retired: true } : {}),
     evidence,
     conflicts: evidence
       .filter((e) => e.state === 'conflict')
@@ -169,6 +170,28 @@ export class MatchingService {
     }
   }
 
+  /** For each line the one part number in it that the catalog or the customer's own list has. Asked for all lines at once. */
+  private async typedPartNumbers(tx: TenantTx, lines: string[][], customerId: string | null, memoryOn: boolean): Promise<Array<string | null>> {
+    const typed = [...new Set(lines.flat())];
+    if (typed.length === 0) return lines.map(() => null);
+    const norms = [...new Set(typed.map(normId))];
+    const own = customerId
+      ? await tx.customerPartNumber.findMany({
+          where: { customer_id: customerId, part_number_norm: { in: norms }, ...(memoryOn ? {} : { source: 'LIST' }) },
+          select: { part_number_norm: true },
+        })
+      : [];
+    const items = await tx.catalogItem.findMany({
+      where: { is_active: true, OR: [{ sku_norm: { in: norms } }, { mpn_norm: { in: norms } }, { upc: { in: typed } }] },
+      select: { sku_norm: true, mpn_norm: true, upc: true },
+    });
+    const known = new Set([...items.flatMap((i) => [i.sku_norm, i.mpn_norm, i.upc]), ...own.map((o) => o.part_number_norm)]);
+    return lines.map((numbers) => {
+      const found = numbers.filter((t) => known.has(normId(t)) || known.has(t));
+      return new Set(found.map(normId)).size === 1 ? found[0]! : null;
+    });
+  }
+
   /** What each line of a request would match, without saving anything. */
   async proposeMatches(params: {
     tenantId: string;
@@ -217,7 +240,11 @@ export class MatchingService {
     const memory = await this.memoryOf(params.tenantId, rfq.customer_id);
 
     const findItems = async (tx: TenantTx, from: number) => {
-      for (const [k, line] of rfq.lines.slice(from, from + SEARCH_LINES).entries()) {
+      const asRead = rfq.lines.slice(from, from + SEARCH_LINES);
+      const isMarked = asRead.map((l) => !!l.part_number_raw?.trim() && !isOfAnother(l.part_number_raw.trim(), l.raw_text));
+      const typed = await this.typedPartNumbers(tx, asRead.map((l, k) => (isMarked[k] ? [] : typedNumbers(l, pack))), rfq.customer_id, memory.on);
+      for (const [k, read] of asRead.entries()) {
+        const line = isMarked[k] ? read : { ...read, part_number_raw: typed[k]! };
         const entry = pending[from + k]!;
         const attrs = entry.attrs;
         const unread = unreadWords(line, pack);
@@ -247,7 +274,8 @@ export class MatchingService {
             });
             items.push(...byMaker.filter((i) => withMaker.names(pnRaw, i)).slice(0, 5));
           }
-          exact.push(...items.map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
+          const live = items.filter((i) => !isRetired(i));
+          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
           const changes = exact.length === 1 ? changesTheItem(exact[0]!.evidence, pack) : [];
           if (changes.length > 0) {
             entry.decided = {
@@ -339,8 +367,10 @@ export class MatchingService {
         // A part number we do not know may be for something else, whatever the words say.
         const named = itemWithSameWording(line, candidates);
         entry.sameWording = entry.unknownPartNumber ? null : named;
+        const wordsProveNothing = entry.unknownPartNumber !== null;
         entry.candidates = candidates
           .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
+          .map((c) => (wordsProveNothing ? { ...c, evidence: c.evidence.filter((e) => e.attribute !== 'wording' || e.state !== 'match') } : c))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
 
         // Nearly the wording this customer confirmed before. Two items for it settle nothing.

@@ -553,7 +553,8 @@ export class OrdersService {
     const order = await tx.inboundOrder.findUnique({ where: { id: orderId }, include: { differences: true } });
     if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
     if (order.status !== 'approved' && !(toRead && order.status === 'written')) {
-      throw new AppError('INVALID_TRANSITION', 'Approve the order first', HttpStatus.CONFLICT);
+      const why = order.status === 'written' ? 'This order is already in the ERP' : 'Approve the order first';
+      throw new AppError('INVALID_TRANSITION', why, HttpStatus.CONFLICT);
     }
     const { quote, lines, uomSynonyms } = await this.loadOrder(tx, order);
     if (!order.quote_id || !quote) {

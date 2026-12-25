@@ -125,7 +125,7 @@ export function OrderReviewPage() {
       <PageHeader
         title={
           data.header.source === 'buyer_acceptance'
-            ? `Accepted online${data.header.acceptedBy ? ` by ${data.header.acceptedBy}` : ''}`
+            ? `Accepted online${data.header.acceptedBy ? ` by ${data.header.acceptedBy}` : ''}${data.buyer_po_number ? `, PO ${data.buyer_po_number}` : ''}`
             : `Purchase order ${data.buyer_po_number ?? 'without a number'}`
         }
         subtitle={data.customer?.name}

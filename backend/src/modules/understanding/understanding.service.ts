@@ -494,6 +494,7 @@ export class UnderstandingService {
     let lineNoCounter = 1;
 
     const addModelLine = (l: ExtractLinesOutput['lines'][number], source: ExtractedLine['source']) => {
+      const text = withoutQuantity({ raw_text: l.rawText, qty: l.qty, uom_raw: l.uomRaw }, pack);
       extractedLines.push({
         lineNo: lineNoCounter++,
         rawText: l.rawText,
@@ -501,7 +502,7 @@ export class UnderstandingService {
         uomRaw: l.uomRaw,
         partNumberRaw: l.partNumberRaw,
         descriptionRaw: l.descriptionRaw,
-        attributes: mergeAttributes(pack, pack.extract(withoutQuantity({ raw_text: l.rawText, qty: l.qty, uom_raw: l.uomRaw }, pack)), l.attributes),
+        attributes: mergeAttributes(pack, pack.extract(text), l.attributes, text, l.partNumberRaw),
         source,
       });
     };

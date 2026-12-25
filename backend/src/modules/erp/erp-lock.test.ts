@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { withRenewedLock } from './erp-lock.js';
+import { withAnyLock, withRenewedLock } from './erp-lock.js';
 
 /** The two scripts and SET NX PX, on a clock vitest controls. */
 function fakeRedis() {
@@ -52,5 +52,33 @@ describe('withRenewedLock', () => {
     });
     expect(res).toEqual({ busy: false, value: false });
     expect(r.live('k')?.value).toBe('someone-else');
+  });
+});
+
+describe('withAnyLock', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const work = (log: string[], name: string) => async () => {
+    log.push(name);
+    await new Promise((res) => setTimeout(res, 10_000));
+    return name;
+  };
+
+  it('lets as many run at once as there are keys, and the rest wait their turn', async () => {
+    const r = fakeRedis();
+    const log: string[] = [];
+    const all = Promise.all(['a', 'b', 'c'].map((n) => withAnyLock(r.client, ['k', 'k:2'], 60_000, 60_000, work(log, n))));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log).toEqual(['a', 'b']);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await all).toEqual(['a', 'b', 'c'].map((value) => ({ busy: false, value })));
+  });
+
+  it('gives up after the time it was given', async () => {
+    const r = fakeRedis();
+    r.steal('k');
+    const res = withAnyLock(r.client, ['k'], 60_000, 5_000, async () => 'x');
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await res).toEqual({ busy: true });
   });
 });

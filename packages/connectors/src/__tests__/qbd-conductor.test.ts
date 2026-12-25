@@ -107,6 +107,16 @@ afterEach(() => {
 });
 
 describe('Conductor request format', () => {
+  it('asks for every unit set at once, because that list has no pages', async () => {
+    const answer = company();
+    stub(async (url, init) => {
+      const sets = [...Array.from({ length: 200 }, (_, i) => ({ ...boltSet, id: `S${i}`, name: `Set ${i}` })), boltSet];
+      if (!url.pathname.endsWith('/unit-of-measure-sets')) return answer(url, init);
+      return { body: { objectType: 'list', url: '/v1/quickbooks-desktop/unit-of-measure-sets', data: sets.slice(0, Number(url.searchParams.get('limit') ?? sets.length)) } };
+    });
+    for await (const { items } of new QbdConductorConnector().syncCatalog(ctx, null)) expect(items.find((i) => i.erpItemId === 'I-BOLT')?.uomConversions).toHaveLength(3);
+  });
+
   it('uses the documented base URL and sends the end user in a header, with a time limit on both sides', async () => {
     stub(() => ({ body: { status: 'ok', duration: 12 } }));
     const h = await new QbdConductorConnector().health(ctx);

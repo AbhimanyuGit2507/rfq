@@ -1,5 +1,5 @@
 import type { DocType, DraftErpDocument, ItemPricingData } from '@cd/contracts';
-import { convertUnits, dec, getUomFactor, roundHalfUp } from '@cd/pricing';
+import { convertUnits, dec, getUomFactor, requestedUnit, roundHalfUp } from '@cd/pricing';
 
 /** ERP items that carry what the catalog has no item for. Set per connection by an admin. */
 export interface ErpChargeMapping {
@@ -141,7 +141,7 @@ export function convertOrderLine(
   uomSynonyms: Record<string, string>,
 ): ConvertedOrderLine {
   const raw = line.uom?.trim() || null;
-  const named = raw ? (uomSynonyms[raw.toLowerCase()] ?? raw).toUpperCase() : item.baseUom.toUpperCase();
+  const named = raw ? requestedUnit(item, raw, uomSynonyms) : item.baseUom.toUpperCase();
   const factor = getUomFactor(item, named);
   const unread: ConvertedOrderLine = {
     sellQty: '0',

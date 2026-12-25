@@ -43,7 +43,10 @@ const RE_PLAIN = new RegExp(
   `${START}(?<dia>#\\s?\\d{1,2}|${NUM})"?${BY}(?<len>${NUM})${LEN_UNIT}`,
   'gi',
 );
-const RE_LONE_DIA = new RegExp(`${START}(?<dia>#\\s?\\d{1,2}|(?:[1-4][- ])?${FRAC})"?(?![\\w/-]|\\s*x)`, 'gi');
+/** In "4 x 2-3/4" the second number is not the diameter. */
+const RE_LONE_DIA = new RegExp(`(?<!\\d["']?\\s*x\\s*)${START}(?<dia>#\\s?\\d{1,2}|(?:[1-4][- ])?${FRAC})"?(?![\\w/-]|\\s*x)`, 'gi');
+/** Pipe comes in whole inches, so a nipple of 2 x 6 is written without a mark. */
+const RE_NIPPLE = /\b(?:nipples?|nip)\b/i;
 const RE_STATED_LEN = new RegExp(`${START}(?<len>${NUM})\\s*(?<unit>"|inch(?:es)?|in|ft|feet|'|mm)\\s*(?:long|lg|length)\\b`, 'i');
 
 export function foldSizeText(raw: string): string {
@@ -159,7 +162,7 @@ export function readFastenerSize(text: string): { size: FastenerSize; rest: stri
           ? numberedDiameter(Number(num[1]))
           : null
         : (parseInches(g.dia!.replace(/^\d{2,}[ ]+/, ''))?.toNumber() ?? null);
-      if (dia === null || dia > 4 || isAmbiguousStart(m.index, g.dia!) || (!num && !g.dia!.includes('/') && !/["']/.test(m[0]))) continue;
+      if (dia === null || dia > 4 || isAmbiguousStart(m.index, g.dia!) || (!num && !g.dia!.includes('/') && !/["']/.test(m[0]) && !RE_NIPPLE.test(text))) continue;
       out.diameter = dia;
       out.length = readLength(g.len, g.unit);
       read(m);

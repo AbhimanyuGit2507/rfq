@@ -1,6 +1,6 @@
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
-import { aliasKey, itemAttributes, itemWithSameWording } from './match-inputs.js';
+import { aliasKey, isOfAnother, itemAttributes, itemWithSameWording, typedNumbers } from './match-inputs.js';
 
 const pack = loadDefaultPack('fasteners');
 
@@ -63,5 +63,36 @@ describe('itemWithSameWording', () => {
     expect(itemWithSameWording({ raw_text: 'Hat safety' }, hats)).toBeNull();
     expect(itemWithSameWording({ raw_text: 'Hex cap screw' }, [{ id: 'x', name: 'HEX CAP SCREW', description: '3/8-16 x 1 grade 5' }])).toBeNull();
     expect(itemWithSameWording({ raw_text: 'Hex cap screw' }, [{ id: 'x', name: 'Hex cap screw', specs: { nominal_size: '3/8', _src: {} } }])).toBeNull();
+  });
+});
+
+describe('typedNumbers', () => {
+  const read = (raw_text: string, qty: string | null = null) => typedNumbers({ raw_text, qty }, pack);
+
+  it('finds what can be a part number in a line of text', () => {
+    expect(read('250 ea CB-063-250-G5Z', '250')).toEqual(['CB-063-250-G5Z']);
+    expect(read('please quote HCS-050-200-G5Z, 40 pcs', '40')).toContain('HCS-050-200-G5Z');
+    expect(read('12 pcs (6205ZZ) bearing', '12')).toContain('6205ZZ');
+    expect(read('20 ea HCS 050 200', '20')).toContain('HCS 050 200');
+    expect(read('20 ea 058601', '20')).toEqual(['058601']);
+  });
+
+  it('does not take the number of something else that the item goes with', () => {
+    for (const phrase of ['compatible with', 'replaces', 'replacement for', 'fits', 'for use with', 'equivalent to']) {
+      const line = `2 ea AF-WF387 water filter ${phrase} GE MWF, EFF-6013A`;
+      expect(read(line, '2')).toContain('AF-WF387');
+      expect(read(line, '2')).not.toContain('EFF-6013A');
+      expect(isOfAnother('EFF-6013A', line)).toBe(true);
+      expect(isOfAnother('AF-WF387', line)).toBe(false);
+    }
+    expect(isOfAnother('EFF-6013A', 'EFF-6013A compatible with EFF-6013A')).toBe(false);
+    expect(isOfAnother('EFF-6013A', '2 ea water filter')).toBe(false);
+  });
+
+  it('does not take a size, a grade, a quantity or a loose number for one', () => {
+    for (const text of ['100 M12x50 hex bolt 8.8', '100 3/8-16x1-1/2 hhcs 304ss', '100 1/2-13 nut A325', '100 bolts for job 445512']) {
+      const [, ...words] = read(text, '100');
+      expect(words).toEqual([]);
+    }
   });
 });

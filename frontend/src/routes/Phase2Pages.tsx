@@ -60,7 +60,7 @@ export function OrdersPage() {
                     <td>
                       <Link to={`/orders/${o.id}`} className="link font-semibold">
                         {o.header?.source === 'buyer_acceptance'
-                          ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}`
+                          ? `Accepted online${o.header.acceptedBy ? ` by ${o.header.acceptedBy}` : ''}${o.buyer_po_number ? `, PO ${o.buyer_po_number}` : ''}`
                           : (o.buyer_po_number ?? 'No PO number')}
                       </Link>
                       <span className="block text-xs text-slate-600 sm:hidden">

@@ -32,6 +32,9 @@ const CASES: Array<[string, Record<string, unknown>]> = [
   ['3/4-10 heavy hex nut 2H', { diameter: 0.75, product: 'heavy_hex_nut', grade: 'grade_2h' }],
   ['grade 5 1/4-20 x 1 hex cap screw', { diameter: 0.25, length: 1, grade: 'grade_5', material: 'steel' }],
   ['A325 3/4-10 x 2-1/4 structural bolt HDG', { grade: 'a325', length: 2.25, finish: 'hot_dip_galvanized' }],
+  ['NIPPLE 2 X 6 BLK TBE', { diameter: 2, length: 6, finish: 'black' }],
+  ['NIPPLE 4 X 2-3/4 GALV TBE', { diameter: 4, length: 2.75 }],
+  ['4 X 2-3/4 GASKET', { diameter: undefined }],
   ['HB-050-13-200-304', { diameter: undefined, length: undefined }],
   ['SHCS-M12-175-50-316', { diameter: undefined, length: undefined }],
 ];
@@ -77,5 +80,32 @@ describe('compareAttributes', () => {
     const pvf = loadDefaultPack('pvf');
     const e = compareAttributes(pvf.spec, { nominal_size: 'dn 15' }, { nominal_size: 'nps 1/2' });
     expect(e[0]!.state).toBe('match');
+  });
+});
+
+describe('the short words of ERP item lists', () => {
+  const pack = loadDefaultPack('fasteners');
+  it.each([
+    ['BTN HD SOC CAP SCR 1/4-20X1 304 SS', { product: 'bolt', head: 'button' }],
+    ['FLAT HD SOC CAP SCR 1/4-20X1 304 SS', { product: 'bolt', head: 'flat' }],
+    ['SOC HD CAP SCR 1/4-20X1 304 SS', { product: 'bolt', head: 'socket' }],
+    ['CARR BOLT 3/8-16X4 GR5 ZP', { product: 'bolt', head: 'carriage' }],
+    ['LAG SCR HEX 1/4 X 2 304 SS', { product: 'lag_screw', head: 'hex' }],
+    ['SPLIT LOCK WSHR 1/2 304 SS', { product: 'lock_washer' }],
+    ['FLAT WSHR 1/2 304 SS', { product: 'flat_washer' }],
+  ])('%s', (name, attrs) => {
+    expect(pack.extract(name)).toMatchObject(attrs);
+    expect(pack.unread(name)).toEqual([]);
+  });
+
+  it('reads the same word however it is shortened, and leaves out what the product always is', () => {
+    expect(pack.unread('MALL IRON 90 DEG ELL BLK NPT').sort()).toEqual(pack.unread('90 degree elbow black malleable').sort());
+    expect(pack.unread('Pipe Nipple Brass Threaded Both Ends')).toEqual(pack.unread('brass pipe nipple'));
+  });
+
+  it('still tells of the same words beside another product', () => {
+    expect(pack.unread('stud threaded both ends')).toEqual(['both', 'ends']);
+    expect(pack.unread('cast iron pipe')).toContain('iron');
+    expect(pack.unread('pipe nipple threaded one end')).toContain('one');
   });
 });

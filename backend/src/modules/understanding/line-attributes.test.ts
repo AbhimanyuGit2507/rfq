@@ -30,3 +30,28 @@ describe('attributes the model read are understood however they are written', ()
     expect(read({ colour: 'red', thread_pitch: 'UNC', length: 'long' })).toEqual({});
   });
 });
+
+describe('what the model adds to a line the pack has read in full', () => {
+  const merged = (text: string, stated: Record<string, unknown>) => mergeAttributes(pack, pack.extract(text), stated, text);
+
+  it('is no new fact when it only repeats a word of the line', () => {
+    expect(merged('M10 x 100 button head socket cap screw A2 stainless', { drive: 'socket' })).not.toHaveProperty('drive');
+  });
+
+  it('stays when the pack did not understand the word, or the line does not have it', () => {
+    expect(merged('1/4-20 x 1 pan head machine screw 316 ss quadrex', { drive: 'quadrex' })).toHaveProperty('drive', 'quadrex');
+    expect(merged('1/4-20 x 1 pan head machine screw 316 ss', { drive: 'tri-wing' })).toHaveProperty('drive', 'tri-wing');
+  });
+
+  it('is no fact about the item when it is the part number once more', () => {
+    const only = (stated: Record<string, unknown>, partNumber: string) => mergeAttributes(pack, {}, stated, partNumber, partNumber);
+    expect(only({ product: 'CB-063-250-G5Z', customerPartNumber: 'CB-063-250-G5Z' }, 'cb 063 250 g5z')).toEqual({ customerPartNumber: 'CB-063-250-G5Z' });
+    expect(mergeAttributes(pack, {}, { material: '316 stainless' }, 'bolt', '316 stainless')).toHaveProperty('material');
+  });
+
+  it('is no fact when a number the pack has read is given a second name', () => {
+    expect(merged('5/8 x 1 hex lag screw 304 stainless', { thread_pitch: '1' })).not.toHaveProperty('thread_pitch');
+    expect(merged('5/8 x 1 hex lag screw 304 stainless', { thread_pitch: '11' })).toHaveProperty('thread_pitch');
+    expect(merged('5/8 x 8 hex bolt grade 8 8 thread', { thread_pitch: '8' })).toHaveProperty('thread_pitch');
+  });
+});

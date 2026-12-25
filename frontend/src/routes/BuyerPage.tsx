@@ -54,6 +54,7 @@ export function BuyerQuoteLinkPage() {
   const { token } = useParams<{ token: string }>();
   const qc = useQueryClient();
   const [name, setName] = useState('');
+  const [poNumber, setPoNumber] = useState('');
   const [note, setNote] = useState('');
   const [done, setDone] = useState<'accept' | 'comment' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -68,7 +69,7 @@ export function BuyerQuoteLinkPage() {
     mutationFn: (action: 'accept' | 'comment') =>
       apiFetch(`/v1/buyer-links/${token}/respond`, {
         method: 'POST',
-        body: JSON.stringify({ action, buyerName: name.trim() || undefined, note: note.trim() || undefined }),
+        body: JSON.stringify({ action, buyerName: name.trim() || undefined, poNumber: poNumber.trim() || undefined, note: note.trim() || undefined }),
       }).then(() => action),
     onSuccess: (action) => {
       setDone(action);
@@ -189,12 +190,18 @@ export function BuyerQuoteLinkPage() {
                   Sent. {seller.repName ?? 'Your supplier'} will get back to you.
                 </p>
               )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-sm">
+                  <span className="label">Your name</span>
+                  <input className="field w-full" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                </label>
+                <label className="block text-sm">
+                  <span className="label">PO number, if you have one</span>
+                  <input className="field w-full" value={poNumber} onChange={(e) => setPoNumber(e.target.value)} maxLength={25} autoComplete="off" />
+                </label>
+              </div>
               <label className="block text-sm">
-                <span className="label">Your name</span>
-                <input className="field w-full" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-              </label>
-              <label className="block text-sm">
-                <span className="label">PO number or question</span>
+                <span className="label">Question or note</span>
                 <textarea className="field w-full" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
               </label>
               {problem && (

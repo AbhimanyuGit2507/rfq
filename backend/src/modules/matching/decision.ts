@@ -5,6 +5,8 @@ const MIN_HIGH_MATCHES = 2;
 
 export interface DecisionCandidate extends MatchCandidate {
   evidence: Evidence[];
+  /** The item list says not to use it. It is never chosen, only shown. */
+  retired?: boolean;
 }
 
 export interface Decision {
@@ -13,6 +15,13 @@ export interface Decision {
   alternatives: DecisionCandidate[];
   confidence: number;
   reason: string;
+}
+
+/** Four words of the line on the item, one of them a number, say as much as a product and its size. */
+function highMatches(evidence: readonly Evidence[]): number {
+  return evidence
+    .filter((e) => e.state === 'match' && e.reliability === 'high')
+    .reduce((sum, e) => sum + (e.attribute === 'wording' && /^\d/m.test(e.item!.replaceAll(', ', '\n')) && e.item!.split(', ').length >= 4 ? 2 : 1), 0);
 }
 
 const label = (key: string) => key.replaceAll('_', ' ');
@@ -28,6 +37,7 @@ export function describeEvidence(e: Evidence): string {
   const a = label(e.attribute);
   switch (e.state) {
     case 'match':
+      if (e.attribute === 'wording') return `${show(e.item)} is on both`;
       return `${a} ${show(e.item)} agrees`;
     case 'conflict':
       return `buyer asked for ${a} ${show(e.requested)}, item is ${show(e.item)}`;
@@ -65,9 +75,34 @@ export function openQuestions(evidence: readonly Evidence[]): Evidence[] {
   );
 }
 
+/** `nppl` for nipple, `hvy` for heavy: the same first letter, and the others in the same order. */
+function isShortFor(short: string, word: string): boolean {
+  if (short.length >= word.length || short[0] !== word[0]) return false;
+  let at = 0;
+  for (const letter of word) if (letter === short[at]) at += 1;
+  return at === short.length;
+}
+
+/** Nothing is open but words we do not know, and what the buyer wrote may be one of those in full. */
+function mayMeanTheSame(open: readonly Evidence[]): boolean {
+  if (!open.every((e) => e.state === 'buyer_adds' || (e.state === 'item_adds' && e.reliability === 'low'))) return false;
+  const unknown = open.flatMap((e) => (e.state === 'item_adds' ? (e.item?.split(', ') ?? []) : []));
+  const asked = open.flatMap((e) => (e.state === 'buyer_adds' ? (e.requested?.split(', ') ?? []) : []));
+  return asked.every((w) => unknown.some((u) => isShortFor(u, w)));
+}
+
+const askAboutRetired = (candidate: DecisionCandidate, how: string): Decision => ({
+  decision: 'needs_choice',
+  chosen: null,
+  alternatives: [candidate],
+  confidence: 0.3,
+  reason: `${how}, but the item list says it is no longer to be used: ${candidate.name ?? candidate.sku}`,
+});
+
 /** The buyer named an item, or this customer's wording was confirmed before. Any contradiction still goes to a person. */
 export function decideKnown(candidate: DecisionCandidate, confidence: number, how: string): Decision {
   const conflicts = candidate.evidence.filter((e) => e.state === 'conflict');
+  if (candidate.retired) return askAboutRetired(candidate, how);
   if (conflicts.length === 0) {
     return { decision: 'matched', chosen: candidate, alternatives: [], confidence, reason: how };
   }
@@ -80,18 +115,21 @@ export function decideKnown(candidate: DecisionCandidate, confidence: number, ho
   };
 }
 
-/** Items found by search. `ordered` is best first; order only affects what is offered, never what is chosen. */
+/** Items found by search. `all` is best first; order only affects what is offered, never what is chosen. */
 export function decideFromSearch(
-  ordered: DecisionCandidate[],
+  all: DecisionCandidate[],
   rejectedByReview: ReadonlySet<string> = new Set(),
   sameWording: string | null = null,
 ): Decision {
+  const ordered = all.filter((c) => !c.retired);
   const fits = ordered.filter((c) => !hasConflict(c.evidence));
   const named = fits.find((c) => c.catalogItemId === sameWording);
   const others = fits.filter((c) => c !== named);
   const viable = named ? [named, ...others] : fits;
 
   if (viable.length === 0) {
+    const old = all.find((c) => c.retired && !hasConflict(c.evidence));
+    if (old) return askAboutRetired(old, `Only ${old.sku ?? 'an old item'} fits`);
     const closest = [...ordered]
       .sort((a, b) => a.conflicts.length - b.conflicts.length || distance(a) - distance(b))
       .slice(0, 3);
@@ -121,13 +159,16 @@ export function decideFromSearch(
     };
   }
 
-  const identified = viable.filter(
-    (c) => c.evidence.filter((e) => e.state === 'match' && e.reliability === 'high').length >= MIN_HIGH_MATCHES,
-  );
+  const identified = viable.filter((c) => highMatches(c.evidence) >= MIN_HIGH_MATCHES);
   const proven = identified.filter((c) => openQuestions(c.evidence).length === 0);
   // Fits just as well, apart from a word in its name that we do not know. It may be the one the buyer means.
-  const mayFit = identified.filter((c) => !proven.includes(c) && openQuestions(c.evidence).every((e) => e.state === 'item_adds' && e.reliability === 'low'));
-  const only = proven.length === 1 && mayFit.length === 0 ? proven[0]! : null;
+  const mayFit = identified.filter((c) => !proven.includes(c) && mayMeanTheSame(openQuestions(c.evidence)));
+  const best = proven.length === 1 && mayFit.length === 0 ? proven[0]! : null;
+  // A finish the buyer left out is no matter if this is the only one there is. It is if the same thing
+  // also comes in, say, brass: then the buyer left out which.
+  const leftOut = best?.evidence.find((e) => e.state === 'not_stated');
+  const comesOtherwise = leftOut && identified.some((c) => c !== best && openQuestions(c.evidence).every((e) => e.state === 'not_stated'));
+  const only = comesOtherwise ? null : best;
   if (only && !rejectedByReview.has(only.catalogItemId)) {
     return {
       decision: 'matched',
@@ -142,6 +183,7 @@ export function decideFromSearch(
   const offered = [...fitting, ...viable.filter((c) => !fitting.includes(c))].slice(0, 5);
   let reason: string;
   if (only) reason = 'The review step raised a doubt about the best fit';
+  else if (best && leftOut) reason = describeEvidence(leftOut);
   else if (fitting.length > 1) reason = `${fitting.length} items fit everything the buyer wrote`;
   else {
     const open = openQuestions(offered[0]!.evidence);
@@ -156,7 +198,7 @@ export function decideFromSearch(
  */
 export function offerRemembered(decision: Decision, remembered: { candidate: DecisionCandidate; wording: string }): Decision {
   const { candidate, wording } = remembered;
-  if (decision.decision === 'matched' || hasConflict(candidate.evidence)) return decision;
+  if (decision.decision === 'matched' || candidate.retired || hasConflict(candidate.evidence)) return decision;
   return {
     decision: 'needs_choice',
     chosen: null,

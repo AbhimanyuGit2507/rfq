@@ -42,7 +42,7 @@ export async function createAcceptanceOrder(
   tenantId: string,
   quotationId: string,
   version: number,
-  buyerName: string | null,
+  buyer: { buyerName: string | null; poNumber: string | null },
 ): Promise<void> {
   const quote = await tx.quotation.findUnique({ where: { id: quotationId } });
   if (!quote?.rfq_id) return;
@@ -64,7 +64,8 @@ export async function createAcceptanceOrder(
       quote_id: quotationId,
       quote_version: version,
       customer_id: quote.customer_id,
-      header: { source: ACCEPTANCE, acceptedBy: buyerName, buyerReference: header.buyerReference ?? null },
+      buyer_po_number: buyer.poNumber,
+      header: { source: ACCEPTANCE, acceptedBy: buyer.buyerName, buyerReference: buyer.poNumber ?? header.buyerReference ?? null },
       status: 'pending_review',
     },
   });

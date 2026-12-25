@@ -150,7 +150,7 @@ export class QuotationsService {
   }
 
   /** Job 7: price.draft (§16.1, §10.1) */
-  async runPriceDraft(params: { tenantId: string; rfqId: string; requestId: string }): Promise<string | null> {
+  async runPriceDraft(params: { tenantId: string; rfqId: string; requestId: string; orBusy?: boolean }): Promise<string | null> {
     const pre = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const rfq = await tx.rfq.findUnique({
         where: { id: params.rfqId },
@@ -206,6 +206,7 @@ export class QuotationsService {
       params.tenantId,
       pre.customer?.erp_customer_id ?? null,
       pre.erpItemIds,
+      params.orBusy,
     );
 
     const matchByLine = new Map(pre.matchResults.map((m) => [m.lineNo, m]));
@@ -1421,6 +1422,9 @@ export class QuotationsService {
     });
 
     const live = await this.erp.fetchLiveSnapshot(tenantId, pre.erpCustomerId, pre.erpItemIds);
+    if (live.unchecked) {
+      throw new AppError('ERP_UNAVAILABLE', 'The ERP gave no prices for this quote. It keeps the ones it had.', HttpStatus.BAD_GATEWAY);
+    }
     await this.tenancy.withTenant(tenantId, async (tx) => {
       // The ERP took a moment to answer. Someone may have changed the quote meanwhile.
       const now = await this.loadEditableVersion(tx, tenantId, quotationId);

@@ -20,6 +20,19 @@ attributes:
       fhcs: bolt
       fhscs: bolt
       cap screw: bolt
+      cap scr: bolt
+      carr bolt: bolt
+      hd cap scr: bolt
+      mach scr: machine_screw
+      wood scr: wood_screw
+      lag scr: lag_screw
+      set scr: set_screw
+      flat wshr: flat_washer
+      fender wshr: fender_washer
+      lock wshr: lock_washer
+      split lock wshr: lock_washer
+      wshr: washer
+      wshrs: washer
       screw hex cap: bolt
       screw hex hd cap: bolt
       screw hex head cap: bolt
@@ -193,6 +206,14 @@ attributes:
     values: [hex, socket, flat, button, pan, round, truss, carriage, hex_washer]
     synonyms:
       hx: hex
+      carr: carriage
+      btn hd: button
+      btn: button
+      btn hd soc: button
+      button hd soc: button
+      button head soc: button
+      flat hd soc: flat
+      flat head soc: flat
       hhcs: hex
       hcs: hex
       shcs: socket
@@ -252,7 +273,9 @@ attributes:
   - key: finish
     type: enum
     collect: true
-    values: [plain, zinc, zinc_yellow, hot_dip_galvanized, black_oxide]
+    values: [plain, zinc, zinc_yellow, hot_dip_galvanized, black, black_oxide]
+    broader:
+      black: [black_oxide]
     synonyms:
       zinc plated: zinc
       zinc-plated: zinc
@@ -274,6 +297,7 @@ attributes:
       yellow zinc plated: zinc_yellow
       black-oxide: black_oxide
       black oxided: black_oxide
+      blk: black
       blk oxide: black_oxide
       blk ox: black_oxide
       black ox: black_oxide
@@ -297,7 +321,7 @@ filler_words:
   [a, an, the, of, for, and, or, to, with, w, in, at, x, by, is, are, me, my, us, our, we, i, you, your, can, could,
    please, pls, plz, need, needs, want, quote, price, pricing, rfq, asap, urgent, usual, thanks, thank, hi, hello, qty, quantity,
    pieces, piece, pcs, pc, item, items, line, approx, about, new, inch, inches, mm, long, lg, length, dia, diameter, size,
-   screw, screws, cap, head, heads, headed, hd, hex, thread, threads, threaded, grade, gr, class, cl, type, style, finish, finished,
+   screw, screws, scr, scrs, soc, cap, head, heads, headed, hd, hex, thread, threads, threaded, grade, gr, class, cl, type, style, finish, finished,
    plated, plate, plating, coated, coating, steel, unc, nc, coarse, standard, std, regular, equal, equivalent, equiv]
 variant_words:
   [jam, thin, heavy, coupling, acorn, dome, castle, slotted, square, weld, flange, flanged, serrated, serr, drilled, dowel,
@@ -313,6 +337,24 @@ abbreviations:
   bhcs: button head cap screw
   fhcs: flat head cap screw
   hhcs: hex cap screw
+  deg: degree
+  ell: elbow
+  nip: nipple
+  blk: black
+  mall: malleable
+  mi: malleable
+  cplg: coupling
+  wht: white
+implied_words:
+  nipple: [npt, pipe, both, ends, tbe]
+  elbow: [npt, degree]
+  tee: [npt]
+  coupling: [npt]
+  union: [npt]
+  cap: [npt]
+  plug: [npt]
+  malleable: [iron]
+  thhn: [copper, building]
 equivalences: []
 uom_synonyms:
   ea: EA
