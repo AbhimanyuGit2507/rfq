@@ -39,6 +39,7 @@ const defaultThresholds: ThresholdConfig = {
   volatileCategories: ['copper'],
   requireShipTo: false,
   requireDueDate: false,
+  approvalTotal: null,
 };
 
 describe('packages/pricing — §15.7 Test Vectors', () => {
@@ -213,6 +214,22 @@ describe('packages/pricing — §15.7 Test Vectors', () => {
     });
     expect(ex.some((e) => e.code === 'MARGIN_FLOOR_BREACH' && e.severity === 'critical')).toBe(true);
     expect(classifySubmission(ex).requiresManagerApproval).toBe(true);
+  });
+
+  it('sends a quote over the approval total to a manager, and one at it does not', () => {
+    const quote = (total: string) => ({ ...computeTotals([], null), total });
+    const codes = (total: string, approvalTotal: string | null) =>
+      evaluateRules({
+        quote: quote(total), lineContexts: [], live: null, todayIso: '2026-12-16',
+        customer: { id: 'c1', creditLimit: null, openBalance: null, creditHold: false },
+        header: { shipTo: null, requestedDate: null },
+        thresholds: { ...defaultThresholds, approvalTotal },
+      }).filter((e) => e.code === 'OVER_APPROVAL_TOTAL');
+    expect(codes('1000.00', '1000')).toHaveLength(0);
+    expect(codes('99999.00', null)).toHaveLength(0);
+    const over = codes('1000.01', '1000');
+    expect(over[0]?.message).toBe('Quotes over 1,000.00 go to a manager');
+    expect(classifySubmission(over)).toMatchObject({ canSubmit: true, requiresManagerApproval: true });
   });
 
   it('8. Rounding: 3 @ $0.3333 -> $1.00', () => {

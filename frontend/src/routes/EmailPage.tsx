@@ -5,6 +5,7 @@ import { apiFetch, ApiError } from '../api/client';
 import { PageHeader, SectionCard, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { useMail } from '../lib/mail';
+import { AlertEmails, NameCard, PasswordCard } from './AccountCards';
 import { TwoStepCard } from './TwoStepCard';
 
 /** Where a person connects their own mailbox, and where Google or Microsoft sends them back to. */
@@ -63,8 +64,9 @@ export function EmailPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Your account" subtitle="The mailbox you send quotes from, and how you sign in." />
+      <PageHeader title="Your account" subtitle="Your name, the mailbox you send quotes from, and how you sign in." />
       <div className="page space-y-4">
+        <NameCard />
         {account && (
           <SectionCard title={account.status === 'connected' ? 'Connected' : 'Connect again'}>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
@@ -98,7 +100,9 @@ export function EmailPage() {
           </SectionCard>
         )}
 
+        <AlertEmails />
         <TwoStepCard />
+        <PasswordCard />
       </div>
     </div>
   );

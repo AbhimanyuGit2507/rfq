@@ -11,6 +11,7 @@ import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import { AuthService, type AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { namesOf } from '../workspace/ownership.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
@@ -156,7 +157,14 @@ export class AdminController {
         orderBy: { at: 'desc' },
         take: 100,
       });
-      return { items };
+      const names = await namesOf(tx, [...items.map((i) => i.actor_id), ...items.filter((i) => i.entity === 'user').map((i) => i.entity_id)]);
+      return {
+        items: items.map((i) => ({
+          ...i,
+          who: names.get(i.actor_id ?? '') ?? null,
+          about: i.entity === 'user' && i.entity_id !== i.actor_id ? names.get(i.entity_id ?? '') ?? null : null,
+        })),
+      };
     });
   }
 

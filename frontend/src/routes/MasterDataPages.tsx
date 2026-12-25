@@ -130,6 +130,7 @@ export function CatalogPage() {
 }
 
 interface CustomerRow {
+  owner_name: string | null;
   id: string;
   erp_customer_id: string;
   name: string;
@@ -195,7 +196,8 @@ export function CustomersPage() {
                 <tr>
                   <th>Customer</th>
                   <th className="hidden md:table-cell">Email domains</th>
-                  <th className="hidden sm:table-cell">Terms</th>
+                  <th className="hidden sm:table-cell">Rep</th>
+                  <th className="hidden lg:table-cell">Terms</th>
                   <th className="num">Quotes</th>
                   <th className="num hidden sm:table-cell">Last quoted</th>
                 </tr>
@@ -210,7 +212,8 @@ export function CustomersPage() {
                       <span className="block text-xs text-slate-600">{customerNumber(c.erp_customer_id)}</span>
                     </td>
                     <td className="hidden break-all md:table-cell">{c.email_domains.join(', ') || <span className="text-slate-600">None, so not recognized</span>}</td>
-                    <td className="hidden sm:table-cell">{c.terms}</td>
+                    <td className="hidden sm:table-cell">{c.owner_name}</td>
+                    <td className="hidden lg:table-cell">{c.terms}</td>
                     <td className="num">{c.quote_count.toLocaleString()}</td>
                     <td className="num hidden text-slate-600 sm:table-cell">{c.last_quoted_at ? formatDate(c.last_quoted_at) : 'Never'}</td>
                   </tr>
@@ -238,7 +241,7 @@ export function CustomersPage() {
         <div className="space-y-6">
           <section>
             <h2 className="font-semibold">Customers</h2>
-            <p className="mb-3 text-slate-600">A customer whose number is already here is updated.</p>
+            <p className="mb-3 text-slate-600">A customer whose number is already here is updated. A column with the sales rep’s name or email decides who gets their requests.</p>
             <ListImport kind="customers" what={['customer', 'customers']} onDone={added} />
           </section>
           <section className="border-t border-slate-200 pt-5">

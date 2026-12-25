@@ -521,25 +521,8 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     const billRes = await request(server).get('/v1/billing').set('Cookie', cookieA).expect(200);
     expect(billRes.body.plan).toBeTruthy();
 
-    const ssoRes = await request(server).get('/v1/auth/sso/microsoft').expect(200);
-    expect(ssoRes.body.authUrl).toContain('login.microsoftonline.com');
-
-    // Unsigned SSO callback email claim is rejected with 401
-    await request(server)
-      .get(`/v1/auth/sso/microsoft/callback?state=${ssoRes.body.state}&email=admin2@acme.test`)
-      .expect(401);
-
-    // Valid signed SSO assertion issues a real session cookie
-    const sso2 = await request(server).get('/v1/auth/sso/microsoft').expect(200);
-    const ssoSig = crypto
-      .createHmac('sha256', process.env.SESSION_SECRET!)
-      .update(`microsoft|${sso2.body.state}|admin2@acme.test`)
-      .digest('hex');
-    const ssoCb = await request(server)
-      .get(`/v1/auth/sso/microsoft/callback?state=${sso2.body.state}&email=admin2@acme.test&sig=${ssoSig}`)
-      .expect(200);
-    expect(ssoCb.headers['set-cookie']).toBeTruthy();
-    expect(ssoCb.body.csrfToken).toBeTruthy();
+    // There is no single sign-on yet, and no address that pretends there is.
+    await request(server).get('/v1/auth/sso/microsoft').expect(404);
 
     const tenantsRes = await request(server).get('/v1/auth/tenants').set('Cookie', cookieA).expect(200);
     expect(tenantsRes.body.items).toHaveLength(2);

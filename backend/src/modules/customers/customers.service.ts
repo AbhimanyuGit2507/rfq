@@ -96,6 +96,18 @@ export class CustomersService {
         }
       }
 
+      // Someone who puts a request in themselves works on it. Otherwise it goes to the customer's rep.
+      const rep =
+        rfq.message.channel === 'UPLOAD'
+          ? { email: senderEmail }
+          : customerId
+            ? { id: (await tx.customer.findUnique({ where: { id: customerId }, select: { owner_user_id: true } }))?.owner_user_id ?? undefined }
+            : {};
+      const owner =
+        !rfq.owner_user_id && Object.values(rep).some(Boolean)
+          ? await tx.user.findFirst({ where: { ...rep, status: 'active', role: { not: 'readonly' } }, select: { id: true } })
+          : null;
+
       await tx.stageRun.create({
         data: {
           tenant_id: params.tenantId,
@@ -115,6 +127,7 @@ export class CustomersService {
           customer_id: customerId,
           contact_id: contactId,
           customer_confidence: confidence,
+          ...(owner ? { owner_user_id: owner.id } : {}),
           header: { ...(rfq.header as object), customerGuess: guess } as object,
           stage: 'customers.resolve',
         },

@@ -124,9 +124,9 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     return rows[0]?.ok ?? false;
   }
 
-  async findPasswordLink(tokenHash: Buffer): Promise<{ email: string; tenant_name: string } | null> {
-    const rows = await this.prisma.$queryRaw<Array<{ email: string; tenant_name: string }>>`
-      SELECT email, tenant_name FROM platform.find_password_link(${tokenHash})
+  async findPasswordLink(tokenHash: Buffer): Promise<{ user_id: string; tenant_id: string; email: string; tenant_name: string } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ user_id: string; tenant_id: string; email: string; tenant_name: string }>>`
+      SELECT user_id, tenant_id, email, tenant_name FROM platform.find_password_link(${tokenHash})
     `;
     return rows[0] ?? null;
   }
@@ -187,6 +187,21 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.$executeRaw`
       SELECT platform.set_identity_disabled(${userId}::uuid, ${disabled})
     `;
+  }
+
+  /** How each person of a workspace signs in. */
+  async listSignIns(tenantId: string): Promise<Array<{ user_id: string; has_password: boolean; two_step: boolean; link_expires_at: Date | null }>> {
+    return this.prisma.$queryRaw`
+      SELECT user_id, has_password, two_step, link_expires_at FROM platform.list_sign_ins(${tenantId}::uuid)
+    `;
+  }
+
+  /** False when they have chosen a password, and so have joined. */
+  async withdrawInvitation(userId: string, tenantId: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`
+      SELECT platform.withdraw_invitation(${userId}::uuid, ${tenantId}::uuid) AS ok
+    `;
+    return rows[0]?.ok ?? false;
   }
 
   async registerIntakeRoute(address: string, tenantId: string, mailboxId: string, active = true): Promise<void> {

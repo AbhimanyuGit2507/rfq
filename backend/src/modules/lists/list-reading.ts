@@ -26,6 +26,7 @@ export const LIST_FIELDS: Record<ListKind, Field[]> = {
     { key: 'priceLevel', label: 'Price level', names: [/price ?(level|list|code|group|class|tier)/] },
     { key: 'terms', label: 'Terms', names: [/terms/] },
     { key: 'creditLimit', label: 'Credit limit', names: [/credit ?limit/] },
+    { key: 'rep', label: 'Sales rep, by name or email', names: [/^((inside |outside )?sales ?(rep(resentative)?|person)|account ?(rep|manager|owner)|rep)( ?(name|email))?$/] },
   ],
   prices: [
     { key: 'customer', label: 'Customer number', names: CUSTOMER },
@@ -78,7 +79,7 @@ export function fromHeader(kind: ListKind, rows: string[][]): string[][] {
   return rows.slice(Math.max(0, named.indexOf(Math.max(...named))));
 }
 
-export interface CustomerRecord { row: number; number: string; name: string; emails: string[]; domains: string[]; priceLevel: string | null; terms: string | null; creditLimit: string | null }
+export interface CustomerRecord { row: number; number: string; name: string; emails: string[]; domains: string[]; priceLevel: string | null; terms: string | null; creditLimit: string | null; rep: string | null }
 export interface PriceRecord { row: number; customer: string | null; item: string; uom: string | null; breaks: Array<{ min: string; price: string }>; from: string | null; to: string | null }
 export interface PartNumberRecord { row: number; customer: string; theirs: string; item: string }
 export interface PastQuoteRecord { row: number; quote: string | null; customer: string | null; asked: string; partNumber: string | null; qty: string | null; uom: string | null; item: string; price: string | null }
@@ -150,7 +151,7 @@ export function readList<K extends ListKind>(
         const emails = mail.filter((m) => /^[^@]+@[^@]+\.[^@]+$/.test(m));
         const sites = mail.filter((m) => !m.includes('@')).map((m) => m.replace(/^(https?:\/\/)?(www\.)?/, '').replace(/\/.*$/, ''));
         const domains = [...new Set([...emails.map((e) => e.split('@')[1]!), ...sites])].filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d) && !FREE_MAIL_DOMAINS.has(d));
-        records.push({ row, number: customer, name, emails, domains, priceLevel: get('priceLevel') || null, terms: get('terms') || null, creditLimit });
+        records.push({ row, number: customer, name, emails, domains, priceLevel: get('priceLevel') || null, terms: get('terms') || null, creditLimit, rep: get('rep') || null });
       } else if (kind === 'prices') {
         const item = need('item');
         need('price');

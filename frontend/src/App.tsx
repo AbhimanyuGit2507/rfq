@@ -3,10 +3,11 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HexMark } from './components/HexMark';
 import { AppShell } from './components/AppShell';
-import { PublicNotice } from './components/PublicPage';
+import { Brand, PublicNotice } from './components/PublicPage';
 import { ToastProvider } from './components/ui';
 import { AuthProvider, useAuth } from './lib/auth';
 import { InboxPage } from './routes/InboxPage';
+import { TwoStepCard } from './routes/TwoStepCard';
 import { LoginPage } from './routes/LoginPage';
 import { WorkbenchPage } from './routes/WorkbenchPage';
 
@@ -21,7 +22,8 @@ const AdminPage = page(admin, 'AdminPage');
 const TodayPage = page(() => import('./routes/TodayPage'), 'TodayPage');
 const EmailPage = page(() => import('./routes/EmailPage'), 'EmailPage');
 const CustomerPage = page(() => import('./routes/CustomerPage'), 'CustomerPage');
-const OnboardingPage = page(admin, 'OnboardingPage');
+const OnboardingPage = page(() => import('./routes/SetupPage'), 'SetupPage');
+const TeamPage = page(() => import('./routes/TeamPage'), 'TeamPage');
 const SettingsPage = page(admin, 'SettingsPage');
 const AliasesPage = page(master, 'AliasesPage');
 const CatalogPage = page(master, 'CatalogPage');
@@ -56,7 +58,29 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
   if (!session) return <Navigate to="/login" replace />;
+  if (session.user.mustAddTwoStep) return <AddTwoStep />;
   return <>{children}</>;
+}
+
+/** Shown in place of the app until the person has the sign-in codes their company asks for. */
+function AddTwoStep() {
+  const { session, logout } = useAuth();
+  return (
+    <main className="flex min-h-dvh items-center justify-center bg-white px-6 py-12">
+      <div className="w-full max-w-md">
+        <Brand />
+        <h1 className="text-xl font-semibold">Add a sign-in code first</h1>
+        <p className="mb-5 mt-2 text-slate-600">
+          {session!.workspace.name} asks everyone to sign in with a code from their phone as well. You need an authenticator app, for example
+          Google Authenticator or Microsoft Authenticator.
+        </p>
+        <TwoStepCard />
+        <button type="button" className="btn btn-quiet mt-3" onClick={() => void logout()}>
+          Sign out
+        </button>
+      </div>
+    </main>
+  );
 }
 
 /** An unknown address: with the menu for people who are signed in, and with the way home for everybody else. */
@@ -128,6 +152,7 @@ export function App() {
                 <Route path="aliases" element={<AliasesPage />} />
                 <Route path="price-rules" element={<PriceRulesPage />} />
                 <Route path="onboarding" element={<OnboardingPage />} />
+                <Route path="team" element={<TeamPage />} />
                 <Route path="settings" element={<SettingsPage />} />
                 <Route path="admin" element={<AdminPage />} />
               </Route>

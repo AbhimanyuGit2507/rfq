@@ -3,12 +3,14 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { CircleCheck } from 'lucide-react';
 import { apiFetch } from '../api/client';
-import { describeNotice, useNotices } from '../components/Notifications';
+import { describeNotice, type Notice, useMarkRead, useNotices } from '../components/Notifications';
 import { type InboxItem, RequestRow } from '../components/RequestRow';
 import { HexMark } from '../components/HexMark';
+import { FirstSteps } from '../components/FirstSteps';
 import { UnreadMail, useUnreadMail } from '../components/UnreadMail';
 import { EmptyState, PageHeader } from '../components/ui';
 import { useAuth } from '../lib/auth';
+import { useSetup } from '../lib/setup';
 import { formatDate, formatMoney, formatRelativeAge } from '../lib/format';
 
 function Block({ title, more, children }: { title: string; more?: { to: string; label: string }; children: React.ReactNode }) {
@@ -38,6 +40,29 @@ interface OrderRow {
 const differences = (o: OrderRow) => o.differences.filter((d) => !d.resolved_at).length;
 
 const line = 'flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-3 -outline-offset-2 hover:bg-blue-50 sm:px-5';
+
+function News({ title, items }: { title: string; items: Notice[] }) {
+  const read = useMarkRead();
+  if (!items.length) return null;
+  return (
+    <Block title={title}>
+      {items.slice(0, 6).map((n) => {
+        const d = describeNotice(n);
+        return (
+          <li key={n.id}>
+            <Link to={d.to} onClick={() => void read([n.id])} className={line}>
+              <span className="min-w-0">
+                <span className="font-semibold">{d.title}</span>
+                {d.detail && <span className="block truncate text-slate-600">{d.detail}</span>}
+              </span>
+              <span className="text-xs text-slate-500">{formatRelativeAge(n.createdAt)} ago</span>
+            </Link>
+          </li>
+        );
+      })}
+    </Block>
+  );
+}
 
 /** What needs this person now, most urgent first. Empty sections are left out. */
 export function TodayPage() {
@@ -72,7 +97,10 @@ export function TodayPage() {
         '/v1/orders',
       ),
   });
-  const replies = (notices?.items ?? []).filter((n) => !n.readAt && n.kind.startsWith('buyer.'));
+  const news = (notices?.items ?? []).filter((n) => !n.readAt);
+  const replies = news.filter((n) => n.kind.startsWith('buyer.'));
+  // What a colleague did that this person has to know about. An approval asked for is in the list below anyway.
+  const fromTeam = news.filter((n) => ['rfq.assigned', 'work.handed_over', 'quote.approved', 'quote.sent_back'].includes(n.kind));
   // Purchase orders are listed as orders to check. A rep sees their own work and what nobody has taken; a manager's list is the same, so it stays short.
   const todo = (requests?.items ?? []).filter((r) => r.intent !== 'PURCHASE_ORDER' && (!r.ownerUserId || r.ownerUserId === session?.user.id));
   const waiting = approvals?.items ?? [];
@@ -80,7 +108,10 @@ export function TodayPage() {
   const expiring = stale?.items ?? [];
   const toCheck = (orders?.items ?? []).filter((o) => o.status === 'pending_review');
   const unread = useUnreadMail().data?.items ?? [];
-  const nothing = !unread.length && !replies.length && !todo.length && !waiting.length && !due.length && !expiring.length && !toCheck.length;
+  const nothing = !unread.length && !replies.length && !fromTeam.length && !todo.length && !waiting.length && !due.length && !expiring.length && !toCheck.length;
+
+  // Before the first request there is only the setup to do.
+  const notStarted = useSetup().steps.some((s) => s.id === 'request' && !s.done);
 
   const firstName = session?.user.name.split(' ')[0];
 
@@ -89,29 +120,14 @@ export function TodayPage() {
       <PageHeader title="Today" subtitle={firstName ? `What needs you, ${firstName}.` : undefined} />
       <div className="page space-y-6">
         <UnreadMail />
+        <FirstSteps />
 
-        {!isLoading && nothing && (
+        {!isLoading && nothing && !notStarted && (
           <EmptyState icon={CircleCheck} title="You are up to date" description="New requests and buyer replies appear here." />
         )}
 
-        {replies.length > 0 && (
-          <Block title="Buyers who answered">
-            {replies.slice(0, 6).map((n) => {
-              const d = describeNotice(n);
-              return (
-                <li key={n.id}>
-                  <Link to={d.to} className={line}>
-                    <span className="min-w-0">
-                      <span className="font-semibold">{d.title}</span>
-                      {d.detail && <span className="block truncate text-slate-600">{d.detail}</span>}
-                    </span>
-                    <span className="text-xs text-slate-500">{formatRelativeAge(n.createdAt)}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </Block>
-        )}
+        <News title="Buyers who answered" items={replies} />
+        <News title="From your colleagues" items={fromTeam} />
 
         {waiting.length > 0 && (
           <Block title="Waiting for your approval" more={{ to: '/approvals', label: 'All approvals' }}>

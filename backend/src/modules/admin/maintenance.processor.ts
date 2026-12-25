@@ -1,13 +1,16 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import type { Queue } from 'bullmq';
+import type { Job, Queue } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
+import { AlertsService } from '../notifications/alerts.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { ExportsService } from './exports.service.js';
+
+const ALERTS = 'alerts.email';
 
 /** Hourly housekeeping: expired downloads, and workspaces whose deletion is due (§23.6). */
 @Injectable()
@@ -18,6 +21,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly storage: StorageService,
     private readonly exportsSvc: ExportsService,
     private readonly weekly: WeeklyService,
+    private readonly alerts: AlertsService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -29,9 +33,14 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
       { every: 60 * 60_000 },
       { name: 'maintenance.tick', opts: { removeOnComplete: true, removeOnFail: 20 } },
     );
+    await this.queue.upsertJobScheduler('alerts-tick', { every: 5 * 60_000 }, { name: ALERTS, opts: { removeOnComplete: true, removeOnFail: 20 } });
   }
 
-  async process(): Promise<void> {
+  async process(job: Job): Promise<void> {
+    if (job.name === ALERTS) {
+      for (const t of await this.platform.listActiveTenants()) await this.attempt('alert emails', t.id, () => this.alerts.runFor(t.id));
+      return;
+    }
     await this.deleteDueWorkspaces();
     for (const t of await this.platform.listActiveTenants()) {
       await this.attempt('export clean-up', t.id, () => this.exportsSvc.cleanUp(t.id));

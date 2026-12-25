@@ -44,9 +44,8 @@ const UploadCompleteSchema = z.object({
         storageKey: z.string().min(1),
       }),
     )
-    .min(1)
     .max(20),
-});
+}).refine((b) => b.files.length > 0 || Boolean(b.bodyText?.trim()), { message: 'Paste the email or choose a file' });
 
 @Controller('v1')
 export class IntakeController {
@@ -109,7 +108,7 @@ export class IntakeController {
   @RequirePermission('quote:edit')
   async completeUpload(
     @CurrentSession() session: AuthenticatedSession,
-    @Param('id') uploadId: string,
+    @Param('id', new ZodValidationPipe(z.string().uuid())) uploadId: string,
     @Body(new ZodValidationPipe(UploadCompleteSchema)) body: z.infer<typeof UploadCompleteSchema>,
     @Req() req: RequestWithSession,
   ) {

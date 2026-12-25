@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
+import { ROLE_WORDS, type UserRole } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
 import { logJson } from '../../common/logger.js';
 import { systemMail } from './system-mail.js';
@@ -27,14 +28,18 @@ export class SystemMailService {
     }
   }
 
-  invite(to: string, p: { name: string; workspace: string; url: string; expiresAt: Date }): Promise<boolean> {
+  invite(to: string, p: { name: string; workspace: string; by?: string; role: UserRole; url: string; expiresAt: Date }): Promise<boolean> {
     return this.send(
       to,
-      `Your sign-in for ${p.workspace} on Counterdesk`,
+      p.by ? `${p.by} invited you to ${p.workspace} on Counterdesk` : `Your sign-in for ${p.workspace} on Counterdesk`,
       systemMail({
-        title: `Welcome to ${p.workspace}`,
-        lines: [`Hello ${p.name},`, `You now have a sign-in for ${p.workspace} on Counterdesk. Choose your password to start.`],
-        button: { label: 'Choose your password', url: p.url },
+        title: `Join ${p.workspace}`,
+        lines: [
+          `Hello ${p.name},`,
+          p.by ? `${p.by} has invited you to ${p.workspace} on Counterdesk, where buyers’ requests become quotes.` : `The Counterdesk workspace of ${p.workspace} is ready.`,
+          `You join as: ${ROLE_WORDS[p.role].name}. ${ROLE_WORDS[p.role].can}`,
+        ],
+        button: { label: 'Join', url: p.url },
         after: `The link works once, until ${p.expiresAt.toUTCString()}.`,
       }),
     );

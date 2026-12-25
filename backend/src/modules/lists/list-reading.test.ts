@@ -6,17 +6,17 @@ const read = (kind: Parameters<typeof readList>[0], rows: string[][]) => readLis
 describe('a customer list', () => {
   it('finds the columns an ERP export has, and keeps numbers and domains tidy', () => {
     const r = read('customers', [
-      ['Cust #', 'Customer Name', 'E-mail', 'Price Level', 'Terms', 'Credit Limit'],
-      ['C-1', 'Acme Supply', 'Buyer@Acme.test; ap@acme.test', 'Contractor', 'Net 30', '$5,000.00'],
+      ['Cust #', 'Customer Name', 'E-mail', 'Price Level', 'Terms', 'Credit Limit', 'Sales Rep'],
+      ['C-1', 'Acme Supply', 'Buyer@Acme.test; ap@acme.test', 'Contractor', 'Net 30', '$5,000.00', 'Dana Ruiz'],
       ['C-2', 'Home Shop', 'shop@gmail.com', '', '', ''],
       ['', 'No number', '', '', '', ''],
       ['C-1', 'Acme again', '', '', '', ''],
       ['C-3', 'Bad limit', '', '', '', 'lots'],
     ]);
     expect(r.records).toEqual([
-      { row: 2, number: 'C-1', name: 'Acme Supply', emails: ['buyer@acme.test', 'ap@acme.test'], domains: ['acme.test'], priceLevel: 'Contractor', terms: 'Net 30', creditLimit: '5000.00' },
+      { row: 2, number: 'C-1', name: 'Acme Supply', emails: ['buyer@acme.test', 'ap@acme.test'], domains: ['acme.test'], priceLevel: 'Contractor', terms: 'Net 30', creditLimit: '5000.00', rep: 'Dana Ruiz' },
       // An address at a free mail service says who one person is, not who works at the company.
-      { row: 3, number: 'C-2', name: 'Home Shop', emails: ['shop@gmail.com'], domains: [], priceLevel: null, terms: null, creditLimit: null },
+      { row: 3, number: 'C-2', name: 'Home Shop', emails: ['shop@gmail.com'], domains: [], priceLevel: null, terms: null, creditLimit: null, rep: null },
     ]);
     expect(r.problems.map((p) => p.row)).toEqual([4, 5, 6]);
     expect(r.problems[2]!.message).toContain('lots');

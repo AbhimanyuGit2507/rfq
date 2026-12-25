@@ -12,6 +12,8 @@ export interface ListCheck<R = never> {
   ready: number;
   problems: Array<{ row: number; message: string }>;
   problemCount: number;
+  /** What was read but could not be used, though the rows are added. */
+  notes: string[];
   saved: { added: number; updated: number } | null;
   records?: R[];
 }
@@ -217,6 +219,11 @@ export function ListImport<R = never>({
               </ul>
             </details>
           )}
+          {check.notes.map((n) => (
+            <p key={n} className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">
+              {n}
+            </p>
+          ))}
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"

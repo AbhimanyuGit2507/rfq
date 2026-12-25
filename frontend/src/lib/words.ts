@@ -27,7 +27,13 @@ export const activityName = lookup({
   'auth.login': 'Signed in',
   'auth.logout': 'Signed out',
   'auth.password_set': 'New password chosen',
+  'auth.mfa_enabled': 'Sign-in codes turned on',
+  'auth.mfa_replaced': 'Sign-in codes moved to another phone',
   'user.create': 'Person added',
+  'user.invite': 'Invited',
+  'user.invite_withdrawn': 'Invitation taken back',
+  'user.hand_over': 'Work handed over',
+  'customer.rep': 'Rep of a customer changed',
   'user.password_link': 'Password link made',
   'user.two_step_reset': 'Sign-in codes turned off for someone',
   'list.import': 'Customers or prices added from a file',
@@ -48,7 +54,7 @@ export const activityName = lookup({
   'erp.charge_mapping': 'ERP freight item chosen',
   'export.created': 'Workspace data downloaded',
   'settings.update': 'Settings changed',
-  'thresholds.update': 'Lowest margin changed',
+  'thresholds.update': 'Approval rules changed',
   'user.update': 'Person changed',
   'mailbox.create': 'Email address created',
   'mail.connected': 'Mailbox connected',
@@ -66,6 +72,8 @@ export const activityName = lookup({
   'quote.buyer_link_created': 'Buyer link made',
   'quote.buyer_link_accepted': 'Buyer accepted a quote',
   'quote.buyer_link_commented': 'Buyer asked a question',
+  'quote.buyer_link_withdrawn': 'Buyer link taken back',
+  'quote.buyer_changes': 'Buyer asked for changes',
 });
 
 export const meterName = lookup({ document_units: 'Documents read', lines: 'Lines quoted' });

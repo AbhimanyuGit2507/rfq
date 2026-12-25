@@ -1,60 +1,24 @@
 import crypto from 'node:crypto';
-import net from 'node:net';
 import * as OTPAuth from 'otpauth';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SystemMailService } from '../src/modules/mail/system-mail.service.js';
 import { provisionWorkspace } from '../src/modules/workspace/provision.js';
 import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
+import { type FakeSmtp, fakeSmtp } from './fake-smtp.js';
 import { PASSWORD, type Stack, startStack } from './harness.js';
 
 let s: Stack;
-let smtp: net.Server;
-const mails: string[] = [];
+let smtp: FakeSmtp;
 
-/** Just enough of a mail server to receive a message. */
-function fakeSmtp(): Promise<number> {
-  smtp = net.createServer((sock) => {
-    let data = '';
-    let inBody = false;
-    sock.write('220 test\r\n');
-    sock.on('data', (chunk) => {
-      data += chunk.toString();
-      if (inBody) {
-        if (!data.includes('\r\n.\r\n')) return;
-        mails.push(data.replace(/=\r\n/g, '').replace(/=3D/g, '='));
-        inBody = false;
-        data = '';
-        return void sock.write('250 ok\r\n');
-      }
-      for (const line of data.split('\r\n').slice(0, -1)) {
-        if (/^DATA/i.test(line)) {
-          inBody = true;
-          sock.write('354 go\r\n');
-        } else if (/^QUIT/i.test(line)) sock.end('221 bye\r\n');
-        else sock.write('250 ok\r\n');
-      }
-      data = '';
-    });
-    sock.on('error', () => undefined);
-  });
-  return new Promise((resolve) => smtp.listen(0, '127.0.0.1', () => resolve((smtp.address() as net.AddressInfo).port)));
-}
-const mailTo = async (address: string) => {
-  for (let i = 0; i < 50; i++) {
-    const found = mails.findIndex((m) => m.includes(`To: ${address}`));
-    if (found >= 0) return mails.splice(found, 1)[0]!;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`No mail to ${address}`);
-};
+const mailTo = (address: string) => smtp.mailTo(address);
 const linkIn = (mail: string) => mail.match(/set-password#([0-9a-f]{64})/)![1]!;
 const http = () => request(s.app.getHttpServer());
 const basic = (password: string) => `Basic ${Buffer.from(`inbound:${password}`).toString('base64')}`;
 
 beforeAll(async () => {
-  const port = await fakeSmtp();
-  s = await startStack({ SMTP_URL: `smtp://127.0.0.1:${port}?ignoreTLS=true`, MAIL_FROM: 'Counterdesk <hello@counterdesk.test>', PILOT_REQUESTS_TO: 'pilots@counterdesk.test' });
+  smtp = await fakeSmtp();
+  s = await startStack({ SMTP_URL: `smtp://127.0.0.1:${smtp.port}?ignoreTLS=true`, MAIL_FROM: 'Counterdesk <hello@counterdesk.test>', PILOT_REQUESTS_TO: 'pilots@counterdesk.test' });
 });
 afterAll(async () => {
   await s?.close();
@@ -116,7 +80,7 @@ describe('people', () => {
     expect(unknown.body).toEqual(known.body);
     await http().post('/v1/auth/password-link/use').send({ token: linkIn(await mailTo('rae@acme.test')), password: 'A-longer-one-2' }).expect(200);
     await http().post('/v1/auth/login').send({ email: 'rae@acme.test', password: 'A-longer-one-2' }).expect(200);
-    expect(mails.filter((m) => m.includes('nobody@'))).toHaveLength(0);
+    expect(smtp.mails.filter((m) => m.includes('nobody@'))).toHaveLength(0);
   });
 
   it('get back in when their phone is gone', async () => {

@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Tags,
   Truck,
+  Users,
   X,
 } from 'lucide-react';
 import { apiFetch, setCsrfToken } from '../api/client';
@@ -142,6 +143,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
       items: [
         { to: '/reports', label: 'Reports', icon: ChartColumn, show: can('audit:view') },
         { to: '/onboarding', label: 'Setup', icon: ListChecks, show: can('admin:users') },
+        { to: '/team', label: 'Team', icon: Users, show: can('admin:users') },
         { to: '/settings', label: 'Settings', icon: Settings2, show: can('thresholds:manage') || can('admin:users') },
         { to: '/admin', label: 'System', icon: Activity, show: can('audit:view') || can('admin:replay') },
       ],

@@ -1,63 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { DEFAULT_MARGIN_FLOOR } from '@cd/contracts';
 import { ErpSettingsSection } from './ErpSettings';
-import { PeopleSettings } from './PeopleSettings';
 import { WorkspaceData } from './WorkspaceData';
 import { CompanyDetails } from './CompanyDetails';
 import { HexMark } from '../components/HexMark';
-import { Meter, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
+import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
 import { formatDateTime } from '../lib/format';
 import { activityName, meterName } from '../lib/words';
-
-export function OnboardingPage() {
-  const { data } = useQuery({
-    queryKey: ['setup'],
-    queryFn: () => apiFetch<{ steps: Array<{ id: string; label: string; to: string; done: boolean }> }>('/v1/settings/setup'),
-  });
-  const { data: mailboxes } = useQuery({
-    queryKey: ['mailboxes'],
-    queryFn: () => apiFetch<{ items: Array<{ intake_address: string }> }>('/v1/mailboxes'),
-  });
-  const steps = data?.steps ?? [];
-  const done = steps.filter((s) => s.done).length;
-  const next = steps.find((s) => !s.done)?.id;
-
-  return (
-    <div className="min-h-full">
-      <PageHeader title="Setup" subtitle="Do these before you send real buyer emails here." />
-      <div className="page">
-        <section className="sheet max-w-4xl">
-          <div className="border-b border-slate-200 px-5 py-4">
-            <h2 className="mb-2 font-semibold">{!steps.length ? 'Steps' : done === steps.length ? 'Everything is ready' : `${done} of ${steps.length} done`}</h2>
-            <Meter value={(100 * done) / (steps.length || 1)} label="Setup progress" />
-          </div>
-          <ol className="divide-y divide-slate-100">
-            {steps.map((s) => (
-              <li key={s.id} className="flex items-center justify-between gap-4 px-5 py-3.5">
-                <span className="flex items-center gap-3">
-                  <HexMark state={s.done ? 'settled' : 'open'} className="h-5 w-5" label={s.done ? 'Done' : 'Not done'} />
-                  <span className={s.done ? 'text-slate-600' : 'font-semibold'}>
-                    {s.label}
-                    {s.id === 'email' && mailboxes?.items[0] && (
-                      <span className="block break-all text-xs font-normal text-slate-600">{mailboxes.items[0].intake_address}</span>
-                    )}
-                  </span>
-                </span>
-                <Link to={s.to} className={`btn ${s.done ? '' : s.id === next ? 'btn-primary' : ''}`}>
-                  {s.done ? 'Open' : 'Do this'}
-                </Link>
-              </li>
-            ))}
-          </ol>
-        </section>
-      </div>
-    </div>
-  );
-}
 
 const asPercent = (share: string) => String(Number((Number(share) * 100).toFixed(2)));
 
@@ -69,6 +21,7 @@ export function SettingsPage() {
   const [regionPack, setRegionPack] = useState<'us' | 'ca' | 'uk'>('us');
   const [validityDays, setValidityDays] = useState('30');
   const [marginFloorDraft, setMarginFloorDraft] = useState('');
+  const [approvalTotal, setApprovalTotal] = useState('');
 
   const { data: settings } = useQuery({
     queryKey: ['settings'],
@@ -97,7 +50,11 @@ export function SettingsPage() {
   useEffect(() => {
     const mf = thresholds?.items.find((t) => t.scope === 'tenant' && t.key === 'margin.floor') ??
       thresholds?.items.find((t) => t.key === 'margin_floor');
-    if (thresholds) setMarginFloorDraft(asPercent(mf?.value ?? DEFAULT_MARGIN_FLOOR));
+    const total = thresholds?.items.find((t) => t.scope === 'tenant' && t.key === 'approval.total')?.value;
+    if (thresholds) {
+      setMarginFloorDraft(asPercent(mf?.value ?? DEFAULT_MARGIN_FLOOR));
+      setApprovalTotal(Number(total ?? 0) > 0 ? total! : '');
+    }
   }, [thresholds]);
 
   const saveSettings = async (e: React.FormEvent) => {
@@ -125,13 +82,16 @@ export function SettingsPage() {
       await apiFetch('/v1/thresholds', {
         method: 'PATCH',
         body: JSON.stringify({
-          items: [{ key: 'margin.floor', scope: 'tenant', scopeRef: '', value: String(Number((Number(marginFloorDraft) / 100).toFixed(4))) }],
+          items: [
+            { key: 'margin.floor', scope: 'tenant', scopeRef: '', value: String(Number((Number(marginFloorDraft) / 100).toFixed(4))) },
+            { key: 'approval.total', scope: 'tenant', scopeRef: '', value: approvalTotal.trim() || '0' },
+          ],
         }),
       });
-      notify('success', 'Lowest margin saved');
+      notify('success', 'Approval rules saved');
       void qc.invalidateQueries({ queryKey: ['thresholds'] });
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The margin was not saved. Try again.');
+      notify('error', err instanceof ApiError ? err.message : 'The rules were not saved. Try again.');
     }
   };
 
@@ -185,14 +145,22 @@ export function SettingsPage() {
             </form>
           </SectionCard>
 
-          <SectionCard title="Lowest margin" subtitle="A quote below this goes to a manager.">
-            <form onSubmit={saveThreshold} className="mb-3 flex items-end gap-2">
-              <div className="flex-1">
-                <label className="label">Percent of the selling price</label>
-                <input type="number" min="0" max="99" step="0.1" required aria-label="Lowest margin in percent" value={marginFloorDraft} onChange={(e) => setMarginFloorDraft(e.target.value)} className="field" />
+          <SectionCard title="When a manager has to approve" subtitle="A quote goes to a manager when either of these is true.">
+            <form onSubmit={saveThreshold} className="space-y-3">
+              <div>
+                <label className="label" htmlFor="margin-floor">
+                  A line earns less than this percent of its price
+                </label>
+                <input id="margin-floor" type="number" min="0" max="99" step="0.1" required value={marginFloorDraft} onChange={(e) => setMarginFloorDraft(e.target.value)} className="field" />
+              </div>
+              <div>
+                <label className="label" htmlFor="approval-total">
+                  The whole quote is above this amount
+                </label>
+                <input id="approval-total" type="number" min="0" step="0.01" placeholder="No limit" value={approvalTotal} onChange={(e) => setApprovalTotal(e.target.value)} className="field" />
               </div>
               <button type="submit" className="btn btn-primary">
-                Save margin
+                Save rules
               </button>
             </form>
           </SectionCard>
@@ -200,7 +168,7 @@ export function SettingsPage() {
 
         <ErpSettingsSection />
 
-        <SectionCard title="Email addresses" subtitle="Have your mail server redirect buyer emails to the address shown and they become requests. Use a redirect, not a forward: a forward hides who the buyer is.">
+        <SectionCard title="Email addresses" subtitle="Have your mail server send a copy of buyer emails to the address shown and they become requests. Setup has the steps for Microsoft 365 and Google. An ordinary forward does not work: it hides who the buyer is.">
           <form onSubmit={addMailbox} className="mb-3 flex gap-2">
             <input
               type="email"
@@ -226,7 +194,6 @@ export function SettingsPage() {
           </div>
         </SectionCard>
 
-        <PeopleSettings />
         <WorkspaceData />
       </div>
     </div>
@@ -274,7 +241,7 @@ export function AdminPage() {
   });
   const { data: audit } = useQuery({
     queryKey: ['admin', 'audit'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string; action: string; entity: string; at: string }> }>('/v1/audit'),
+    queryFn: () => apiFetch<{ items: Array<{ id: string; action: string; entity: string; at: string; who: string | null; about: string | null }> }>('/v1/audit'),
   });
 
   return (
@@ -329,8 +296,12 @@ export function AdminPage() {
         <SectionCard title="Recent activity">
           <div className="divide-y divide-slate-100">
             {audit?.items.slice(0, 20).map((e) => (
-              <div key={e.id} className="flex items-center justify-between py-2">
-                <span>{activityName(e.action)}</span>
+              <div key={e.id} className="flex items-baseline justify-between gap-4 py-2">
+                <span>
+                  {activityName(e.action)}
+                  {e.about && ` (${e.about})`}
+                  {e.who && <span className="text-slate-600">, by {e.who}</span>}
+                </span>
                 <span className="text-xs text-slate-600 tabular-nums">{formatDateTime(e.at)}</span>
               </div>
             ))}

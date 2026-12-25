@@ -36,13 +36,14 @@ export function nextStep(r: InboxItem): { text: string; state: 'open' | 'manager
   }
   if (!r.quotationId) return null;
   if (r.quoteStatus === 'sent') return { text: 'Sent', state: 'settled' };
+  // What a manager had to look at has been looked at.
+  if (r.quoteStatus === 'approved') return { text: 'Approved, ready to send', state: 'settled' };
   const parts = [
     ...(r.customerName ? [] : ['Choose the customer']),
     ...(r.openLineCount > 0 ? [`${r.openLineCount} of ${r.lineCount} lines ${r.openLineCount === 1 ? 'needs' : 'need'} you`] : []),
   ];
   if (parts.length > 0) return { text: parts.join(', '), state: 'open' };
   if (r.criticalCount > 0) return { text: r.reasons[0] ?? 'Needs a manager', state: 'manager' };
-  if (r.quoteStatus === 'approved') return { text: 'Approved, ready to send', state: 'settled' };
   return { text: 'Ready to approve', state: 'settled' };
 }
 

@@ -8,19 +8,14 @@ import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { assertVisible, isLimitedToOwn } from '../auth/request-visibility.js';
 import { StorageService } from '../storage/storage.service.js';
-import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
+import { TenancyService } from '../tenancy/tenancy.service.js';
+import { giveRequests } from '../workspace/ownership.js';
 import { QuotationsService } from './quotations.service.js';
 
 const AssignSchema = z.object({ ownerUserId: z.string().uuid().nullable() });
 const AssignManySchema = AssignSchema.extend({ ids: z.array(z.string().uuid()).min(1).max(100) });
 
 /** Work can only be given to someone who can do it. */
-async function assertCanOwn(tx: TenantTx, userId: string | null): Promise<void> {
-  if (!userId) return;
-  const user = await tx.user.findFirst({ where: { id: userId, status: 'active', role: { not: 'readonly' } } });
-  if (!user) throw new AppError('VALIDATION_FAILED', 'That person cannot be given requests', HttpStatus.BAD_REQUEST);
-}
-
 @Controller('v1/rfqs')
 export class RfqsController {
   constructor(
@@ -246,9 +241,7 @@ export class RfqsController {
     @Body(new ZodValidationPipe(AssignSchema)) body: z.infer<typeof AssignSchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      await assertCanOwn(tx, body.ownerUserId);
-      await tx.rfq.update({ where: { id }, data: { owner_user_id: body.ownerUserId } });
-      await tx.quotation.updateMany({ where: { rfq_id: id }, data: { owner_user_id: body.ownerUserId } });
+      await giveRequests(tx, session, [id], body.ownerUserId);
       return { ok: true };
     });
   }
@@ -260,11 +253,9 @@ export class RfqsController {
     @Body(new ZodValidationPipe(AssignManySchema)) body: z.infer<typeof AssignManySchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      await assertCanOwn(tx, body.ownerUserId);
       // A rep limited to their own work cannot move a colleague's by naming its id.
       for (const id of body.ids) await assertVisible(tx, session, 'rfq', id);
-      await tx.rfq.updateMany({ where: { id: { in: body.ids } }, data: { owner_user_id: body.ownerUserId } });
-      await tx.quotation.updateMany({ where: { rfq_id: { in: body.ids } }, data: { owner_user_id: body.ownerUserId } });
+      await giveRequests(tx, session, body.ids, body.ownerUserId);
       return { count: body.ids.length };
     });
   }

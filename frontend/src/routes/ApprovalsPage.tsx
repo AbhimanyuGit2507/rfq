@@ -53,7 +53,7 @@ export function ApprovalsPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Approvals" subtitle="Quotes a rep finished that go below your margin, over a credit limit, or offer something other than what was asked for." />
+      <PageHeader title="Approvals" subtitle="Quotes a rep finished that go below your margin, above your limit for a total or over a customer’s credit, or offer something other than what was asked for." />
 
       <div className="page">
         {isLoading ? (

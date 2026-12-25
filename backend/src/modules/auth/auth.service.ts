@@ -22,6 +22,8 @@ const MFA_MAX_PER_USER = 10;
 const MFA_LOCK_SECONDS = 15 * 60;
 
 const PASSWORD_LINK_DAYS = 3;
+/** Someone new may be away. */
+const INVITATION_DAYS = 7;
 
 const deadLink = () =>
   new AppError(
@@ -43,6 +45,8 @@ export interface AuthenticatedSession {
   permissions: readonly Permission[];
   csrfToken: string;
   mfaEnabled: boolean;
+  /** The workspace asks everyone for sign-in codes and this person has none yet. */
+  mustAddTwoStep: boolean;
 }
 
 @Injectable()
@@ -295,6 +299,7 @@ export class AuthService {
         permissions: ROLE_PERMISSIONS[role],
         csrfToken,
         mfaEnabled: params.mfaEnabled,
+        mustAddTwoStep: false,
       },
     };
   }
@@ -312,9 +317,11 @@ export class AuthService {
 
     await this.platform.touchSession(tokenHash);
 
-    let user = await this.tenancy.withTenant(rec.tenant_id, async (tx) => {
-      return tx.user.findUnique({ where: { id: rec.user_id } });
-    });
+    const found = await this.tenancy.withTenant(rec.tenant_id, async (tx) => ({
+      user: await tx.user.findUnique({ where: { id: rec.user_id } }),
+      settings: await tx.tenantSettings.findUnique({ where: { tenant_id: rec.tenant_id }, select: { require_two_step: true } }),
+    }));
+    let user = found.user;
 
     // Multi-tenant memberships: resolve role from platform.memberships & profile from home tenant (§8.3)
     if (!user) {
@@ -350,13 +357,15 @@ export class AuthService {
       permissions: ROLE_PERMISSIONS[role],
       csrfToken: this.deriveCsrfToken(tokenHash),
       mfaEnabled: false,
+      mustAddTwoStep: Boolean(found.settings?.require_two_step) && !(await this.platform.lookupLogin(user.email))?.mfa_enabled,
     };
   }
 
   /** A link for choosing a password, for a new person or a forgotten one. The part after # never reaches a server log. */
   async issuePasswordLink(tenantId: string, userId: string, createdBy: string): Promise<{ url: string; expiresAt: Date }> {
     const token = crypto.randomBytes(32).toString('hex');
-    const expiresAt = new Date(Date.now() + PASSWORD_LINK_DAYS * 86_400_000);
+    const isNew = await this.tenancy.withTenant(tenantId, (tx) => tx.user.count({ where: { id: userId, status: 'invited' } }));
+    const expiresAt = new Date(Date.now() + (isNew ? INVITATION_DAYS : PASSWORD_LINK_DAYS) * 86_400_000);
     if (!(await this.platform.issuePasswordLink({ tokenHash: sha256Bytes(token), userId, tenantId, createdBy, expiresAt }))) {
       throw new AppError('INVALID_TRANSITION', 'This person cannot sign in. Turn their account on first.', HttpStatus.CONFLICT);
     }
@@ -374,18 +383,36 @@ export class AuthService {
     await this.mail.newPassword(email, link);
   }
 
-  async checkPasswordLink(token: string): Promise<{ email: string; workspace: string }> {
+  async checkPasswordLink(token: string) {
     const link = await this.platform.findPasswordLink(sha256Bytes(token));
     if (!link) throw deadLink();
-    return { email: link.email, workspace: link.tenant_name };
+    return this.tenancy.withTenant(link.tenant_id, async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: link.user_id }, select: { name: true, role: true, status: true } });
+      const invited = user?.status === 'invited';
+      const [by] = invited
+        ? await tx.$queryRaw<Array<{ name: string }>>`
+            SELECT u.name FROM public.audit_events a JOIN public.users u ON u.id::text = a.actor_id::text
+            WHERE a.entity = 'user' AND a.action = 'user.invite' AND a.entity_id::text = ${link.user_id}
+            ORDER BY a.at DESC LIMIT 1
+          `
+        : [];
+      return { email: link.email, workspace: link.tenant_name, name: user?.name ?? '', role: user?.role ?? null, invited, invitedBy: by?.name ?? null };
+    });
   }
 
-  async usePasswordLink(token: string, password: string): Promise<{ email: string }> {
-    const { email } = await this.checkPasswordLink(token);
+  /**
+   * Someone invited is signed in at once: they have just shown that the invitation reached them. Whoever forgot
+   * a password goes through the sign-in page, where their codes are asked for.
+   */
+  async usePasswordLink(token: string, password: string, from: { name?: string; ip?: string | null; userAgent?: string | null } = {}) {
+    const { email, invited } = await this.checkPasswordLink(token);
     const used = await this.platform.usePasswordLink(sha256Bytes(token), await this.hashPassword(password));
     if (!used) throw deadLink();
     await this.tenancy.withTenant(used.tenant_id, async (tx) => {
-      await tx.user.updateMany({ where: { id: used.user_id, status: 'invited' }, data: { status: 'active', updated_at: new Date() } });
+      await tx.user.updateMany({
+        where: { id: used.user_id, status: 'invited' },
+        data: { status: 'active', ...(from.name ? { name: from.name } : {}), updated_at: new Date() },
+      });
       await this.audit.log(tx, {
         tenantId: used.tenant_id,
         actorType: 'user',
@@ -395,7 +422,26 @@ export class AuthService {
         entityId: used.user_id,
       });
     });
-    return { email };
+    const signIn = invited
+      ? await this.issueSession({ userId: used.user_id, tenantId: used.tenant_id, mfaEnabled: false, ip: from.ip, userAgent: from.userAgent })
+      : null;
+    return { email, signIn };
+  }
+
+  /** Ends every session, on this device too, and starts a new one here. */
+  async changePassword(session: AuthenticatedSession, current: string, next: string, from: { ip?: string | null; userAgent?: string | null }) {
+    await this.confirmPassword(session, current);
+    const token = crypto.randomBytes(32).toString('hex');
+    const identity = await this.platform.lookupLogin(session.email);
+    await this.platform.issuePasswordLink({
+      tokenHash: sha256Bytes(token),
+      userId: session.userId,
+      tenantId: identity!.tenant_id,
+      createdBy: session.userId,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await this.usePasswordLink(token, next);
+    return this.issueSession({ userId: session.userId, tenantId: identity!.tenant_id, mfaEnabled: identity!.mfa_enabled, ...from });
   }
 
   /** Asks for the password again before something that cannot be undone. */

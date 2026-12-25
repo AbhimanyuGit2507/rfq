@@ -1,16 +1,12 @@
-import { getConfig } from '../../common/config.js';
-import { systemMail } from '../mail/system-mail.js';
 import crypto from 'node:crypto';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
-import { CreateUserRequestSchema, UserRoleSchema } from '@cd/contracts';
+import { hasPermission } from '@cd/contracts';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
-import { AuthService } from '../auth/auth.service.js';
-import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { newIntakeAddress } from '../workspace/provision.js';
@@ -45,6 +41,7 @@ const PatchSettingsSchema = z.object({
   requireShipTo: z.boolean().optional(),
   requireDueDate: z.boolean().optional(),
   weeklyEmail: z.boolean().optional(),
+  requireTwoStep: z.boolean().optional(),
   featureFlags: z.record(z.string(), z.boolean()).optional(),
 });
 
@@ -53,6 +50,7 @@ const share = (label: string) =>
 const THRESHOLD_VALUES: Record<string, z.ZodType<string>> = {
   'confidence.green': share('Confidence'),
   'margin.floor': share('The lowest margin'),
+  'approval.total': z.string().regex(/^\d{1,9}(\.\d{1,2})?$/, 'Has to be an amount, or 0 for no limit'),
   'qty.anomaly.multiplier': z.string().regex(/^[1-9]\d*(\.\d+)?$/, 'Has to be a number of at least 1'),
   'cost.stale.days': z.string().regex(/^\d+$/, 'Has to be a whole number of days'),
   'cost.volatile.categories': z.string(),
@@ -75,13 +73,6 @@ const PatchThresholdsSchema = z.object({
   ),
 });
 
-const ConfirmSchema = z.object({ password: z.string().min(1).max(200) });
-const PatchUserSchema = z.object({
-  name: z.string().min(1).optional(),
-  role: UserRoleSchema.optional(),
-  status: z.enum(['active', 'disabled']).optional(),
-});
-
 const CreateMailboxSchema = z.object({
   displayAddress: z.string().email(),
 });
@@ -91,9 +82,7 @@ export class SettingsController {
   constructor(
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
-    private readonly auth: AuthService,
     private readonly audit: AuditService,
-    private readonly mail: SystemMailService,
   ) {}
 
   @Get('settings')
@@ -108,26 +97,28 @@ export class SettingsController {
   @RequirePermission('admin:users')
   async setupStatus(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const [settings, items, customers, mailboxes, users, requests, approved, floor] = await Promise.all([
+      const [settings, items, customers, heard, users, requests, sent, floor] = await Promise.all([
         tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } }),
         tx.catalogItem.count(),
         tx.customer.count(),
-        tx.mailbox.count(),
+        tx.mailbox.count({ where: { kind: { not: 'upload' }, last_message_at: { not: null } } }),
         tx.user.count({ where: { status: { not: 'disabled' } } }),
         tx.rfq.count(),
-        tx.quoteVersion.count({ where: { approved_at: { not: null } } }),
-        tx.threshold.count({ where: { key: 'margin.floor' } }),
+        // Sent from here, or by the rep's own mail with a link the buyer has answered.
+        Promise.all([tx.quoteVersion.count({ where: { sent_at: { not: null } } }), tx.buyerResponse.count()]).then(([a, b]) => a + b),
+        tx.threshold.count({ where: { key: { in: ['margin.floor', 'approval.total'] } } }),
       ]);
       const branding = (settings?.branding ?? {}) as Record<string, string | null>;
       const steps = [
-        { id: 'company', label: 'Add your company name and address', to: '/settings', done: Boolean(branding.address) },
-        { id: 'catalog', label: 'Bring in your items', to: '/catalog', done: items > 0 },
-        { id: 'customers', label: 'Bring in your customers', to: '/customers', done: customers > 0 },
-        { id: 'email', label: 'Create the address buyer emails are redirected to', to: '/settings', done: mailboxes > 0 },
-        { id: 'margin', label: 'Set the lowest margin a rep may quote', to: '/settings', done: floor > 0 },
-        { id: 'team', label: 'Invite the people who will quote', to: '/settings', done: users > 1 },
-        { id: 'request', label: 'Try one real request', to: '/inbox', done: requests > 0 },
-        { id: 'quote', label: 'Approve your first quote', to: '/inbox', done: approved > 0 },
+        { id: 'company', done: Boolean(branding.address) },
+        { id: 'catalog', done: items > 0 },
+        { id: 'request', done: requests > 0 },
+        { id: 'customers', done: customers > 0 },
+        { id: 'margin', done: floor > 0 },
+        { id: 'team', done: users > 1 },
+        // An address is there from the start. What counts is that a buyer's email has come through it.
+        { id: 'email', done: heard > 0 },
+        { id: 'quote', done: sent > 0 },
       ];
       return { steps };
     });
@@ -139,6 +130,14 @@ export class SettingsController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(PatchSettingsSchema)) body: z.infer<typeof PatchSettingsSchema>,
   ) {
+    if (body.requireTwoStep !== undefined) {
+      if (!hasPermission(session.role, 'admin:users')) {
+        throw new AppError('FORBIDDEN', 'Only an admin can change this', HttpStatus.FORBIDDEN);
+      }
+      if (body.requireTwoStep && !(await this.platform.lookupLogin(session.email))?.mfa_enabled) {
+        throw new AppError('VALIDATION_FAILED', 'Turn on sign-in codes for yourself first, under Your account', HttpStatus.BAD_REQUEST);
+      }
+    }
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const updated = await tx.tenantSettings.update({
         where: { tenant_id: session.tenantId },
@@ -152,6 +151,7 @@ export class SettingsController {
           ...(body.requireShipTo !== undefined ? { require_ship_to: body.requireShipTo } : {}),
           ...(body.requireDueDate !== undefined ? { require_due_date: body.requireDueDate } : {}),
           ...(body.weeklyEmail !== undefined ? { weekly_email: body.weeklyEmail } : {}),
+          ...(body.requireTwoStep !== undefined ? { require_two_step: body.requireTwoStep } : {}),
           ...(body.featureFlags !== undefined ? { feature_flags: body.featureFlags as object } : {}),
           updated_at: new Date(),
         },
@@ -214,173 +214,6 @@ export class SettingsController {
       });
       return { items: await tx.threshold.findMany({ orderBy: { key: 'asc' } }) };
     });
-  }
-
-  @Get('users')
-  @RequirePermission('admin:users')
-  async listUsers(@CurrentSession() session: AuthenticatedSession) {
-    return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      return { items: await tx.user.findMany({ orderBy: { created_at: 'asc' } }) };
-    });
-  }
-
-  @Post('users')
-  @RequirePermission('admin:users')
-  async createUser(
-    @CurrentSession() session: AuthenticatedSession,
-    @Body(new ZodValidationPipe(CreateUserRequestSchema)) body: z.infer<typeof CreateUserRequestSchema>,
-  ) {
-    const userId = crypto.randomUUID();
-    const passHash = body.password ? await this.auth.hashPassword(body.password) : null;
-
-    const taken = () => new AppError('INVALID_TRANSITION', 'Someone already signs in with that email', HttpStatus.CONFLICT);
-    const created = await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const email = body.email.trim().toLowerCase();
-      if (await tx.user.findFirst({ where: { email }, select: { id: true } })) throw taken();
-      const u = await tx.user.create({
-        data: {
-          id: userId,
-          tenant_id: session.tenantId,
-          name: body.name,
-          email,
-          role: body.role,
-          status: passHash ? 'active' : 'invited',
-        },
-      });
-      await this.audit.log(tx, {
-        tenantId: session.tenantId,
-        actorType: 'user',
-        actorId: session.userId,
-        action: 'user.create',
-        entity: 'user',
-        entityId: u.id,
-        after: { email: u.email, role: u.role },
-      });
-      return u;
-    });
-
-    try {
-      await this.platform.createIdentity(userId, session.tenantId, body.email, passHash);
-    } catch (err) {
-      // An email can sign in to one workspace only, and this one belongs to another.
-      await this.tenancy.withTenant(session.tenantId, (tx) => tx.user.delete({ where: { id: userId } }));
-      if (/23505|duplicate key/.test(String((err as Error).message))) throw taken();
-      throw err;
-    }
-    const passwordLink = passHash ? null : await this.auth.issuePasswordLink(session.tenantId, userId, session.userId);
-    const emailed = passwordLink
-      ? await this.mail.invite(created.email, {
-          name: created.name,
-          workspace: (await this.platform.getWorkspace(session.tenantId))?.name ?? 'your company',
-          ...passwordLink,
-        })
-      : false;
-    return { ...created, passwordLink, emailed };
-  }
-
-  /** A new link for someone who lost theirs or forgot their password. */
-  @Post('users/:id/password-link')
-  @RequirePermission('admin:users')
-  async createPasswordLink(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
-    await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      if (!(await tx.user.findUnique({ where: { id }, select: { id: true } }))) {
-        throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
-      }
-    });
-    const link = await this.auth.issuePasswordLink(session.tenantId, id, session.userId);
-    await this.tenancy.withTenant(session.tenantId, (tx) =>
-      this.audit.log(tx, {
-        tenantId: session.tenantId,
-        actorType: 'user',
-        actorId: session.userId,
-        action: 'user.password_link',
-        entity: 'user',
-        entityId: id,
-      }),
-    );
-    return link;
-  }
-
-  /** For someone who lost the phone with their codes. They sign in with the password and can set it up again. */
-  @Post('users/:id/two-step/reset')
-  @RequirePermission('admin:users')
-  async resetTwoStep(
-    @CurrentSession() session: AuthenticatedSession,
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(ConfirmSchema)) body: z.infer<typeof ConfirmSchema>,
-  ) {
-    if (id === session.userId) {
-      throw new AppError('VALIDATION_FAILED', 'Another admin has to do this for you', HttpStatus.BAD_REQUEST);
-    }
-    await this.auth.confirmPassword(session, body.password);
-    const email = await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const user = await tx.user.findUnique({ where: { id }, select: { email: true } });
-      if (!user) throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
-      await this.audit.log(tx, {
-        tenantId: session.tenantId,
-        actorType: 'user',
-        actorId: session.userId,
-        action: 'user.two_step_reset',
-        entity: 'user',
-        entityId: id,
-      });
-      return user.email;
-    });
-    await this.platform.setMfaSecret(id, null);
-    await this.mail.send(
-      email,
-      'Sign-in codes were turned off for you',
-      systemMail({
-        title: 'Sign-in codes were turned off for you',
-        lines: [
-          'An admin of your workspace turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.',
-        ],
-        button: { label: 'Open your account', url: `${getConfig().WEB_BASE_URL}/email` },
-        after: 'If you did not ask for this, tell your admin at once.',
-      }),
-    );
-    return { ok: true };
-  }
-
-  @Patch('users/:id')
-  @RequirePermission('admin:users')
-  async patchUser(
-    @CurrentSession() session: AuthenticatedSession,
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(PatchUserSchema)) body: z.infer<typeof PatchUserSchema>,
-  ) {
-    // So a workspace always keeps at least the admin who is making the change.
-    if (id === session.userId && (body.status === 'disabled' || (body.role !== undefined && body.role !== session.role))) {
-      throw new AppError('VALIDATION_FAILED', 'Ask another admin to change your own access', HttpStatus.BAD_REQUEST);
-    }
-    const updated = await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const existing = await tx.user.findUnique({ where: { id } });
-      if (!existing) throw new AppError('NOT_FOUND', 'User not found', HttpStatus.NOT_FOUND);
-      const u = await tx.user.update({
-        where: { id },
-        data: {
-          ...(body.name !== undefined ? { name: body.name } : {}),
-          ...(body.role !== undefined ? { role: body.role } : {}),
-          ...(body.status !== undefined ? { status: body.status } : {}),
-          updated_at: new Date(),
-        },
-      });
-      await this.audit.log(tx, {
-        tenantId: session.tenantId,
-        actorType: 'user',
-        actorId: session.userId,
-        action: 'user.update',
-        entity: 'user',
-        entityId: id,
-        before: existing,
-        after: u,
-      });
-      return u;
-    });
-    if (body.status !== undefined) {
-      await this.platform.setIdentityDisabled(id, body.status === 'disabled');
-    }
-    return updated;
   }
 
   @Get('mailboxes')

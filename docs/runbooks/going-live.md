@@ -44,10 +44,22 @@ docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml 
   --admin-email lee@boltbarn.example --buyer-address quotes@boltbarn.example --timezone America/Chicago
 ```
 
-It prints the intake address. Have the customer's mail server **redirect** the buyer address to it. A forward replaces the
-sender, and then every request seems to come from the customer.
+It prints the intake address. The admin gets an invitation by email, or the command prints the link when `SMTP_URL` is empty.
+The invitation works for seven days. From there the app leads them through **Setup**: company details, items, an old email to
+try, customers and their reps, approval rules, the team, buyer mail, first quote.
 
-The admin gets an invitation by email, or the command prints the link when `SMTP_URL` is empty.
+**Buyer mail.** The customer keeps their mailbox and has a copy sent to the intake address. Setup has text to pass on to whoever
+looks after their email:
+
+- Microsoft 365: a mail flow rule that adds the intake address as a Bcc recipient. New rules start switched off.
+- Google Workspace: a Routing rule that adds the intake address as another recipient.
+
+An ordinary forward replaces the sender, and then every request seems to come from the customer. Neither rule has been tried on a
+real Microsoft or Google account yet. Do it together with the first customer, send one test email from an outside address, and
+check that the request shows the right sender. Setup marks the step done when the first email has arrived.
+
+**Alerts.** Assignments, approvals and buyer answers that nobody has seen after ten minutes are emailed, at most once an hour for
+each person. That needs `SMTP_URL`.
 
 ## 5. The public site
 

@@ -34,7 +34,7 @@ export function InboxPage() {
     setParams(next === 'to_review' ? {} : { tab: next }, { replace: true });
   };
   const [search, setSearch] = useState('');
-  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(params.has('add'));
   const [uploadSubject, setUploadSubject] = useState('');
   const [uploadBody, setUploadBody] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
@@ -64,59 +64,43 @@ export function InboxPage() {
   };
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadFile) return;
     setUploading(true);
     try {
-      const init = await apiFetch<{
-        uploadId: string;
-        uploads: Array<{ attachmentId: string; filename: string; storageKey: string; putUrl: string }>;
-      }>('/v1/rfqs/upload', {
-        method: 'POST',
-        body: JSON.stringify({
-          files: [
-            {
-              filename: uploadFile.name,
-              mimeType: uploadFile.type || 'application/octet-stream',
-              sizeBytes: uploadFile.size,
-            },
-          ],
-        }),
-      });
-      const target = init.uploads[0]!;
-      const putRes = await fetch(target.putUrl, {
-        method: 'PUT',
-        body: uploadFile,
-        headers: { 'Content-Type': uploadFile.type || 'application/octet-stream' },
-      });
-      if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
-
-      const completed = await apiFetch<{ rfqIds?: string[] }>(`/v1/rfqs/upload/${init.uploadId}/complete`, {
-        method: 'POST',
-        body: JSON.stringify({
-          subject: uploadSubject || uploadFile.name,
-          bodyText: uploadBody,
-          files: [
-            {
-              attachmentId: target.attachmentId,
-              filename: uploadFile.name,
-              mimeType: uploadFile.type || 'application/octet-stream',
-              sizeBytes: uploadFile.size,
-              storageKey: target.storageKey,
-            },
-          ],
-        }),
-      });
+      let uploadId: string = crypto.randomUUID();
+      const files: Array<Record<string, string | number>> = [];
+      if (uploadFile) {
+        const file = { filename: uploadFile.name, mimeType: uploadFile.type || 'application/octet-stream', sizeBytes: uploadFile.size };
+        const init = await apiFetch<{ uploadId: string; uploads: Array<{ attachmentId: string; storageKey: string; putUrl: string }> }>('/v1/rfqs/upload', {
+          method: 'POST',
+          body: JSON.stringify({ files: [file] }),
+        });
+        const target = init.uploads[0]!;
+        const putRes = await fetch(target.putUrl, { method: 'PUT', body: uploadFile, headers: { 'Content-Type': file.mimeType } });
+        if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
+        uploadId = init.uploadId;
+        files.push({ ...file, attachmentId: target.attachmentId, storageKey: target.storageKey });
+      }
+      const add = () =>
+        apiFetch<{ rfqIds: string[] }>(`/v1/rfqs/upload/${uploadId}/complete`, {
+          method: 'POST',
+          body: JSON.stringify({ subject: uploadSubject || uploadFile?.name, bodyText: uploadBody, files }),
+        });
+      let { rfqIds } = await add();
+      // The request exists once the email has been read. Asking again adds nothing and says when that is.
+      for (let tries = 0; !rfqIds[0] && tries < 15; tries++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        ({ rfqIds } = await add());
+      }
       setUploadOpen(false);
       setUploadFile(null);
       setUploadSubject('');
       setUploadBody('');
-      notify('success', 'Uploaded. The quote will be ready in a few seconds.');
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
-      if (completed.rfqIds?.[0]) {
-        navigate(`/rfq/${completed.rfqIds[0]}`);
-      }
+      void qc.invalidateQueries({ queryKey: ['setup'] });
+      if (rfqIds[0]) navigate(`/rfq/${rfqIds[0]}`);
+      else notify('success', 'Added. It takes longer than usual to read. It appears here when the quote is ready.');
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The file could not be uploaded. Try again.');
+      notify('error', err instanceof ApiError ? err.message : 'The request was not added. Try again.');
     } finally {
       setUploading(false);
     }
@@ -238,41 +222,37 @@ export function InboxPage() {
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
         title="Add a request"
-        subtitle="A spreadsheet, PDF, scan or photo, up to 40 MB."
+        subtitle="Paste the buyer’s email, add their file, or both. Nothing is sent to the buyer."
       >
         <form onSubmit={handleUploadSubmit} className="space-y-4">
-          <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-300 bg-slate-50 p-4 focus-within:outline-2 focus-within:outline-blue-600 hover:border-blue-500">
-            <FileUp className="h-6 w-6 shrink-0 text-blue-600" />
+          <div>
+            <label className="label" htmlFor="upload-body">
+              What the buyer wrote
+            </label>
+            <textarea id="upload-body" rows={7} value={uploadBody} onChange={(e) => setUploadBody(e.target.value)} className="field" />
+          </div>
+          <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 focus-within:outline-2 focus-within:outline-blue-600 hover:border-blue-500">
+            <FileUp className="h-5 w-5 shrink-0 text-blue-600" />
             <span>
               <span className="block font-medium">{uploadFile ? uploadFile.name : 'Choose a file'}</span>
-              {uploadFile && <span className="block text-xs text-slate-600">{Math.ceil(uploadFile.size / 1024)} KB</span>}
+              <span className="block text-xs text-slate-600">
+                {uploadFile ? `${Math.ceil(uploadFile.size / 1024)} KB` : 'A spreadsheet, PDF, scan or photo, up to 40 MB'}
+              </span>
             </span>
-            <input type="file" required onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)} className="sr-only" />
+            <input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)} className="sr-only" />
           </label>
           <div>
             <label className="label" htmlFor="upload-subject">
               Name it (optional)
             </label>
-            <input
-              id="upload-subject"
-              value={uploadSubject}
-              onChange={(e) => setUploadSubject(e.target.value)}
-              placeholder="Plant 2 shutdown"
-              className="field"
-            />
-          </div>
-          <div>
-            <label className="label" htmlFor="upload-body">
-              What the buyer wrote (optional)
-            </label>
-            <textarea id="upload-body" rows={3} value={uploadBody} onChange={(e) => setUploadBody(e.target.value)} className="field" />
+            <input id="upload-subject" value={uploadSubject} onChange={(e) => setUploadSubject(e.target.value)} placeholder="Plant 2 shutdown" className="field" />
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setUploadOpen(false)} className="btn">
               Cancel
             </button>
-            <button type="submit" disabled={uploading || !uploadFile} className="btn btn-primary">
-              {uploading ? 'Uploading…' : 'Add request'}
+            <button type="submit" disabled={uploading || (!uploadFile && !uploadBody.trim())} className="btn btn-primary">
+              {uploading ? 'Reading it…' : 'Add request'}
             </button>
           </div>
         </form>

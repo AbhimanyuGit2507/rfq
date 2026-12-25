@@ -71,12 +71,14 @@ export class ListsService {
     const problems = [...read.problems];
     let records: unknown[] = read.records;
     let saved: Saved | null = null;
+    const notes: string[] = [];
     if (records.length > 0) {
       await this.tenancy.withTenant(
         params.tenantId,
         async (tx) => {
           if (params.kind === 'customers') {
-            if (params.save) saved = await this.saveCustomers(tx, params.tenantId, records as CustomerRecord[]);
+            const reps = await this.repsWeKnow(tx, records as CustomerRecord[], notes);
+            if (params.save) saved = await this.saveCustomers(tx, params.tenantId, records as CustomerRecord[], reps);
           } else if (params.kind === 'prices') {
             const known = await this.pricesWeKnow(tx, records as PriceRecord[], problems);
             records = known;
@@ -112,6 +114,7 @@ export class ListsService {
       ready: records.length,
       problems: problems.slice(0, SHOWN_PROBLEMS),
       problemCount: problems.length,
+      notes,
       saved: saved as Saved | null,
       ...(params.kind === 'past_quotes' && params.save ? { records: records as PastQuoteRecord[] } : {}),
     };
@@ -148,20 +151,40 @@ export class ListsService {
     }
   }
 
-  private async saveCustomers(tx: TenantTx, tenantId: string, records: CustomerRecord[]): Promise<Saved> {
+  /** Reps by email or by name. A name two people share, or nobody has, is said and left out; the customer is still added. */
+  private async repsWeKnow(tx: TenantTx, records: CustomerRecord[], notes: string[]): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    const named = [...new Set(records.flatMap((r) => (r.rep ? [r.rep.toLowerCase()] : [])))];
+    if (!named.length) return found;
+    const people = await tx.user.findMany({ where: { status: { not: 'disabled' }, role: { not: 'readonly' } }, select: { id: true, name: true, email: true } });
+    const unknown: string[] = [];
+    for (const n of named) {
+      const same = people.filter((p) => p.email === n || p.name.toLowerCase() === n);
+      if (same.length === 1) found.set(n, same[0]!.id);
+      else unknown.push(records.find((r) => r.rep?.toLowerCase() === n)!.rep!);
+    }
+    if (unknown.length) {
+      const shown = unknown.slice(0, 5).join(', ') + (unknown.length > 5 ? ` and ${unknown.length - 5} more` : '');
+      notes.push(`No single person here goes by: ${shown}. Their customers are added without a rep. Invite them first, or choose the rep on the customer’s page.`);
+    }
+    return found;
+  }
+
+  private async saveCustomers(tx: TenantTx, tenantId: string, records: CustomerRecord[], reps: Map<string, string>): Promise<Saved> {
     const total = { added: 0, updated: 0 };
     for (const part of chunks(records)) {
       const rows = await tx.$queryRaw<Array<{ id: string; number: string; added: boolean }>>`
-        INSERT INTO public.customers (tenant_id, erp_customer_id, name, email_domains, price_level, terms, credit_limit_cache)
-        SELECT ${tenantId}::uuid, r.number, r.name, r.domains, r."priceLevel", r.terms, r."creditLimit"
-        FROM jsonb_to_recordset(${JSON.stringify(part)}::jsonb)
-          AS r(number text, name text, domains text[], "priceLevel" text, terms text, "creditLimit" numeric)
+        INSERT INTO public.customers (tenant_id, erp_customer_id, name, email_domains, price_level, terms, credit_limit_cache, owner_user_id)
+        SELECT ${tenantId}::uuid, r.number, r.name, r.domains, r."priceLevel", r.terms, r."creditLimit", r.owner
+        FROM jsonb_to_recordset(${JSON.stringify(part.map((c) => ({ ...c, owner: reps.get(c.rep?.toLowerCase() ?? '') ?? null })))}::jsonb)
+          AS r(number text, name text, domains text[], "priceLevel" text, terms text, "creditLimit" numeric, owner uuid)
         ON CONFLICT (tenant_id, erp_customer_id) DO UPDATE SET
           name = EXCLUDED.name,
           email_domains = ARRAY(SELECT DISTINCT d FROM unnest(customers.email_domains || EXCLUDED.email_domains) d ORDER BY d),
           price_level = coalesce(EXCLUDED.price_level, customers.price_level),
           terms = coalesce(EXCLUDED.terms, customers.terms),
           credit_limit_cache = coalesce(EXCLUDED.credit_limit_cache, customers.credit_limit_cache),
+          owner_user_id = coalesce(EXCLUDED.owner_user_id, customers.owner_user_id),
           is_active = true, updated_at = now()
         RETURNING id, erp_customer_id AS number, (xmax = 0) AS added
       `;

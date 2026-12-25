@@ -13,8 +13,9 @@ export function SecurityPage() {
         <p>What Counterdesk learns from your quotes stays in your company. It is not used for anybody else, and you can switch it off or have it forgotten for each customer.</p>
       </Part>
       <Part title="Who can do what">
-        <p>Reps, managers and admins each see and change what their work needs. Managers approve quotes below the margin you set.</p>
-        <p>Everyone can turn on sign-in codes from an authenticator app. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
+        <p>Reps, managers and admins each see and change what their work needs. Managers approve quotes below the margin you set, or above the total you set. A fourth role can look and change nothing.</p>
+        <p>An admin invites people, takes an invitation back, and blocks somebody who leaves. A block ends their open sign-ins at once, and their work goes to a colleague first.</p>
+        <p>Everyone can turn on sign-in codes from an authenticator app, and an admin can ask them of the whole company. Signing in through Microsoft or Google is not there yet. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
       </Part>
       <Part title="Passwords and keys">
         <p>Passwords are stored as Argon2id hashes, so nobody can read them, including us. The keys to your mailbox and your ERP are encrypted with AES-256.</p>
