@@ -101,7 +101,7 @@ export function BuyerQuoteLinkPage() {
       </PublicNotice>
     );
   }
-  if (!data) return <p className="p-12 text-center text-slate-600">Opening your quote…</p>;
+  if (!data) return <main className="p-12 text-center text-slate-600">Opening your quote…</main>;
 
   const { seller, header } = data;
   const money = (v: string) => formatMoney(v, data.currency);

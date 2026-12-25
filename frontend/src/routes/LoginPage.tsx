@@ -189,9 +189,9 @@ export function LoginPage() {
         </div>
       </main>
 
-      <div className="hidden items-center justify-center bg-blue-900 p-12 lg:flex">
+      <aside aria-label="What Counterdesk does" className="hidden items-center justify-center bg-blue-900 p-12 lg:flex">
         <SampleTicket />
-      </div>
+      </aside>
     </div>
   );
 }
