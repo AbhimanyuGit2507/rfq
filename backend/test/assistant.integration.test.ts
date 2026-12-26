@@ -262,6 +262,21 @@ describe('what can be looked up', () => {
     expect((await look(manager, 'find_quotes', { status: 'won' })).count).toBe(0);
   });
 
+  it('does not call a line free that nobody has settled', async () => {
+    const q = quotes[0]!;
+    const line = (await inTenant(async (tx) => {
+      const v = await tx.quoteVersion.findFirst({ where: { quotation_id: q.id }, orderBy: { version: 'desc' } });
+      return tx.quoteLine.create({ data: { tenant_id: TENANT, version_id: v.id, line_no: 99, raw_buyer_text: '10 bolts', qty: 10, uom: 'EA', base_qty: 10, unit_price: 0, extended_price: 0, price_source: 'MANUAL' } });
+    })) as any;
+    const seenLine = (await look(rep, 'quote_details', { number: q.number })).lines.at(-1);
+    expect(seenLine).toMatchObject({ asked: '10 bolts', state: 'No item chosen yet, so no price' });
+    expect(seenLine).not.toHaveProperty('unit_price');
+    expect(seenLine).not.toHaveProperty('line_total');
+    const found = (await look(rep, 'find_quotes', { text: q.number })).quotes[0];
+    expect(found).toMatchObject({ number: q.number, lines_without_a_price: 1 });
+    await inTenant((tx) => tx.quoteLine.delete({ where: { id: line.id } }));
+  });
+
   it('says how far back the records go, and keeps other currencies out of the sum', async () => {
     const whole = await look(manager, 'erp_records', { kind: 'BILL' });
     expect(whole).toMatchObject({ records_start: expect.any(String), in_other_currencies: 0 });

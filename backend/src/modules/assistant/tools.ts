@@ -41,7 +41,8 @@ const none = Prisma.empty;
 /** Quotes with their total, customer and owner, only those this person may see. */
 const QUOTES = (who: AuthenticatedSession, limited: boolean) => has`
   SELECT q.id, q.rfq_id, q.quote_number AS number, c.name AS customer, u.name AS owner, coalesce(q.outcome, q.status) AS status, q.outcome_reason AS reason,
-         v.total::numeric(18,2) AS total, round(v.blended_margin, 4) AS margin, q.created_at::date AS made, v.sent_at::date AS sent, v.header->>'validUntil' AS valid_until, v.id AS version_id
+         v.total::numeric(18,2) AS total, round(v.blended_margin, 4) AS margin, q.created_at::date AS made, v.sent_at::date AS sent, v.header->>'validUntil' AS valid_until, v.id AS version_id,
+         (SELECT count(*)::int FROM public.quote_lines l WHERE l.version_id = v.id AND l.catalog_item_id IS NULL AND l.unit_price = 0) AS lines_without_a_price
   FROM public.quotations q
   JOIN public.quote_versions v ON v.quotation_id = q.id AND v.version = q.current_version
   LEFT JOIN public.rfqs r ON r.id = q.rfq_id
@@ -84,7 +85,7 @@ export class AssistantTools {
   private readonly all: Tool[] = [
     {
       name: 'find_quotes', said: 'quotes',
-      about: 'Quotes, with how many there are, what they add up to and the first 20. margin is a share, 0.25 is 25%.',
+      about: 'Quotes, with how many there are, what they add up to and the first 20. A total leaves out lines_without_a_price. margin is a share, 0.25 is 25%.',
       args: {
         customer: 'part of the customer’s name', text: 'part of the quote number, or of an item number or description on it',
         status: 'draft, awaiting_approval, approved, sent, won, lost, or open for everything not won or lost', from: 'made on or after, YYYY-MM-DD', to: 'made on or before, YYYY-MM-DD',
@@ -124,8 +125,10 @@ export class AssistantTools {
           data: {
             ...head, total: dollars(total), made: day(made), sent: day(sent),
             lines: lines.map((l) => ({
-              line: l.line_no, asked: cut(l.raw_buyer_text), item: l.sku_snapshot, description: cut(l.description_snapshot), qty: str(l.qty), unit: l.uom, unit_price: str(l.unit_price),
-              unit_cost: str(l.unit_cost), line_total: str(l.extended_price), margin: str(l.margin), in_stock: str(l.stock_available), price_from: l.price_explanation,
+              line: l.line_no, asked: cut(l.raw_buyer_text), item: l.sku_snapshot, description: cut(l.description_snapshot), qty: str(l.qty), unit: l.uom,
+              ...(!l.catalog_item_id && l.unit_price.isZero()
+                ? { state: 'No item chosen yet, so no price' }
+                : { unit_price: str(l.unit_price), unit_cost: str(l.unit_cost), line_total: str(l.extended_price), margin: str(l.margin), in_stock: str(l.stock_available), price_from: l.price_explanation }),
             })),
             flags: exceptions.map((e) => `${e.message} (${e.severity})`),
             reminders: followups.map((f) => ({ day: day(f.due_at), status: f.status })),
@@ -211,7 +214,7 @@ export class AssistantTools {
         const orders = await tx.$queryRaw<any[]>`
           SELECT o.id, o.buyer_po_number AS purchase_order, c.name AS customer FROM public.inbound_orders o LEFT JOIN public.customers c ON c.id = o.customer_id
           WHERE o.status = 'pending_review' ${orderIds ? has`AND o.id = ANY(${orderIds}::uuid[])` : none} ORDER BY o.created_at LIMIT 20`;
-        const brief = (q: any) => ({ number: q.number, customer: q.customer, total: dollars(q.total), margin: q.margin, valid_until: q.valid_until });
+        const brief = (q: any) => ({ number: q.number, customer: q.customer, total: dollars(q.total), lines_without_a_price: q.lines_without_a_price, margin: q.margin, valid_until: q.valid_until });
         return {
           data: {
             requests_to_check: { count: requests[0]?.n ?? 0, oldest: requests.map(({ id: _, n: _n, received, subject, ...r }) => ({ ...r, subject: cut(subject), received: day(received) })) },
