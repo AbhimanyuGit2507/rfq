@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../api/client';
-import { Modal } from '../../components/Modal';
-import { formatUnitPrice } from '../../lib/format';
+import { Modal, Problem } from '../../components/Modal';
+import { formatUnitPrice, usualSign } from '../../lib/format';
 import type { QuoteLine, QuoteVersion } from './types';
 
 interface CatalogHit {
@@ -14,7 +14,8 @@ interface CatalogHit {
   reason?: string;
 }
 
-function HitList({ items, empty, onPick }: { items: CatalogHit[] | undefined; empty: string; onPick: (i: CatalogHit) => void }) {
+function HitList({ items, failed, empty, onPick }: { items: CatalogHit[] | undefined; failed: boolean; empty: string; onPick: (i: CatalogHit) => void }) {
+  if (!items && failed) return <p role="alert" className="py-6 text-sm text-red-700">The catalog could not be searched. Check your connection, then type again.</p>;
   if (!items) return <p className="py-6 text-sm text-slate-500">Searching…</p>;
   if (items.length === 0) return <p className="py-6 text-sm text-slate-600">{empty}</p>;
   return (
@@ -45,14 +46,17 @@ function HitList({ items, empty, onPick }: { items: CatalogHit[] | undefined; em
 export function CatalogDialog({
   line,
   onPick,
+  onOutside,
   onClose,
 }: {
   line: QuoteLine | null;
   onPick: (item: CatalogHit) => void;
+  /** For something that is not in the catalog. */
+  onOutside?: () => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState('');
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ['catalog', 'search', q],
     queryFn: () => apiFetch<{ items: CatalogHit[] }>(`/v1/catalog/search?q=${encodeURIComponent(q)}`),
     placeholderData: (prev) => prev,
@@ -74,19 +78,24 @@ export function CatalogDialog({
         onChange={(e) => setQ(e.target.value)}
         className="field"
       />
-      <HitList items={data?.items} empty="Nothing found. Try fewer words, or just the size." onPick={onPick} />
+      <HitList items={data?.items} empty="Nothing found. Try fewer words, or just the size." failed={isError} onPick={onPick} />
+      {onOutside && (
+        <button type="button" className="link mt-3" onClick={onOutside}>
+          Add an item that is not in the catalog
+        </button>
+      )}
     </Modal>
   );
 }
 
 export function SubstitutesDialog({ line, onPick, onClose }: { line: QuoteLine; onPick: (item: CatalogHit) => void; onClose: () => void }) {
-  const { data } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ['catalog', 'subs', line.catalog_item_id],
     queryFn: () => apiFetch<{ items: CatalogHit[] }>(`/v1/catalog/items/${line.catalog_item_id}/substitutes`),
   });
   return (
     <Modal open onClose={onClose} title={`Substitutes for ${line.sku_snapshot}`} maxWidthClass="max-w-xl">
-      <HitList items={data?.items} empty="Nothing else in the catalog is the same size." onPick={onPick} />
+      <HitList items={data?.items} empty="Nothing else in the catalog is the same size." failed={isError} onPick={onPick} />
     </Modal>
   );
 }
@@ -94,16 +103,37 @@ export function SubstitutesDialog({ line, onPick, onClose }: { line: QuoteLine; 
 export interface HeaderPatch {
   shipTo: string | null;
   terms: string | null;
+  notes: string | null;
+  validUntil?: string;
   freight?: { mode: 'flat'; value: string; label: string };
 }
 
-export function HeaderDialog({ version, onSave, onClose }: { version: QuoteVersion; onSave: (p: HeaderPatch) => void; onClose: () => void }) {
-  const before = version.freight_amount ?? '0.00';
-  const [shipTo, setShipTo] = useState(version.header.shipTo ?? '');
-  const [terms, setTerms] = useState(version.header.terms ?? '');
-  const [freight, setFreight] = useState(before);
+function Buttons({ save, busy, onClose }: { save: string; busy: boolean; onClose: () => void }) {
+  return (
+    <div className="flex justify-end gap-2">
+      <button type="button" onClick={onClose} className="btn">
+        Cancel
+      </button>
+      <button type="submit" disabled={busy} className="btn btn-primary">
+        {busy ? 'Saving…' : save}
+      </button>
+    </div>
+  );
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+export function HeaderDialog({ version, problem, busy, onSave, onClose }: { version: QuoteVersion; problem: string | null; busy: boolean; onSave: (p: HeaderPatch) => void; onClose: () => void }) {
+  const { header } = version;
+  const [before] = useState({ freight: version.freight_amount ?? '0.00', validUntil: header.validUntil ?? '' });
+  const [shipTo, setShipTo] = useState(header.shipTo ?? '');
+  const [terms, setTerms] = useState(header.terms ?? '');
+  const [notes, setNotes] = useState(header.notes ?? '');
+  const [validUntil, setValidUntil] = useState(before.validUntil);
+  const [freight, setFreight] = useState(before.freight);
   return (
     <Modal open onClose={onClose} title="Quote details">
+      <Problem text={problem} />
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -111,8 +141,10 @@ export function HeaderDialog({ version, onSave, onClose }: { version: QuoteVersi
           onSave({
             shipTo: shipTo || null,
             terms: terms || null,
+            notes: notes.trim() || null,
+            ...(validUntil && validUntil !== before.validUntil ? { validUntil } : {}),
             // Freight may be worked out from a rule. Saving an address must not turn it into a fixed amount.
-            ...(freight !== before ? { freight: { mode: 'flat' as const, value: freight || '0.00', label: 'Freight' } } : {}),
+            ...(freight !== before.freight ? { freight: { mode: 'flat' as const, value: freight || '0.00', label: 'Freight' } } : {}),
           });
         }}
       >
@@ -122,7 +154,20 @@ export function HeaderDialog({ version, onSave, onClose }: { version: QuoteVersi
           </label>
           <input id="ship-to" autoFocus value={shipTo} onChange={(e) => setShipTo(e.target.value)} className="field" />
         </div>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label className="label" htmlFor="valid-until">
+              Valid until
+            </label>
+            <input
+              id="valid-until"
+              type="date"
+              min={validUntil === before.validUntil ? undefined : today()}
+              value={validUntil}
+              onChange={(e) => setValidUntil(e.target.value)}
+              className="field"
+            />
+          </div>
           <div>
             <label className="label" htmlFor="terms">
               Payment terms
@@ -131,26 +176,141 @@ export function HeaderDialog({ version, onSave, onClose }: { version: QuoteVersi
           </div>
           <div>
             <label className="label" htmlFor="freight">
-              Freight, in dollars
+              Freight ({usualSign()})
             </label>
             <input
               id="freight"
               inputMode="decimal"
               pattern="\d+(\.\d{1,2})?"
+              title="A number, such as 45 or 45.50"
               value={freight}
               onChange={(e) => setFreight(e.target.value)}
               className="field tabular-nums"
             />
           </div>
         </div>
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="btn">
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary">
-            Save details
-          </button>
+        <div>
+          <label className="label" htmlFor="notes">
+            Notes for the buyer (printed on the quote)
+          </label>
+          <textarea id="notes" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} className="field" />
         </div>
+        <Buttons save="Save details" busy={busy} onClose={onClose} />
+      </form>
+    </Modal>
+  );
+}
+
+export interface OwnPrice {
+  qty: string;
+  uom: string;
+  unitPrice: string;
+}
+
+/** A price the rep sets, for a line that is there already or for one that is not in the catalog. */
+export function OwnPriceDialog({
+  line,
+  problem,
+  busy,
+  onSave,
+  onClose,
+}: {
+  line: QuoteLine | null;
+  problem: string | null;
+  busy: boolean;
+  onSave: (p: OwnPrice & { text: string }) => void;
+  onClose: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [qty, setQty] = useState(String(Number(line?.requested_qty ?? line?.qty ?? 1)));
+  const [uom, setUom] = useState((line?.requested_uom ?? line?.uom ?? 'EA').toUpperCase());
+  const [unitPrice, setUnitPrice] = useState('');
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={!line ? 'Add an item that is not in the catalog' : line.catalog_item_id ? `Price for line ${line.line_no}` : `Quote line ${line.line_no} without a catalog item`}
+      subtitle={line ? `“${line.raw_buyer_text ?? line.description_snapshot}”` : undefined}
+    >
+      <Problem text={problem} />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave({ text: text.trim(), qty: qty.replaceAll(',', ''), uom: uom.trim(), unitPrice: unitPrice.replaceAll(',', '') });
+        }}
+      >
+        {!line && (
+          <label className="block">
+            <span className="label">Description</span>
+            <input autoFocus required value={text} onChange={(e) => setText(e.target.value)} className="field" />
+          </label>
+        )}
+        <div className="grid grid-cols-3 gap-4">
+          <label>
+            <span className="label">Quantity</span>
+            <input required inputMode="decimal" pattern="[\d,]*\.?\d+" title="A number" value={qty} onChange={(e) => setQty(e.target.value)} className="field tabular-nums" />
+          </label>
+          <label>
+            <span className="label">Unit</span>
+            <input required value={uom} onChange={(e) => setUom(e.target.value)} className="field" />
+          </label>
+          <label>
+            <span className="label">Unit price ({usualSign()})</span>
+            <input
+              required
+              autoFocus={Boolean(line)}
+              inputMode="decimal"
+              pattern="[\d,]*\.?\d+"
+              title="A number, such as 1.25"
+              value={unitPrice}
+              onChange={(e) => setUnitPrice(e.target.value)}
+              className="field tabular-nums"
+            />
+          </label>
+        </div>
+        {!line?.catalog_item_id && <p className="text-sm text-slate-600">Without a catalog item the cost is not known, so no margin is shown for this line.</p>}
+        <Buttons save={line ? 'Use this price' : 'Add the line'} busy={busy} onClose={onClose} />
+      </form>
+    </Modal>
+  );
+}
+
+/** What the buyer should know about one line. Both are printed on the quote. */
+export function LineNoteDialog({
+  line,
+  problem,
+  busy,
+  onSave,
+  onClose,
+}: {
+  line: QuoteLine;
+  problem: string | null;
+  busy: boolean;
+  onSave: (p: { note: string | null; leadTimeDays: number | null }) => void;
+  onClose: () => void;
+}) {
+  const [note, setNote] = useState(line.note ?? '');
+  const [days, setDays] = useState(line.lead_time_days ? String(line.lead_time_days) : '');
+  return (
+    <Modal open onClose={onClose} title={`Line ${line.line_no}: ${line.sku_snapshot ?? line.description_snapshot ?? ''}`} subtitle="The buyer sees both on the quote.">
+      <Problem text={problem} />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave({ note: note.trim() || null, leadTimeDays: days ? Number(days) : null });
+        }}
+      >
+        <label className="block">
+          <span className="label">Lead time in days</span>
+          <input autoFocus type="number" min={0} max={3650} step={1} value={days} onChange={(e) => setDays(e.target.value)} className="field max-w-32" />
+        </label>
+        <label className="block">
+          <span className="label">Note</span>
+          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} className="field" />
+        </label>
+        <Buttons save="Save" busy={busy} onClose={onClose} />
       </form>
     </Modal>
   );
@@ -161,11 +321,14 @@ export function EmailTextDialog({
   title,
   draft,
   onCopy,
+  onSent,
   onClose,
 }: {
   title: string;
   draft: { to?: string | null; subject: string; body: string };
   onCopy: () => void;
+  /** Given when it matters whether it went out. Only the person who sent it knows. */
+  onSent?: () => void;
   onClose: () => void;
 }) {
   const mail = `mailto:${encodeURIComponent(draft.to ?? '')}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`;
@@ -176,16 +339,21 @@ export function EmailTextDialog({
       <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-100 p-4 font-sans text-sm leading-relaxed">
         {draft.body}
       </pre>
-      <div className="mt-4 flex justify-end gap-2">
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
         {/* Mail programs cut off longer links than this. */}
         {mail.length < 2_000 && (
           <a href={mail} className="btn">
             Open in your email
           </a>
         )}
-        <button type="button" onClick={onCopy} className="btn btn-primary">
+        <button type="button" onClick={onCopy} className={`btn ${onSent ? '' : 'btn-primary'}`}>
           Copy text
         </button>
+        {onSent && (
+          <button type="button" onClick={onSent} className="btn btn-primary">
+            I have sent it
+          </button>
+        )}
       </div>
     </Modal>
   );
@@ -194,11 +362,15 @@ export function EmailTextDialog({
 export function SuppliersDialog({
   lines,
   initial,
+  problem,
+  busy,
   onSend,
   onClose,
 }: {
   lines: QuoteLine[];
   initial: string[];
+  problem: string | null;
+  busy: boolean;
   onSend: (lineIds: string[], vendorIds: string[]) => void;
   onClose: () => void;
 }) {
@@ -213,6 +385,7 @@ export function SuppliersDialog({
   const box = 'mt-1 max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 p-3 text-sm';
   return (
     <Modal open onClose={onClose} title="Request supplier pricing" maxWidthClass="max-w-xl">
+      <Problem text={problem} />
       <fieldset>
         <legend className="label">Lines</legend>
         <div className={box}>
@@ -239,7 +412,7 @@ export function SuppliersDialog({
       <div className="mt-4 flex justify-end">
         <button
           type="button"
-          disabled={lineIds.length === 0 || vendorIds.length === 0}
+          disabled={busy || lineIds.length === 0 || vendorIds.length === 0}
           onClick={() => onSend(lineIds, vendorIds)}
           className="btn btn-primary"
         >

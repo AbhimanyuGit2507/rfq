@@ -4,6 +4,8 @@ import { Permission, type PlanState, UserRole, hasPermission } from '@cd/contrac
 import { io } from 'socket.io-client';
 import { useToast } from '../components/ui';
 import { ApiError, apiFetch, setCsrfToken } from '../api/client';
+import { setUsualCurrency } from './format';
+import { signedOut } from './return-to';
 
 export interface AuthMeResponse {
   productName: string;
@@ -65,6 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await apiFetch<AuthMeResponse>('/v1/auth/me');
         setCsrfToken(res.csrfToken);
+        setUsualCurrency(res.settings?.currency);
         return res;
       } catch (err) {
         // Only the server saying "not signed in" signs someone out. A busy or unreachable server does not.
@@ -114,6 +117,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = async () => {
     await apiFetch('/v1/auth/logout', { method: 'POST' });
     setCsrfToken('');
+    signedOut();
     qc.setQueryData(['auth', 'me'], null);
   };
 

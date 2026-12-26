@@ -1,11 +1,26 @@
 import React, { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { CheckCircle2 } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
-import { EmptyState, Loading, PageHeader, useToast } from '../components/ui';
+import { EmptyState, Listed, PageHeader, useToast } from '../components/ui';
 import { formatMoney, formatPct } from '../lib/format';
+import { useList } from '../lib/list';
+
+interface Waiting {
+  id: string;
+  customerName: string | null;
+  quoteNumber: string | null;
+  quotationId: string | null;
+  rowVersion: number;
+  version: number;
+  blendedMargin: string | null;
+  total: string | null;
+  criticalCount: number;
+  reasons: string[];
+  subject: string | null;
+}
 
 export function ApprovalsPage() {
   const qc = useQueryClient();
@@ -13,27 +28,7 @@ export function ApprovalsPage() {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['rfqs', 'awaiting_approval', ''],
-    queryFn: () =>
-      apiFetch<{
-        items: Array<{
-          id: string;
-          customerName: string | null;
-          quoteNumber: string | null;
-          quotationId: string | null;
-          rowVersion: number;
-          version: number;
-          blendedMargin: string | null;
-          total: string | null;
-          criticalCount: number;
-          reasons: string[];
-          subject: string | null;
-        }>;
-      }>('/v1/rfqs?tab=awaiting_approval'),
-  });
-
-  const items = data?.items ?? [];
+  const list = useList<Waiting>(['rfqs', 'awaiting_approval', ''], '/v1/rfqs?tab=awaiting_approval');
 
   const decide = async (quotationId: string, shown: { version: number; rowVersion: number }, action: 'approve' | 'reject') => {
     setBusyId(quotationId);
@@ -56,11 +51,14 @@ export function ApprovalsPage() {
       <PageHeader title="Approvals" subtitle="Quotes a rep finished that go below your margin, above your limit for a total or over a customer’s credit, or offer something other than what was asked for." />
 
       <div className="page">
-        {isLoading ? (
-          <Loading what="approvals" />
-        ) : items.length === 0 ? (
+        <Listed
+          list={list}
+          what="approvals"
+          empty={
           <EmptyState icon={CheckCircle2} title="Nothing waiting for you" description="Quotes that need a manager appear here with the reason." />
-        ) : (
+          }
+        >
+          {(items) => (
           <ul className="space-y-4">
             {items.map((item) => (
               <li key={item.id} className="sheet px-5 py-4">
@@ -114,7 +112,8 @@ export function ApprovalsPage() {
               </li>
             ))}
           </ul>
-        )}
+          )}
+        </Listed>
       </div>
     </div>
   );

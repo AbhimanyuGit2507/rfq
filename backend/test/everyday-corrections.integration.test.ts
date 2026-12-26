@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { LlmService } from '../src/modules/llm/llm.service.js';
 import { TenancyService, type TenantTx } from '../src/modules/tenancy/tenancy.service.js';
 import { type Stack, startStack, TENANT } from './harness.js';
 
@@ -124,4 +125,18 @@ it('tells which quote a supplier request is for, and which prices it could not p
   const listed = await call('get', '/v1/vendor-requests');
   expect(listed.hasMore).toBe(false);
   expect(listed.items[0]).toMatchObject({ id: items[0].id, quoteNumber: q.quote_number, rfqId: expect.any(String) });
+
+  vi.spyOn(s.get(LlmService), 'run').mockResolvedValueOnce({
+    output: { validUntil: null, freightAmount: null, lines: [{ lineRef: 'none', description: 'Lock washer', unitPrice: '0.10', uom: 'EA', leadTimeDays: 3, moq: null }] },
+  } as never);
+  const read = await call('post', `/v1/vendor-requests/${items[0].id}/parse-reply`, { replyText: 'Lock washers are 0.10 each' });
+  expect(read).toMatchObject({ lines: [], unplacedLines: ['Lock washer'] });
+});
+
+it('shows the customer a person chose, on the request and in the list', async () => {
+  const { quote: q, version } = await s.quoteFor({ from: 'Lee <lee@stranger.test>', subject: 'Stranger', body: 'Please quote\n5 EA HB-304\n' });
+  await call('patch', `/v1/quotes/${q.id}/header`, { rowVersion: version.row_version, customerId: customer });
+  const listed = (await call('get', '/v1/rfqs')).items.find((r: { subject: string }) => r.subject === 'Stranger');
+  expect(listed.customerName).toBe('Buyer Company');
+  expect((await call('get', `/v1/rfqs/${listed.id}`)).customerName).toBe('Buyer Company');
 });

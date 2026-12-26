@@ -1,7 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
-  hasPermission, limitProblem, limitsOf, MONEY_KINDS, MONEY_WORDS, type MoneyKind, type MoneyLimits, type MoneyProof, ROLE_PERMISSIONS, type StoredLimits, type UserRole, whatChanged,
+  hasPermission, inCurrency, limitProblem, limitsOf, MONEY_KINDS, MONEY_WORDS, type MoneyKind, type MoneyLimits, type MoneyProof, ROLE_PERMISSIONS, type StoredLimits, type UserRole, whatChanged,
 } from '@cd/contracts';
 import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
@@ -67,6 +67,9 @@ interface Settling {
   status: 'open' | 'done' | 'dismissed';
   note?: string | null;
 }
+
+/** The checks write amounts with a dollar sign. */
+const sayIn = (proof: MoneyProof, currency: string | undefined): MoneyProof => ({ ...proof, title: inCurrency(proof.title, currency), detail: inCurrency(proof.detail, currency) });
 
 @Injectable()
 export class MoneyService {
@@ -236,6 +239,7 @@ export class MoneyService {
         await tx.moneyFinding.count({ where }),
       ];
       const names = await namesOf(tx, rows.flatMap((r) => [r.settled_by, r.assigned_to]));
+      const settings = await tx.tenantSettings.findFirst({ select: { currency: true } });
       return {
         total,
         items: rows.map((r) => ({
@@ -245,7 +249,7 @@ export class MoneyService {
           amount: r.amount.toString(),
           happenedOn: r.happened_on.toISOString().slice(0, 10),
           firstSeen: r.first_seen.toISOString(),
-          proof: r.proof as unknown as MoneyProof,
+          proof: sayIn(r.proof as unknown as MoneyProof, settings?.currency),
           note: r.note,
           settledBy: names.get(r.settled_by ?? '') ?? null,
           settledAt: r.settled_at?.toISOString() ?? null,

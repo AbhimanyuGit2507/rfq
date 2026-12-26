@@ -735,6 +735,8 @@ export class QuotationsService {
           where: { id: quotation.id },
           data: { customer_id: nextCustomerId, status: version.status === 'draft' ? 'in_review' : version.status },
         });
+        // The request and the lists go by its own customer.
+        if (quotation.rfq_id) await tx.rfq.updateMany({ where: { id: quotation.rfq_id }, data: { customer_id: nextCustomerId } });
       }
 
       const hdr = (version.header ?? {}) as Record<string, unknown>;
@@ -1535,8 +1537,9 @@ export class QuotationsService {
         requestedDate: hdr.requestedDate ?? '',
         lines: data.v.lines.map((l) => ({
           line_no: l.line_no,
-          sku: l.sku_snapshot ?? '-',
-          description: l.description_snapshot ?? l.raw_buyer_text ?? '',
+          // Something that is not in the catalog has its description for a name.
+          sku: l.sku_snapshot ?? l.description_snapshot ?? l.raw_buyer_text ?? '',
+          description: l.sku_snapshot ? (l.description_snapshot ?? l.raw_buyer_text ?? '') : '',
           qty: Number(l.qty).toString(),
           uom: l.uom,
           unit_price: printUnitPrice(l.unit_price),

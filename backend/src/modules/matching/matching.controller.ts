@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
+import { page, pageLimit } from '../../common/page-limit.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
@@ -38,9 +39,11 @@ export class AliasesController {
     @Query('status') status?: string,
     @Query('source') source?: string,
     @Query('customerId') customerId?: string,
+    @Query('limit') limitRaw?: string,
   ) {
+    const limit = pageLimit(limitRaw, 100);
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const items = await tx.skuAlias.findMany({
+      const rows = await tx.skuAlias.findMany({
         where: {
           ...(status ? { status } : {}),
           ...(source ? { source } : {}),
@@ -48,14 +51,15 @@ export class AliasesController {
         },
         include: { catalog_item: { select: { sku: true, name: true } } },
         orderBy: [{ status: 'asc' }, { updated_at: 'desc' }],
-        take: 100,
+        take: limit + 1,
       });
+      const { items, hasMore } = page(rows, limit);
       const customers = await tx.customer.findMany({
         where: { id: { in: items.flatMap((a) => a.customer_id ?? []) } },
         select: { id: true, name: true },
       });
       const nameOf = new Map(customers.map((c) => [c.id, c.name]));
-      return { items: items.map((a) => ({ ...a, customerName: nameOf.get(a.customer_id ?? '') ?? null })) };
+      return { items: items.map((a) => ({ ...a, customerName: nameOf.get(a.customer_id ?? '') ?? null })), hasMore };
     });
   }
 

@@ -11,6 +11,9 @@ export interface LineActions {
   editQty: (line: QuoteLine, value: string) => void;
   editPrice: (line: QuoteLine, value: string) => void;
   remove: (lineId: string) => void;
+  /** A price of the rep's own, for something without a price or that is not in the catalog. */
+  setPrice: (line: QuoteLine) => void;
+  note: (line: QuoteLine) => void;
   sendToSuppliers: (lineId: string) => void;
   substitutes: (line: QuoteLine) => void;
 }
@@ -109,6 +112,9 @@ export function OpenLine({
             <div className="-ml-3 mt-2 flex flex-wrap">
               <button type="button" className="btn btn-quiet" onClick={() => actions.search(line.id)}>
                 Search the catalog
+              </button>
+              <button type="button" className="btn btn-quiet" onClick={() => actions.setPrice(line)}>
+                {unmatched ? 'Quote without a catalog item' : 'Enter a price'}
               </button>
               <button type="button" className="btn btn-quiet" onClick={() => actions.sendToSuppliers(line.id)}>
                 Request supplier price

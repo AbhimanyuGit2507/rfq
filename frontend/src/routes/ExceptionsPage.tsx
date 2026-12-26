@@ -4,9 +4,9 @@ import { ERP_DOCUMENT_WORDS, type ErpDocumentKind, MONEY_GROUPS, MONEY_WORDS, ty
 import { ChevronDown, CircleCheck, Download, FileWarning, SlidersHorizontal } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
-import { EmptyState, Loading, PageHeader, Tabs, useToast } from '../components/ui';
+import { EmptyState, Loading, LoadFailed, PageHeader, Tabs, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
-import { formatDate, formatDateTime, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
+import { formatDate, formatDateTime, formatMoney, formatQty, formatUnitPrice, inUsualCurrency } from '../lib/format';
 import { useTeam } from '../lib/team';
 import { LimitsForm } from './ExceptionLimits';
 
@@ -185,7 +185,7 @@ function Check({ kind, view, limits, count, editLimits }: { kind: MoneyKind; vie
     <div className="border-t border-slate-200">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 bg-slate-50 px-4 py-3 text-sm text-slate-600 sm:px-5">
         <div className="max-w-prose">
-          <p>{words.how(limits)}</p>
+          <p>{inUsualCurrency(words.how(limits))}</p>
           {status === 'open' && <p className="mt-1">{words.next}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -316,7 +316,7 @@ export function ExceptionsPage() {
   const [limitsOf, setLimitsOf] = useState<MoneyKind | null>(null);
   const [opened, setOpened] = useState<MoneyKind | null>(null);
   const [busy, setBusy] = useState(false);
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: ['money', 'overview'],
     queryFn: () => apiFetch<Overview>('/v1/money'),
     refetchInterval: (q) => (q.state.data?.coverage.on && q.state.data.coverage.kinds.some((k) => !k.isComplete && !k.unavailable) ? 10_000 : false),
@@ -351,8 +351,8 @@ export function ExceptionsPage() {
       <div className="page space-y-6">
         {isLoading ? (
           <Loading what="the reports" />
-        ) : isError || !data ? (
-          <EmptyState icon={FileWarning} title="The reports could not be loaded" description="Reload the page to try again." />
+        ) : !data ? (
+          <LoadFailed what="the reports" onRetry={() => void refetch()} />
         ) : !data.coverage.on && seesAll ? (
           <TurnOn provider={data.coverage.provider} busy={busy} turn={(on) => void turn(on)} />
         ) : (

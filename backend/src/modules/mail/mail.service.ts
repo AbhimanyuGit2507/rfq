@@ -6,7 +6,7 @@ import { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { FREE_MAIL_DOMAINS } from '../customers/free-mail.js';
-import { mintBuyerLink } from '../quotations/buyer-link.js';
+import { lastDayOver, mintBuyerLink } from '../quotations/buyer-link.js';
 import { QuotationsService } from '../quotations/quotations.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
@@ -162,6 +162,14 @@ export class MailService {
       const quote = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!quote) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
       if (quote.status !== 'approved' && quote.status !== 'sent') throw conflict('Approve the quote before sending it');
+
+      if (!req.followupId) {
+        const version = await tx.quoteVersion.findFirst({ where: { quotation_id: quotationId, version: quote.current_version }, select: { header: true } });
+        // The buyer could open it and not accept it.
+        if (lastDayOver((version?.header as { validUntil?: string } | null)?.validUntil)) {
+          throw conflict('This quote has expired. Create a new version, which gets a new date, and send that.');
+        }
+      }
 
       const earlier = await tx.sentEmail.findUnique({
         where: { tenant_id_idempotency_key: { tenant_id: tenantId, idempotency_key: req.idempotencyKey } },

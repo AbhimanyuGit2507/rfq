@@ -1,12 +1,14 @@
-import React, { lazy, Suspense } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import React, { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { Permission } from '@cd/contracts';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HexMark } from './components/HexMark';
 import { AppShell } from './components/AppShell';
 import { Brand, PublicNotice } from './components/PublicPage';
-import { ToastProvider } from './components/ui';
+import { ApiError } from './api/client';
+import { ToastProvider, usePageTitle } from './components/ui';
 import { AuthProvider, useAuth } from './lib/auth';
+import { rememberPlace, signedIn } from './lib/return-to';
 import { InboxPage } from './routes/InboxPage';
 import { TwoStepCard } from './routes/TwoStepCard';
 import { LoginPage } from './routes/LoginPage';
@@ -44,12 +46,26 @@ const SetPasswordPage = page(() => import('./routes/SetPasswordPage'), 'SetPassw
 const SignInCallbackPage = page(() => import('./routes/SignInCallbackPage'), 'SignInCallbackPage');
 const QuotePreviewPage = page(() => import('./routes/QuotePreviewPage'), 'QuotePreviewPage');
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 5_000 } },
+const answered = (err: unknown) => err instanceof ApiError && err.status < 500;
+
+const queryClient: QueryClient = new QueryClient({
+  // The session ran out while a page was open: ask who is signed in, which leads to the sign-in page.
+  queryCache: new QueryCache({
+    onError: (err, query) => {
+      if (err instanceof ApiError && err.status === 401 && query.queryKey[0] !== 'auth') void queryClient.invalidateQueries({ queryKey: ['auth', 'me'] });
+    },
+  }),
+  // A clear answer does not change by asking again.
+  defaultOptions: { queries: { staleTime: 5_000, retry: (failures, err) => !answered(err) && failures < 2 } },
 });
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { session, loading, unreachable, refetch } = useAuth();
+  const { pathname, search } = useLocation();
+  const isIn = Boolean(session);
+  useEffect(() => {
+    if (isIn) signedIn();
+  }, [isIn]);
   if (loading) return null;
   if (unreachable) {
     return (
@@ -62,7 +78,10 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
       </main>
     );
   }
-  if (!session) return <Navigate to="/login" replace />;
+  if (!session) {
+    rememberPlace(pathname + search);
+    return <Navigate to="/login" replace />;
+  }
   if (session.user.mustAddTwoStep) return <AddTwoStep />;
   return <>{children}</>;
 }
@@ -97,6 +116,7 @@ function For({ any, children }: { any: Permission[]; children: React.ReactNode }
 /** An unknown address: with the menu for people who are signed in, and with the way home for everybody else. */
 function UnknownAddress() {
   const { session, loading } = useAuth();
+  usePageTitle('No page at this address');
   if (loading) return null;
   const title = 'There is no page at this address';
   const text = 'The link may be old, or cut off when it was copied.';

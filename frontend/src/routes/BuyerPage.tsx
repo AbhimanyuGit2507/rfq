@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Logo } from '../components/HexMark';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
@@ -88,6 +88,12 @@ export function BuyerQuoteLinkPage() {
     respond.mutate(action);
   };
 
+  // The buyer knows their supplier, not us.
+  const tab = data && `Quote ${data.quoteNumber}, ${data.seller.name}`;
+  useEffect(() => {
+    document.title = tab ?? 'Your quote';
+  }, [tab]);
+
   // A failed refresh must not take away a quote that is already on the screen.
   if (error && !data) {
     const problem = linkProblem(error);
@@ -155,8 +161,8 @@ export function BuyerQuoteLinkPage() {
           {data.lines.map((l) => (
             <li key={l.lineNo} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-3">
               <div className="min-w-0 flex-1 basis-56">
-                <p className="font-semibold">{l.sku ?? 'Item'}</p>
-                <p className="text-sm text-slate-600">{l.description}</p>
+                <p className="font-semibold">{l.sku ?? l.description}</p>
+                {l.sku && <p className="text-sm text-slate-600">{l.description}</p>}
                 {l.note && <p className="text-sm text-slate-600">{l.note}</p>}
                 {l.leadTimeDays !== null && l.leadTimeDays > 0 && (
                   <p className="text-sm text-amber-700">Ships in about {l.leadTimeDays} days</p>
@@ -173,8 +179,12 @@ export function BuyerQuoteLinkPage() {
         <dl className="ml-auto grid w-full max-w-xs grid-cols-2 gap-y-1 px-5 py-4 tabular-nums sm:px-8">
           <dt className="text-slate-600">Subtotal</dt>
           <dd className="text-right">{money(data.subtotal)}</dd>
-          <dt className="text-slate-600">Freight</dt>
-          <dd className="text-right">{money(data.freightAmount)}</dd>
+          {Number(data.freightAmount) > 0 && (
+            <>
+              <dt className="text-slate-600">Freight</dt>
+              <dd className="text-right">{money(data.freightAmount)}</dd>
+            </>
+          )}
           <dt className="text-lg font-semibold">Total</dt>
           <dd className="text-right text-lg font-semibold">{money(data.total)}</dd>
         </dl>

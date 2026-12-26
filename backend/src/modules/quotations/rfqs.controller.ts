@@ -169,8 +169,9 @@ export class RfqsController {
       });
       if (!rfq) throw new AppError('NOT_FOUND', 'RFQ not found', HttpStatus.NOT_FOUND);
       const q = await tx.quotation.findFirst({ where: { rfq_id: id } });
-      const customer = rfq.customer_id
-        ? await tx.customer.findUnique({ where: { id: rfq.customer_id }, select: { name: true } })
+      const customerId = q?.customer_id ?? rfq.customer_id;
+      const customer = customerId
+        ? await tx.customer.findUnique({ where: { id: customerId }, select: { name: true } })
         : null;
       const about = rfq.related_quote_id
         ? await tx.quotation.findUnique({ where: { id: rfq.related_quote_id }, select: { id: true, quote_number: true, rfq_id: true } })

@@ -1,8 +1,21 @@
+import { inCurrency } from '@cd/contracts';
+
+let usual = 'USD';
+/** The workspace's currency, for amounts that do not say theirs. */
+export const setUsualCurrency = (code: string | undefined): void => {
+  usual = code ?? 'USD';
+};
+export const usualCurrency = (): string => usual;
+/** A sentence written with dollar signs, in the workspace's currency. */
+export const inUsualCurrency = (text: string): string => inCurrency(text, usual);
+/** "$", "CA$" or "€": what stands before an amount in the workspace's currency. */
+export const usualSign = (): string => formatMoney(0).replace(/[\d.,\s]/g, '');
+
 /**
  * Safe decimal-string formatting helpers (§24.2).
  * Client NEVER computes or rounds money in arithmetic; formats server-provided strings only.
  */
-export function formatMoney(val: string | number | null | undefined, currency = 'USD'): string {
+export function formatMoney(val: string | number | null | undefined, currency = usual): string {
   if (val === null || val === undefined || val === '') return '—';
   const str = String(val);
   const num = Number(str);
@@ -16,7 +29,7 @@ export function formatMoney(val: string | number | null | undefined, currency = 
 }
 
 /** A price per unit, in full: fasteners sell for fractions of a cent, and $0.04 is not $0.0375. */
-export function formatUnitPrice(val: string | null | undefined, currency = 'USD'): string {
+export function formatUnitPrice(val: string | null | undefined, currency = usual): string {
   if (val === null || val === undefined || val === '') return '—';
   const num = Number(val);
   if (!Number.isFinite(num)) return val;

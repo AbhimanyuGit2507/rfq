@@ -659,7 +659,7 @@ export class OrdersService {
           ? { mode: 'percent', pct: freight.value }
           : { mode: 'flat', amount: quote.freight_amount?.toFixed() ?? freight.value },
       uomSynonyms,
-      target,
+      target: { ...target, currency: quoteHdr.currency ?? undefined },
     });
     return {
       ...built,

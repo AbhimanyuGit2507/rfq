@@ -21,7 +21,7 @@ export function SendEmailModal({
   const [form, setForm] = useState({ to: '', subject: '', body: '' });
   const [key, setKey] = useState('');
   const [sending, setSending] = useState(false);
-  const { data: draft } = useQuery({
+  const { data: draft, isError, refetch } = useQuery({
     queryKey: ['email-draft', quotationId],
     queryFn: () => apiFetch<{ to: string; subject: string; body: string }>(`/v1/quotes/${quotationId}/email-draft`),
     enabled: open,
@@ -58,7 +58,14 @@ export function SendEmailModal({
 
   return (
     <Modal open={open} onClose={onClose} title="Send the quote" subtitle={`From ${from}, with the PDF attached.`} maxWidthClass="max-w-2xl">
-      {!draft ? (
+      {!draft && isError ? (
+        <div role="alert" className="text-sm">
+          The email could not be written. Nothing was sent.
+          <button type="button" className="btn ml-3" onClick={() => void refetch()}>
+            Try again
+          </button>
+        </div>
+      ) : !draft ? (
         <p className="text-sm text-slate-600">Writing the email…</p>
       ) : (
         <form onSubmit={send} className="space-y-3 text-sm">

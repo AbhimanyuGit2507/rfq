@@ -5,6 +5,7 @@ import { ROLE_WORDS, type UserRole } from '@cd/contracts';
 import { apiFetch, ApiError, setCsrfToken } from '../api/client';
 import { goToProvider, ProviderButtons, type ProviderName } from '../components/ProviderButtons';
 import { Brand } from '../components/PublicPage';
+import { usePageTitle } from '../components/ui';
 
 const MIN_LENGTH = 10;
 
@@ -29,6 +30,7 @@ export function SetPasswordPage() {
   const [shown, setShown] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  usePageTitle('Set your password');
   const { data: link, error: linkError, refetch, isFetching } = useQuery({
     queryKey: ['password-link', token],
     queryFn: () =>

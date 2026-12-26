@@ -5,7 +5,9 @@ import { apiFetch, ApiError, setCsrfToken } from '../api/client';
 import { HexMark } from '../components/HexMark';
 import { goToProvider, ProviderButtons } from '../components/ProviderButtons';
 import { Brand } from '../components/PublicPage';
+import { usePageTitle } from '../components/ui';
 import { useAuth } from '../lib/auth';
+import { placeToReturn } from '../lib/return-to';
 
 /** Accounts created by the local seed script. Never offered in a production build. */
 const DEMO_USERS = import.meta.env.DEV
@@ -20,6 +22,7 @@ const DEMO_PASSWORD = 'Counterdesk123!';
 export function LoginPage() {
   const qc = useQueryClient();
   const { session, refetch } = useAuth();
+  usePageTitle('Sign in');
   const from = useLocation().state as { email?: string; passwordSet?: boolean; pendingToken?: string } | null;
   const [email, setEmail] = useState(from?.email ?? '');
   const [password, setPassword] = useState('');
@@ -31,7 +34,7 @@ export function LoginPage() {
 
   // Leaving only once the session has loaded: going earlier bounced people straight back here.
   // Whoever still owes a code came back from Google or Microsoft, and is not the one signed in here.
-  if (session && !pendingToken) return <Navigate to="/today" replace />;
+  if (session && !pendingToken) return <Navigate to={placeToReturn()} replace />;
 
   const run = async (e: React.FormEvent, fn: () => Promise<void>) => {
     e.preventDefault();

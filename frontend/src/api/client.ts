@@ -44,7 +44,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     }
     throw new ApiError(
       body.error?.code ?? 'INTERNAL',
-      body.error?.message ?? `HTTP ${res.status}`,
+      body.error?.message ?? 'The server could not do this right now. Try again in a minute.',
       res.status,
       body.error?.details,
     );

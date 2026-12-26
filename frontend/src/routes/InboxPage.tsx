@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FileUp, Inbox } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { Modal } from '../components/Modal';
 import { type InboxItem, RequestRow } from '../components/RequestRow';
 import { useAuth } from '../lib/auth';
+import { useList } from '../lib/list';
 import { useTeam } from '../lib/team';
 import { UnreadMail } from '../components/UnreadMail';
-import { EmptyState, Loading, PageHeader, SearchField, Tabs, useToast } from '../components/ui';
+import { EmptyState, Listed, PageHeader, SearchField, Tabs, useToast } from '../components/ui';
 
 const TABS = [
   { id: 'to_review', label: 'To review' },
@@ -40,15 +41,9 @@ export function InboxPage() {
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ['rfqs', tab, search, mine],
-    queryFn: () =>
-      apiFetch<{ items: InboxItem[] }>(
-        `/v1/rfqs?tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}&mine=${mine}`,
-      ),
-  });
+  const list = useList<InboxItem>(['rfqs', tab, search, mine], `/v1/rfqs?tab=${encodeURIComponent(tab)}&search=${encodeURIComponent(search)}&mine=${mine}`);
 
-  const items = data?.items ?? [];
+  const items = list.items ?? [];
   const canAssign = can('quote:edit');
   const selected = picked.filter((id) => items.some((r) => r.id === id));
 
@@ -131,12 +126,11 @@ export function InboxPage() {
           </div>
         )}
 
-        {isLoading ? (
-          <div className="mt-4">
-            <Loading what="requests" />
-          </div>
-        ) : items.length === 0 ? (
-          <div className="mt-4">
+        <div className="mt-4">
+        <Listed
+          list={list}
+          what="requests"
+          empty={
             <EmptyState
               icon={Inbox}
               title={search ? `Nothing matches “${search}”` : tab === 'to_review' ? 'Nothing to review' : 'Nothing here'}
@@ -157,10 +151,11 @@ export function InboxPage() {
                 ) : undefined
               }
             />
-          </div>
-        ) : (
+          }
+        >
+          {() => (
           <>
-            <div className="mt-3 flex min-h-9 flex-wrap items-center gap-3 text-sm">
+            <div className="-mt-1 flex min-h-9 flex-wrap items-center gap-3 text-sm">
               {canAssign && (
                 <label className="flex items-center gap-2 pl-4">
                   <input
@@ -219,7 +214,9 @@ export function InboxPage() {
               ))}
             </ul>
           </>
-        )}
+          )}
+        </Listed>
+        </div>
       </div>
 
       <Modal

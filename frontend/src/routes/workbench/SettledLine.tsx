@@ -20,6 +20,7 @@ export function SettledLine({
   onEditDone,
   actions,
   memory,
+  currency,
 }: {
   line: QuoteLine;
   issues: QuoteIssue[];
@@ -30,6 +31,7 @@ export function SettledLine({
   onEditDone: () => void;
   actions: LineActions;
   memory?: PriceMemory;
+  currency?: string;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -73,8 +75,8 @@ export function SettledLine({
         <div className="col-start-2 sm:col-start-auto sm:text-right">
           <EditableCell
             label={`Unit price for line ${line.line_no}`}
-            display={formatUnitPrice(line.unit_price)}
-            value={formatUnitPrice(line.unit_price).replace(/[$,]/g, '')}
+            display={formatUnitPrice(line.unit_price, currency)}
+            value={formatUnitPrice(line.unit_price).replace(/[^\d.]/g, '')}
             disabled={frozen}
             editing={editing === 'price'}
             onDone={onEditDone}
@@ -82,7 +84,7 @@ export function SettledLine({
           />
           <PriceHint memory={memory} frozen={frozen} onUse={(price) => actions.editPrice(line, price)} />
         </div>
-        <div className="text-right font-semibold tabular-nums">{formatMoney(line.extended_price)}</div>
+        <div className="text-right font-semibold tabular-nums">{formatMoney(line.extended_price, currency)}</div>
         <div className="hidden text-right text-slate-600 tabular-nums sm:block">{Number(line.margin) < 0 ? 'Below cost' : formatPct(line.margin)}</div>
       </div>
 
@@ -136,10 +138,22 @@ export function SettledLine({
               <dd>{line.description_snapshot}</dd>
               <dt className="text-slate-500">Price</dt>
               <dd>
-                {formatUnitPrice(line.unit_price)}, {priceSource(line.price_source)}
+                {formatUnitPrice(line.unit_price, currency)}, {priceSource(line.price_source)}
               </dd>
               <dt className="text-slate-500">In stock</dt>
               <dd>{stock === null ? 'Not known' : `${formatQty(String(stock))} ${line.uom.toUpperCase()}`}</dd>
+              {line.lead_time_days !== null && line.lead_time_days > 0 && (
+                <>
+                  <dt className="text-slate-500">Lead time</dt>
+                  <dd>{line.lead_time_days === 1 ? '1 day' : `${line.lead_time_days} days`}</dd>
+                </>
+              )}
+              {line.note && (
+                <>
+                  <dt className="text-slate-500">Note</dt>
+                  <dd className="whitespace-pre-line">{line.note}</dd>
+                </>
+              )}
             </dl>
             {!frozen && (
               <div className="-ml-3 mt-2 flex flex-wrap">
@@ -151,6 +165,9 @@ export function SettledLine({
                     See substitutes
                   </button>
                 )}
+                <button type="button" className="btn btn-quiet" onClick={() => actions.note(line)}>
+                  {line.note || line.lead_time_days ? 'Edit note and lead time' : 'Add a note or lead time'}
+                </button>
                 <button type="button" className="btn btn-quiet" onClick={() => actions.sendToSuppliers(line.id)}>
                   Request supplier price
                 </button>

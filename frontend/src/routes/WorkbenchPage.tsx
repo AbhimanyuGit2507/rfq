@@ -4,7 +4,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
-import { StatusBadge, useToast } from '../components/ui';
+import { ConfirmDialog } from '../components/Modal';
+import { StatusBadge, Unopened, usePageTitle, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { formatDate, formatMoney, formatPct } from '../lib/format';
 import { CustomerPicker } from './workbench/CustomerPicker';
@@ -12,6 +13,8 @@ import {
   CatalogDialog,
   EmailTextDialog,
   HeaderDialog,
+  LineNoteDialog,
+  OwnPriceDialog,
   ShortcutsDialog,
   SubstitutesDialog,
   SuppliersDialog,
@@ -29,6 +32,9 @@ type Dialog =
   | { kind: 'substitutes'; lineId: string }
   | { kind: 'suppliers'; lineId: string }
   | { kind: 'header' }
+  | { kind: 'price'; lineId: string | null }
+  | { kind: 'note'; lineId: string }
+  | { kind: 'remove'; lineId: string }
   | { kind: 'shortcuts' }
   | { kind: 'buyer'; draft: { subject: string; body: string } };
 
@@ -53,13 +59,14 @@ export function WorkbenchPage() {
   const [busy, setBusy] = useState(false);
   const [pickingCustomer, setPickingCustomer] = useState(false);
 
-  const { data, isLoading, error: loadError } = useQuery({
+  const { data, error: loadError, refetch } = useQuery({
     queryKey: ['rfq', id],
     queryFn: () => apiFetch<RfqDetail>(`/v1/rfqs/${id}`),
   });
 
   const quote = data?.quote ?? null;
   const version = quote?.version;
+  usePageTitle(data ? [quote?.quotation.quote_number, data.rfq.message.subject || 'No subject'].filter(Boolean).join(', ') : null);
   const { data: priceMemory } = useQuery({
     queryKey: ['price-memory', quote?.quotation.id, version?.row_version],
     queryFn: () => apiFetch<{ lines: PriceMemory[] }>(`/v1/quotes/${quote!.quotation.id}/price-memory`),
@@ -150,6 +157,18 @@ export function WorkbenchPage() {
     if (ok) setUndo((s) => [...s.slice(-19), { lineId: line.id, patch: back }]);
   };
 
+  /** Opens a dialog. What went wrong before it has nothing to do with it. */
+  const ask = (d: Dialog) => {
+    setError(null);
+    setDialog(d);
+  };
+  /** Closes the dialog once it is saved. Until then what was typed stays. */
+  const saveFrom = async (fn: () => Promise<unknown>, done?: string) => {
+    const ok = await change(fn, done);
+    if (ok) setDialog(null);
+    return ok;
+  };
+
   const actions: LineActions = {
     pick: async (lineId, catalogItemId) => {
       const next = open.find((l) => l.id !== lineId);
@@ -157,10 +176,12 @@ export function WorkbenchPage() {
       const ok = await change(() => send(`/lines/${lineId}/swap`, 'POST', { catalogItemId }));
       if (ok && wasOpen && next) setSelectedId(next.id);
     },
-    search: (lineId) => setDialog({ kind: 'search', lineId }),
-    substitutes: (line) => setDialog({ kind: 'substitutes', lineId: line.id }),
-    sendToSuppliers: (lineId) => setDialog({ kind: 'suppliers', lineId }),
-    remove: (lineId) => void change(() => send(`/lines/${lineId}`, 'DELETE'), undefined),
+    search: (lineId) => ask({ kind: 'search', lineId }),
+    substitutes: (line) => ask({ kind: 'substitutes', lineId: line.id }),
+    sendToSuppliers: (lineId) => ask({ kind: 'suppliers', lineId }),
+    remove: (lineId) => ask({ kind: 'remove', lineId }),
+    setPrice: (line) => ask({ kind: 'price', lineId: line.id }),
+    note: (line) => ask({ kind: 'note', lineId: line.id }),
     editQty: (line, value) => {
       const m = value.replaceAll(',', '').match(/^(\d+(?:\.\d+)?)\s*([a-z]+)?$/i);
       if (!m) {
@@ -170,11 +191,14 @@ export function WorkbenchPage() {
       void patchLine(
         line,
         { qty: m[1]!, ...(m[2] ? { uom: m[2] } : {}) },
-        { qty: line.requested_qty ?? line.qty, uom: line.requested_uom ?? line.uom },
+        // A typed price is converted with the unit. Putting it back means the very price that was there.
+        line.price_source === 'MANUAL' && m[2]
+          ? { qty: line.qty, uom: line.uom, unitPrice: line.unit_price }
+          : { qty: line.requested_qty ?? line.qty, uom: line.requested_uom ?? line.uom },
       );
     },
     editPrice: (line, value) => {
-      const price = value.replace(/[$,\s]/g, '');
+      const price = value.replace(/[A-Z]{0,2}[$£€]|[,\s]/g, '');
       if (!/^\d+(\.\d+)?$/.test(price)) {
         setError(`“${value}” is not a price.`);
         return;
@@ -202,7 +226,7 @@ export function WorkbenchPage() {
   const askBuyer = async () => {
     try {
       const draft = await apiFetch<{ subject: string; body: string }>(`/v1/rfqs/${id}/clarify`, { method: 'POST' });
-      setDialog({ kind: 'buyer', draft });
+      ask({ kind: 'buyer', draft });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not write the question. Try again.');
     }
@@ -210,7 +234,8 @@ export function WorkbenchPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dialog) return;
+      // Also the search, which opens from anywhere.
+      if (dialog || document.querySelector('dialog[open]')) return;
       const target = e.target as HTMLElement | null;
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key === 'Enter') {
@@ -234,7 +259,7 @@ export function WorkbenchPage() {
       else if (key === 'k') go(ordered[Math.max(0, at - 1)]);
       else if (key === 'e') go(open.find((_, i) => i > open.findIndex((l) => l.id === selectedId)) ?? open[0]);
       else if (!selected || frozen || busy) return;
-      else if (key === '/') setDialog({ kind: 'search', lineId: selected.id });
+      else if (key === '/') ask({ kind: 'search', lineId: selected.id });
       else if (/^[1-5]$/.test(key) && openIds.has(selected.id)) {
         const s = selected.alternatives?.[Number(key) - 1];
         if (s) actions.pick(selected.id, s.catalogItemId);
@@ -244,26 +269,18 @@ export function WorkbenchPage() {
       else return;
       e.preventDefault();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    // Before the search of the whole app, which also listens for "/".
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   });
 
-  if (isLoading) return <p className="p-6 text-slate-600">Opening the request…</p>;
-  if (!data) {
-    return (
-      <p className="p-6">
-        {loadError instanceof ApiError && loadError.status === 404 ? 'This request does not exist.' : 'This request could not be opened.'}{' '}
-        <Link to="/inbox" className="text-blue-700 underline">
-          Back to requests
-        </Link>
-      </p>
-    );
-  }
+  if (!data) return <Unopened what="the request" error={loadError} onRetry={() => void refetch()} back={{ to: '/inbox', label: 'Back to requests' }} />;
 
   const { rfq } = data;
   const answer = !quote && rfq.status === 'needs_attention' ? rfq.header?.changes : undefined;
   const guess = rfq.header?.customerGuess;
   const lineById = (lineId: string | null) => ordered.find((l) => l.id === lineId) ?? null;
+  const currency = version?.header.currency ?? undefined;
   const rowProps = (line: QuoteLine) => ({
     line,
     issues: issuesOf(line),
@@ -311,7 +328,8 @@ export function WorkbenchPage() {
         </div>
       </header>
 
-      {error && (
+      {/* An open dialog says it itself. */}
+      {error && !dialog && (
         <div role="alert" className="flex items-center justify-between gap-4 bg-red-50 px-5 py-2 text-sm font-medium text-red-800">
           {error}
           <button type="button" onClick={() => setError(null)} className="underline">
@@ -372,7 +390,7 @@ export function WorkbenchPage() {
                     Valid until <span className="text-slate-900 tabular-nums">{version.header.validUntil ? formatDate(version.header.validUntil) : 'not set'}</span>
                   </span>
                   {!frozen && (
-                    <button type="button" className="font-medium text-blue-700 hover:underline" onClick={() => setDialog({ kind: 'header' })}>
+                    <button type="button" className="font-medium text-blue-700 hover:underline" onClick={() => ask({ kind: 'header' })}>
                       Edit details
                     </button>
                   )}
@@ -426,7 +444,7 @@ export function WorkbenchPage() {
                       {settled.length === 0 ? 'No lines resolved yet' : `${plural(settled.length, 'line')} ready`}
                     </h2>
                     {!frozen && (
-                      <button type="button" className="btn btn-quiet" onClick={() => setDialog({ kind: 'search', lineId: null })}>
+                      <button type="button" className="btn btn-quiet" onClick={() => ask({ kind: 'search', lineId: null })}>
                         Add a line
                       </button>
                     )}
@@ -437,6 +455,7 @@ export function WorkbenchPage() {
                         <SettledLine
                           key={l.id}
                           {...rowProps(l)}
+                          currency={currency}
                           memory={priceMemory?.lines.find((m) => m.lineId === l.id)}
                           editing={l.id === selectedId ? editing : null}
                           onEditDone={() => setEditing(null)}
@@ -461,15 +480,17 @@ export function WorkbenchPage() {
           {quote && version && (
             <footer className="sticky bottom-0 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-200 bg-white px-5 py-3">
               <div>
-                <div className="text-xl font-semibold leading-tight tabular-nums">{formatMoney(version.total)}</div>
+                <div className="text-xl font-semibold leading-tight tabular-nums">{formatMoney(version.total, currency)}</div>
                 <div className="text-xs text-slate-600 tabular-nums">
                   {open.length > 0 && 'so far, '}
-                  {Number(version.freight_amount) > 0 && `with ${formatMoney(version.freight_amount)} freight, `}
+                  {Number(version.freight_amount) > 0 && `with ${formatMoney(version.freight_amount, currency)} freight, `}
                   {version.blended_margin == null ? 'margin unknown' : `${formatPct(version.blended_margin)} margin`}
                 </div>
               </div>
               <div className="text-xs text-slate-600">
-                {version.prices_live ? 'Prices are live from the ERP.' : 'Prices are from the saved catalog, not live.'}{' '}
+                {/* A price somebody typed is from neither. */}
+                {version.lines.some((l) => l.price_source !== 'MANUAL' && Number(l.unit_price) > 0) &&
+                  (version.prices_live ? 'Prices are live from the ERP. ' : 'Prices are from the saved catalog, not live. ')}
                 {!frozen && (
                   <button
                     type="button"
@@ -506,6 +527,7 @@ export function WorkbenchPage() {
       {dialog?.kind === 'search' && (
         <CatalogDialog
           line={lineById(dialog.lineId)}
+          onOutside={() => ask({ kind: 'price', lineId: dialog.lineId })}
           onClose={() => setDialog(null)}
           onPick={(item) => {
             setDialog(null);
@@ -529,20 +551,55 @@ export function WorkbenchPage() {
         <SuppliersDialog
           lines={ordered}
           initial={[dialog.lineId]}
+          problem={error}
+          busy={busy}
           onClose={() => setDialog(null)}
           onSend={async (lineIds, vendorIds) => {
-            setDialog(null);
-            if (await change(() => send('/vendor-requests', 'POST', { lineIds, vendorIds }), 'Supplier request drafted')) navigate('/sourcing');
+            if (await saveFrom(() => send('/vendor-requests', 'POST', { lineIds, vendorIds }), 'Supplier request drafted')) navigate('/sourcing');
           }}
         />
       )}
       {dialog?.kind === 'header' && version && (
         <HeaderDialog
           version={version}
+          problem={error}
+          busy={busy}
           onClose={() => setDialog(null)}
-          onSave={(patch) => {
+          onSave={(patch) => void saveFrom(() => send('/header', 'PATCH', { ...patch }), 'Details saved')}
+        />
+      )}
+      {dialog?.kind === 'price' && (
+        <OwnPriceDialog
+          line={lineById(dialog.lineId)}
+          problem={error}
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onSave={({ text, ...p }) =>
+            void saveFrom(
+              () => (dialog.lineId ? send(`/lines/${dialog.lineId}`, 'PATCH', { ...p }) : send('/lines', 'POST', { rawBuyerText: text, ...p })),
+              dialog.lineId ? undefined : 'Line added',
+            )
+          }
+        />
+      )}
+      {dialog?.kind === 'note' && lineById(dialog.lineId) && (
+        <LineNoteDialog
+          line={lineById(dialog.lineId)!}
+          problem={error}
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onSave={(patch) => void saveFrom(() => send(`/lines/${dialog.lineId}`, 'PATCH', { ...patch }), 'Line saved')}
+        />
+      )}
+      {dialog?.kind === 'remove' && lineById(dialog.lineId) && (
+        <ConfirmDialog
+          title={`Remove line ${lineById(dialog.lineId)!.line_no}?`}
+          text={`“${lineById(dialog.lineId)!.raw_buyer_text ?? lineById(dialog.lineId)!.description_snapshot}” will not be on the quote. You can add the item again, with its quantity and price.`}
+          action="Remove line"
+          onClose={() => setDialog(null)}
+          onConfirm={async () => {
+            await change(() => send(`/lines/${dialog.lineId}`, 'DELETE'));
             setDialog(null);
-            void change(() => send('/header', 'PATCH', { ...patch }), 'Details saved');
           }}
         />
       )}
@@ -553,9 +610,9 @@ export function WorkbenchPage() {
           onClose={() => setDialog(null)}
           onCopy={() => {
             void navigator.clipboard.writeText(`${dialog.draft.subject}\n\n${dialog.draft.body}`);
-            notify('success', 'Copied');
-            setDialog(null);
+            notify('success', 'Copied. Come back and say so once you have sent it.');
           }}
+          onSent={() => void saveFrom(() => apiFetch(`/v1/rfqs/${id}/clarify/sent`, { method: 'POST' }), 'Waiting for the buyer’s answer')}
         />
       )}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}

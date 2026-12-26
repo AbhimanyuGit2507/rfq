@@ -1,5 +1,9 @@
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
+import { ApiError } from '../api/client';
 import { AlertCircle, CheckCircle2, Info, Search, X } from 'lucide-react';
+import type { List } from '../lib/list';
 
 interface ToastItem {
   id: number;
@@ -15,18 +19,26 @@ const ToastContext = createContext<ToastContextValue>({ notify: () => {} });
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  // Whatever is outside an open dialog is behind it, and cannot be clicked or read out. So the message goes into it.
+  const [host, setHost] = useState<Element>(document.body);
+  useEffect(() => {
+    const onClose = () => setHost(document.body);
+    document.addEventListener('close', onClose, true);
+    return () => document.removeEventListener('close', onClose, true);
+  }, []);
 
   const notify = useCallback((kind: ToastItem['kind'], message: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
-    setToasts((prev) => [...prev.slice(-1).filter((t) => t.kind === 'error'), { id, kind, message }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
+    setHost([...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body);
+    setToasts((prev) => (kind === 'success' ? [] : prev.filter((t) => t.kind === 'error' && t.message !== message).slice(-1)).concat({ id, kind, message }));
+    // What went wrong stays until it is closed, or until something works.
+    if (kind !== 'error') setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 5000);
   }, []);
 
   return (
     <ToastContext.Provider value={{ notify }}>
       {children}
+      {createPortal(
       <div
         aria-live="polite"
         className="pointer-events-none fixed bottom-24 left-1/2 z-50 flex w-96 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2"
@@ -60,7 +72,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         ))}
-      </div>
+      </div>,
+      host.isConnected ? host : document.body,
+      )}
     </ToastContext.Provider>
   );
 }
@@ -117,6 +131,13 @@ export function StatusBadge({ value }: { value: string | null | undefined }) {
   );
 }
 
+/** The name of the page in the browser's tab, its history and its bookmarks. */
+export function usePageTitle(title: string | null | undefined): void {
+  useEffect(() => {
+    document.title = title ? `${title} | Counterdesk` : 'Counterdesk';
+  }, [title]);
+}
+
 export function PageHeader({
   title,
   subtitle,
@@ -126,6 +147,7 @@ export function PageHeader({
   subtitle?: string;
   actions?: React.ReactNode;
 }) {
+  usePageTitle(title);
   return (
     <div className="flex max-w-7xl flex-wrap items-end justify-between gap-4 px-4 pb-5 pt-6 sm:px-8 sm:pt-8">
       <div className="min-w-0">
@@ -240,6 +262,63 @@ export function Loading({ what }: { what: string }) {
     <p role="status" className="sheet px-5 py-10 text-center text-slate-600">
       Loading {what}…
     </p>
+  );
+}
+
+/** Nothing is known, which is not the same as nothing being there. */
+export function LoadFailed({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="sheet flex flex-col items-center px-6 py-10 text-center">
+      <AlertCircle className="h-6 w-6 text-red-600" aria-hidden />
+      <p className="mt-2 font-semibold">{what[0]!.toUpperCase() + what.slice(1)} could not be loaded</p>
+      <p className="mt-1 text-slate-600">Check your connection, then try again. Nothing has been lost.</p>
+      <button type="button" className="btn mt-4" onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
+/** A record's page before there is a record: still on its way, not there, or not reachable. */
+export function Unopened({ what, error, onRetry, back }: { what: string; error: unknown; onRetry: () => void; back: { to: string; label: string } }) {
+  const missing = error instanceof ApiError && (error.status === 404 || error.status === 403);
+  usePageTitle(missing ? 'Not found' : null);
+  if (!error) return <div className="page pt-8"><Loading what={what} /></div>;
+  return (
+    <div className="page pt-8">
+      {missing ? (
+        <EmptyState
+          icon={Search}
+          title={`${what[0]!.toUpperCase() + what.slice(1)} was not found`}
+          description="It may have been deleted, or it belongs to a colleague and you see only your own."
+          action={<Link to={back.to} className="btn">{back.label}</Link>}
+        />
+      ) : (
+        <LoadFailed what={what} onRetry={onRetry} />
+      )}
+    </div>
+  );
+}
+
+/** The rows of a list, or why there are none, and whether it goes on. */
+export function Listed<T>({ list, what, empty, children }: { list: List<T>; what: string; empty: React.ReactNode; children: (items: T[]) => React.ReactNode }) {
+  if (list.failed) return <LoadFailed what={what} onRetry={list.retry} />;
+  if (!list.items) return <Loading what={what} />;
+  if (list.items.length === 0) return <>{empty}</>;
+  return (
+    <>
+      {children(list.items)}
+      {list.more && (
+        <p className="mt-3 flex flex-wrap items-center justify-center gap-3 text-slate-600">
+          {`Showing ${list.items.length} ${what}. ${list.more === 'cut' ? 'There are more than can be shown here.' : 'There are more.'}`}
+          {list.more !== 'cut' && (
+            <button type="button" className="btn" disabled={list.busy} onClick={list.more}>
+              Show more
+            </button>
+          )}
+        </p>
+      )}
+    </>
   );
 }
 

@@ -156,6 +156,13 @@ it('quotes in the currency of the chosen country', async () => {
   expect((await call('get', `${q.url}/reply-text`)).text).toContain('CA$15.00');
 });
 
+it('explains a price in the currency it is in', async () => {
+  await call('patch', '/v1/settings', { regionPack: 'uk' });
+  const q = await quote('Britain', 'Please quote\n10 EA HB-304\n');
+  await call('patch', '/v1/settings', { regionPack: 'us' });
+  expect(q.version.lines[0].price_explanation).toMatch(/£1\.50/);
+});
+
 it('attaches the version that was approved, also when a colleague has started a new one', async () => {
   const q = await quote('Two hands', 'Please quote\n10 EA HB-304\n');
   await call('post', `${q.url}/submit`, { rowVersion: q.version.row_version });

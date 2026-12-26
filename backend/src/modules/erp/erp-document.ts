@@ -1,4 +1,4 @@
-import type { DocType, DraftErpDocument, ItemPricingData } from '@cd/contracts';
+import { currencySign, type DocType, type DraftErpDocument, type ItemPricingData } from '@cd/contracts';
 import { convertUnits, dec, getUomFactor, requestedUnit, roundHalfUp } from '@cd/pricing';
 
 /** ERP items that carry what the catalog has no item for. Set per connection by an admin. */
@@ -34,6 +34,8 @@ export interface Target {
   mapping: ErpChargeMapping;
   /** False for a CSV export: a person reads it, so unmapped charges may be named instead of mapped. */
   needsErpItems: boolean;
+  /** What the amounts are in, for messages. */
+  currency?: string;
 }
 
 export interface QuoteDocLine {
@@ -82,7 +84,7 @@ function freightLine(amount: string, target: Target, problems: DocumentProblem[]
   if (!target.mapping.freightItemId && target.needsErpItems) {
     problems.push({
       code: 'FREIGHT_NOT_MAPPED',
-      message: `Freight of $${roundHalfUp(dec(amount), 2)} has no ERP item. Choose the freight item in the ERP settings.`,
+      message: `Freight of ${currencySign(target.currency)}${roundHalfUp(dec(amount), 2)} has no ERP item. Choose the freight item in the ERP settings.`,
     });
   }
   return { erpItemId: target.mapping.freightItemId ?? 'FREIGHT', amount: roundHalfUp(dec(amount), 2) };

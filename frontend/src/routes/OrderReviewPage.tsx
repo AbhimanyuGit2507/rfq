@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
-import { PageHeader, StatusBadge, useToast } from '../components/ui';
+import { PageHeader, StatusBadge, Unopened, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { type ErpWriteResult, finishErpWrite } from '../lib/erp';
 import { formatQty, formatUnitPrice } from '../lib/format';
@@ -78,18 +78,18 @@ export function OrderReviewPage() {
   const [letter, setLetter] = useState<{ to: string | null; subject: string; body: string } | null>(null);
   const [searching, setSearching] = useState<string | null>(null);
 
-  const { data } = useQuery({ queryKey: ['order', id], queryFn: () => apiFetch<Order>(`/v1/orders/${id}`) });
+  const { data, error: loadError, refetch } = useQuery({ queryKey: ['order', id], queryFn: () => apiFetch<Order>(`/v1/orders/${id}`) });
   const unlinked = Boolean(data && !data.linkedQuote && data.status !== 'written');
   const { data: sent } = useQuery({
-    queryKey: ['rfqs', 'sent', ''],
+    queryKey: ['rfqs', 'sent', 'all'],
     queryFn: () =>
       apiFetch<{ items: Array<{ quotationId: string | null; quoteNumber: string | null; customerName: string | null; subject: string | null }> }>(
-        '/v1/rfqs?tab=sent',
+        '/v1/rfqs?tab=sent&limit=500',
       ),
     enabled: unlinked,
   });
 
-  if (!data) return <p className="p-6 text-slate-600">Opening the order…</p>;
+  if (!data) return <Unopened what="the order" error={loadError} onRetry={() => void refetch()} back={{ to: '/orders', label: 'Back to orders' }} />;
 
   const post = async (path: string, body?: object) => {
     setBusy(true);

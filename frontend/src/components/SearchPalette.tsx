@@ -29,6 +29,8 @@ export function SearchPalette({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A page may use the key itself, and one dialog at a time is enough.
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
       const typing = (e.target as HTMLElement).closest('input, textarea, select, [contenteditable]');
       if ((e.key === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !typing)) {
         e.preventDefault();

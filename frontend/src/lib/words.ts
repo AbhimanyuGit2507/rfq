@@ -18,7 +18,7 @@ export const aliasSource = lookup({
 export const ruleName = lookup({
   PCT_OFF_LIST: 'Percent off list',
   FIXED_PRICE: 'Fixed price',
-  MARGIN_OVER_COST: 'Margin over cost',
+  COST_PLUS_PCT: 'Cost plus percent',
   PRICE_LEVEL: 'Price level',
   QTY_BREAK: 'Quantity breaks',
 });
@@ -78,6 +78,9 @@ export const activityName = lookup({
   'money.turned_on': 'Exception reports turned on',
   'money.turned_off': 'Exception reports turned off',
   'rfq.clarify_drafted': 'Question to buyer drafted',
+  'rfq.clarify_sent': 'Question sent to buyer',
+  'customer.edited': 'Customer details changed',
+  'followup.edited': 'Follow-up text changed',
   'rfq.replay': 'Request reprocessed',
   'sourcing.vendor_quote_applied': 'Supplier cost applied',
   'sourcing.vendor_requests_created': 'Supplier pricing requested',

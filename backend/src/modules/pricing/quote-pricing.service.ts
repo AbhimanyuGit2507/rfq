@@ -312,7 +312,7 @@ export class QuotePricingService {
         unitPrice,
         priceSource,
         priceSourceRef: vendor ? vendor.ref : fixed ? 'manual' : resolved.priceSourceRef,
-        priceExplanation: vendor ? 'Vendor quote' : fixed ? 'Price entered by rep' : resolved.explanation,
+        priceExplanation: vendor ? 'Vendor quote' : fixed ? 'Price entered by rep' : inCurrency(resolved.explanation, settings?.currency),
         unitCost,
         costSource: vendor ? vendor.costSource : resolved.costSource,
         extendedPrice: calc.extendedPrice,

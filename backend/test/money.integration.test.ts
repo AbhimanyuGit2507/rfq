@@ -209,6 +209,19 @@ describe.each(all)('exceptions in $name', (books) => {
     }
   }, 60_000);
 
+  it('writes amounts in the currency of the company', async () => {
+    const { money, tenancy } = await services();
+    await money.check(TENANT, now);
+    const listed = async () => JSON.stringify((await stack.api('get', '/v1/money/findings?limit=200').expect(200)).body.items.map((f: any) => [f.proof.title, f.proof.detail]));
+    expect(await listed()).toMatch(/\$\d/);
+    const currency = (value: string) => tenancy.withTenant(TENANT, (tx) => tx.tenantSettings.updateMany({ data: { currency: value } }));
+    await currency('GBP');
+    const inPounds = await listed();
+    await currency('USD');
+    expect(inPounds).toMatch(/£\d/);
+    expect(inPounds).not.toMatch(/\$\d/);
+  }, 60_000);
+
   it('finds every planted mistake with the right amount, and nothing else', async () => {
     const { money, tenancy } = await services();
     const from = Date.now();
