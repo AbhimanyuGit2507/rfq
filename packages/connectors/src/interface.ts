@@ -5,6 +5,8 @@ import {
   DocType,
   DraftErpDocument,
   ErpDocRef,
+  ErpDocumentAnswer,
+  ErpDocumentQuery,
   ErpProvider,
   ErpWriteResult,
   HealthReport,
@@ -81,5 +83,10 @@ export interface ErpConnector {
   ): Promise<ErpWriteResult>;
   /** Items that can carry freight or lines that are not in the catalog. */
   listChargeItems?(ctx: ConnCtx): Promise<Array<{ erpItemId: string; name: string }>>;
+  /**
+   * Invoices, bills and orders (ADR-039). Throws USER_FIXABLE when the ERP does not have this kind or this
+   * user may not see it.
+   */
+  readDocuments?(ctx: ConnCtx, query: ErpDocumentQuery): Promise<ErpDocumentAnswer>;
   handleWebhook?(ctx: ConnCtx, payload: unknown): Promise<ChangeSet>;
 }

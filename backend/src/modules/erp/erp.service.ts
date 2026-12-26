@@ -20,6 +20,8 @@ import {
   CatalogPage,
   CustomerPage,
   DocType,
+  ErpDocumentAnswer,
+  ErpDocumentQuery,
   ErpProvider,
   LiveCommercialSnapshot,
   PriceRulePage,
@@ -72,7 +74,7 @@ const ERP_WAIT_MS = 5_000;
 
 export const isErpBusy = (err: unknown) => err instanceof AppError && err.code === 'RATE_LIMITED';
 
-type ActiveConnection = NonNullable<Awaited<ReturnType<ErpService['getActiveConnection']>>>;
+export type ActiveConnection = NonNullable<Awaited<ReturnType<ErpService['getActiveConnection']>>>;
 
 /** The API error for a failed connector call. */
 function toAppError(err: unknown): AppError {
@@ -204,6 +206,11 @@ export class ErpService {
       if (!isSameBooks || before.status === 'disconnected') {
         await tx.customerPriceRule.deleteMany({ where: { source: 'ERP_IMPORT', rule_type: 'PRICE_LEVEL' } });
       }
+      if (!isSameBooks) {
+        // The invoices and bills of other books, and what was found in them.
+        await tx.erpDocument.deleteMany();
+        await tx.moneyFinding.deleteMany();
+      }
       // A tenant works against one ERP at a time
       await tx.erpConnection.updateMany({ where: { id: { not: row.id } }, data: { status: 'disconnected' } });
       await this.audit.log(tx, {
@@ -238,6 +245,36 @@ export class ErpService {
   /** True when prices can be read from this ERP ahead of time. */
   canSyncPrices(provider: string, tenantId: string): boolean {
     return Boolean(this.getConnector(provider as ErpProvider, tenantId).syncPriceRules);
+  }
+
+  /** True when this ERP lets the app read invoices, bills and orders. */
+  canReadDocuments(provider: string, tenantId: string): boolean {
+    return Boolean(this.getConnector(provider as ErpProvider, tenantId).readDocuments);
+  }
+
+  /** How many things the ERP answers at once. */
+  answersAtOnce(provider: string, tenantId: string): number {
+    return this.getConnector(provider as ErpProvider, tenantId).capabilities.maxTenantConcurrency;
+  }
+
+  /** Reads invoices, bills or orders, one question at a time, with the ERP to itself only for that long. */
+  documentReader(tenantId: string, conn: ActiveConnection): (query: ErpDocumentQuery) => Promise<ErpDocumentAnswer> {
+    const connector = this.getConnector(conn.provider as ErpProvider, tenantId);
+    const ctx = { tenantId, credentials: this.decryptCreds(conn.credentials_enc) };
+    return async (query) => {
+      const answer = await this.withErpLock(tenantId, () => this.tracked(tenantId, conn, () => connector.readDocuments!(ctx, query)), {
+        atOnce: connector.capabilities.maxTenantConcurrency,
+      });
+      await this.assertSameBooks(tenantId, conn);
+      return answer;
+    };
+  }
+
+  /** Someone may have connected another database while this one was being read. */
+  private async assertSameBooks(tenantId: string, conn: ActiveConnection): Promise<void> {
+    const now = await this.getActiveConnection(tenantId);
+    const isSame = now?.id === conn.id && Buffer.from(now.credentials_enc ?? []).equals(Buffer.from(conn.credentials_enc ?? []));
+    if (!isSame) throw new AppError('INVALID_TRANSITION', 'The ERP connection was changed during this update', HttpStatus.CONFLICT);
   }
 
   /** The tenant's ERP, also while it is offline. Only a disconnected ERP is not theirs any more. */
@@ -475,10 +512,7 @@ export class ErpService {
         );
       const drainCurrent = async <P>(pages: AsyncIterable<P>) => {
         const all = await drain(pages);
-        // Someone may have connected another database while this one was being read.
-        const now = await this.getActiveConnection(params.tenantId);
-        const isSame = now?.id === connRow.id && Buffer.from(now.credentials_enc ?? []).equals(Buffer.from(connRow.credentials_enc ?? []));
-        if (!isSame) throw new AppError('INVALID_TRANSITION', 'The ERP connection was changed during this update', HttpStatus.CONFLICT);
+        await this.assertSameBooks(params.tenantId, connRow);
         return all;
       };
       let last: { nextCursor: string | null; isFullSync: boolean } | undefined;

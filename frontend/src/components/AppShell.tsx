@@ -8,6 +8,7 @@ import {
   Building2,
   CalendarClock,
   ChartColumn,
+  CircleDollarSign,
   CreditCard,
   Inbox,
   ListChecks,
@@ -143,6 +144,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
     {
       title: 'Company',
       items: [
+        { to: '/money', label: 'Money', icon: CircleDollarSign, show: can('money:view') },
         { to: '/reports', label: 'Reports', icon: ChartColumn, show: can('audit:view') },
         { to: '/onboarding', label: 'Setup', icon: ListChecks, show: can('admin:users') },
         { to: '/team', label: 'Team', icon: Users, show: can('admin:users') },

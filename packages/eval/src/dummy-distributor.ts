@@ -61,7 +61,7 @@ export interface Distributor {
 }
 
 /** A small generator with a fixed start, so that every run makes the same company. */
-function numbers(seed: number) {
+export function numbers(seed: number) {
   let a = seed;
   const next = () => {
     a = (a + 0x6d2b79f5) | 0;

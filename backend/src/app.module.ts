@@ -36,7 +36,10 @@ import { ListsService } from './modules/lists/lists.service.js';
 import { CustomersService } from './modules/customers/customers.service.js';
 import { ErpController } from './modules/erp/erp.controller.js';
 import { ErpSyncProcessor } from './modules/erp/erp-sync.processor.js';
+import { ErpDocumentsService } from './modules/erp/erp-documents.service.js';
 import { ErpService } from './modules/erp/erp.service.js';
+import { MoneyController } from './modules/money/money.controller.js';
+import { MoneyService } from './modules/money/money.service.js';
 import { EventsGateway } from './modules/events/events.gateway.js';
 import { FollowupsController } from './modules/followups/followups.controller.js';
 import { FollowupsProcessor } from './modules/followups/followups.processor.js';
@@ -161,6 +164,7 @@ const workerProviders =
     ReportsController,
     BillingController,
     CopilotController,
+    MoneyController,
     PartnersController,
     SettingsController,
     PeopleController,
@@ -187,6 +191,8 @@ const workerProviders =
     MatchingService,
     CustomerMemoryService,
     ErpService,
+    ErpDocumentsService,
+    MoneyService,
     QuotePricingService,
     EventsGateway,
     FollowupsService,

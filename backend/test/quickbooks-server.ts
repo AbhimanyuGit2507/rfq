@@ -133,11 +133,51 @@ export class PretendQuickBooks {
     globalThis.fetch = this.realFetch;
   }
 
+  /** Enters a trading history as the company file would hold it. Everything counts as changed on `changed`. */
+  trade(d: Distributor, h: TradingHistory, changed = '2020-01-01T00:00:00Z'): void {
+    const listed = Object.values(this.lists).flat();
+    const itemOf = new Map(d.items.map((i) => [i.sku, { def: i, row: listed.find((r) => r.name === i.sku && r.unitOfMeasureSet) }]));
+    const partyOf = new Map([
+      ...d.customers.map((c, k) => [c.number, { id: `CUS-${k}`, fullName: c.name }] as const),
+      ...h.vendors.map((v) => [v.number, { id: `VEN-${v.number}`, fullName: v.name }] as const),
+    ]);
+    const paths = { INVOICE: 'invoices', CREDIT_MEMO: 'credit-memos', BILL: 'bills', VENDOR_CREDIT: 'vendor-credits', PURCHASE_ORDER: 'purchase-orders', SALES_ORDER: 'sales-orders' } as const;
+    for (const list of Object.values(paths)) this.lists[list] ??= [];
+    for (const doc of h.documents) {
+      const total = doc.lines.reduce((sum, l) => sum + Math.round(l.amount * 100), 0) / 100;
+      const buys = doc.kind === 'BILL' || doc.kind === 'VENDOR_CREDIT' || doc.kind === 'PURCHASE_ORDER';
+      const lines = doc.lines.map((l) => {
+        const { def, row } = itemOf.get(l.sku)!;
+        const money = { [doc.kind === 'BILL' || doc.kind === 'VENDOR_CREDIT' ? 'cost' : 'rate']: String(l.price), amount: l.amount.toFixed(2) };
+        return {
+          item: { id: row.id, fullName: row.fullName }, description: def.name, quantity: l.qty, unitOfMeasure: l.inPacks ? def.pack!.name : l.qty % 2 ? def.unit : null, ...money,
+          ...(doc.kind === 'PURCHASE_ORDER' ? { receivedQuantity: l.received ?? 0, unbilledQuantity: l.qty - (l.billed ?? 0) } : {}),
+          ...(doc.kind === 'SALES_ORDER' ? { quantityInvoiced: l.billed ?? 0 } : {}),
+        };
+      });
+      const party = partyOf.get(doc.party)!;
+      const open = (doc.paid ? 0 : total).toFixed(2);
+      this.lists[paths[doc.kind]]!.push({
+        id: doc.id, updatedAt: changed, transactionDate: doc.date, refNumber: buys && doc.theirNumber ? doc.theirNumber : doc.number, [buys ? 'vendor' : 'customer']: party, isPending: false, currency: null, exchangeRate: null,
+        linkedTransactions: doc.links.map((id) => ({ id, transactionType: id.split('-')[0]!.toLowerCase(), linkType: 'quantity', amount: null })),
+        ...(buys && doc.kind !== 'PURCHASE_ORDER' ? { itemLines: lines, itemGroupLines: [], expenseLines: [] } : { lines, lineGroups: [] }),
+        ...{
+          INVOICE: { dueDate: doc.due, subtotal: total.toFixed(2), salesTaxTotal: '0.00', balanceRemaining: open, isPaid: doc.paid },
+          CREDIT_MEMO: { totalAmount: total.toFixed(2), creditRemaining: open },
+          BILL: { dueDate: doc.due, amountDue: total.toFixed(2), isPaid: doc.paid },
+          VENDOR_CREDIT: { creditAmount: total.toFixed(2), openAmount: open },
+          PURCHASE_ORDER: { expectedDate: doc.expected, totalAmount: total.toFixed(2), isFullyReceived: doc.lines.every((l) => (l.received ?? 0) >= l.qty), isManuallyClosed: doc.closed && doc.lines.some((l) => (l.received ?? 0) < l.qty) },
+          SALES_ORDER: { totalAmount: total.toFixed(2), isManuallyClosed: false, isFullyInvoiced: doc.closed },
+        }[doc.kind],
+      });
+    }
+  }
+
   private answer(method: string, path: string, query: URLSearchParams, body: Row | undefined): Answer {
     if (path === 'health-check') return ok({ status: 'ok', duration: 5 });
     const [list, id] = path.split('/') as [string, string | undefined];
     if (method === 'POST' && (list === 'estimates' || list === 'sales-orders') && !id) return this.save(list, body!);
-    const rows = this.lists[list] ?? this.documents[list as 'estimates'];
+    const rows = this.documents[list as 'estimates']?.length ? this.documents[list as 'estimates'] : (this.lists[list] ?? this.documents[list as 'estimates']);
     if (!rows) return refused(`There is no ${path}`, 'RESOURCE_MISSING', 'INVALID_REQUEST_ERROR', 404);
     if (id) {
       const row = rows.find((r) => r.id === decodeURIComponent(id));
@@ -154,9 +194,12 @@ export class PretendQuickBooks {
     if (cursor && !this.cursors.has(cursor)) return refused('This cursor has expired.', 'INVALID_CURSOR', 'INVALID_REQUEST_ERROR');
     const status = query.get('status') ?? 'active';
     const start = query.get('refNumberStartsWith');
+    const [changed, first, last] = ['updatedAfter', 'transactionDateFrom', 'transactionDateTo'].map((k) => query.get(k));
+    if (changed && (first || last)) return refused('updatedAfter and transactionDateFrom cannot be used together.', 'INVALID_REQUEST', 'INVALID_REQUEST_ERROR');
     const all = cursor
       ? this.cursors.get(cursor)!
-      : rows.filter((r) => (r.isActive === undefined || status === 'all' || r.isActive === (status === 'active')) && (!start || String(r.refNumber).startsWith(start)));
+      : rows.filter((r) => (r.isActive === undefined || status === 'all' || r.isActive === (status === 'active')) && (!start || String(r.refNumber).startsWith(start))
+          && (!changed || !r.updatedAt || Date.parse(r.updatedAt) >= Date.parse(changed)) && (!first || r.transactionDate >= first) && (!last || r.transactionDate <= last));
     const limit = query.get('limit');
     // These two have no pages: a limit cuts them off and nothing says so.
     if (list === 'price-levels' || list === 'unit-of-measure-sets') return ok({ objectType: 'list', url, data: all.slice(0, limit ? Number(limit) : undefined) });
