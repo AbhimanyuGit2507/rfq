@@ -201,7 +201,7 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
-  const { data, isError } = useQuery({
+  const { data, error: failure } = useQuery({
     queryKey: ['assistant', 'conversation', id],
     queryFn: () => apiFetch<{ messages: Message[] }>(`/v1/assistant/conversations/${id}`),
     enabled: Boolean(id),
@@ -221,9 +221,10 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
     input.current?.focus();
   };
   // A conversation of somebody who was signed in here before, or one that was deleted.
+  const isGone = (failure as { status?: number } | null)?.status === 404;
   useEffect(() => {
-    if (isError) goTo(null);
-  }, [isError]);
+    if (isGone) goTo(null);
+  }, [isGone]);
   useEffect(() => {
     input.current?.focus();
   }, []);

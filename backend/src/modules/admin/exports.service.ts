@@ -31,7 +31,6 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   message_fingerprints: 'marks for finding duplicate emails',
   sync_cursors: 'positions of the accounting sync',
   quote_sequences: 'the counter for quote numbers',
-  tenant_document_chunks: 'pieces of the documents, which are included whole',
   erp_documents: 'the copy of invoices, bills and orders, which are in your accounting system',
   erp_document_lines: 'the lines of that copy',
   copilot_conversations: 'conversations with the assistant, which only the person who had them can see',

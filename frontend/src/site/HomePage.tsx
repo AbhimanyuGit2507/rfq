@@ -244,8 +244,8 @@ export function HomePage() {
           ))}
         </ul>
         <p className="mt-10 max-w-prose text-slate-600">
-          The picture shows our made-up company. We hid {PLANTED.cases} such cases and {PLANTED.deadStock} items nobody buys in its books, in Odoo. The checks found all of
-          them and nothing else. No real company has run them yet.
+          This company is made up. We hid {PLANTED.cases} such cases and {PLANTED.deadStock} items nobody buys in its books, in Odoo. The checks found all of them and
+          nothing else. No real company has run them yet.
         </p>
       </section>
 

@@ -162,9 +162,10 @@ export class LlmService {
         }
         const outcome: Outcome = isFallback ? 'fallback' : repaired ? 'schema_repaired' : 'ok';
         const latencyMs = Date.now() - started;
-        const responseKey = `llm/${opts.tenantId}/${crypto.randomUUID()}.json`;
+        // An answer of the assistant is part of a conversation, which its owner can delete. No copy of it is kept.
+        const responseKey = task === 'assistant' ? null : `llm/${opts.tenantId}/${crypto.randomUUID()}.json`;
         try {
-          await this.storage.putObject(responseKey, rawText, 'application/json');
+          if (responseKey) await this.storage.putObject(responseKey, rawText, 'application/json');
         } catch {
           // The raw response is a debugging aid; losing it must not lose the answer.
         }

@@ -27,9 +27,14 @@ interface Change extends ToolText {
   needs: Permission;
   /** Finds the records meant and says what would change. Changes nothing. */
   prepare(tx: TenantTx, who: AuthenticatedSession, args: Args): Promise<Prepared>;
-  /** Gives back what undo needs. */
+  /** Gives back what was there before, or what was made. */
   run(tx: TenantTx, who: AuthenticatedSession, ids: Ids): Promise<Ids>;
-  undo(tx: TenantTx, who: AuthenticatedSession, was: Ids): Promise<void>;
+  /** Only while things are as `set` says: what somebody else did since stays. */
+  undo(tx: TenantTx, who: AuthenticatedSession, was: Ids, set: Ids): Promise<void>;
+}
+export interface Undo {
+  was: Ids;
+  set: Ids;
 }
 
 /** Something the model can put right or tell the person: a name nobody has, a quote that is not there. */
@@ -65,7 +70,7 @@ export class AssistantChanges {
   }
 
   /** Runs what the card shows, or nothing when the records no longer look the way it says. */
-  async confirm(tx: TenantTx, who: AuthenticatedSession, kind: string, args: Args, shown: Preview): Promise<Ids> {
+  async confirm(tx: TenantTx, who: AuthenticatedSession, kind: string, args: Args, shown: Preview): Promise<Undo> {
     const change = this.find(who, kind);
     let now: Prepared;
     try {
@@ -75,11 +80,11 @@ export class AssistantChanges {
       throw err;
     }
     if (!isDeepStrictEqual(JSON.parse(JSON.stringify(now.preview)), shown)) throw refuse(CHANGED_SINCE);
-    return change.run(tx, who, now.ids);
+    return { was: await change.run(tx, who, now.ids), set: now.ids };
   }
 
-  undo(tx: TenantTx, who: AuthenticatedSession, kind: string, was: Ids): Promise<void> {
-    return this.find(who, kind).undo(tx, who, was);
+  undo(tx: TenantTx, who: AuthenticatedSession, kind: string, { was, set }: Undo): Promise<void> {
+    return this.find(who, kind).undo(tx, who, was, set);
   }
 
   private readonly all: Change[] = [
@@ -107,7 +112,8 @@ export class AssistantChanges {
         const made = await tx.followup.create({ data: { tenant_id: who.tenantId, quotation_id: String(ids.quoteId), step: (_max.step ?? 0) + 1, due_at: new Date(`${ids.day}T12:00:00Z`) } });
         return { followupId: made.id };
       },
-      undo: async (tx, _who, was) => {
+      undo: async (tx, who, was, set) => {
+        await assertVisible(tx, who, 'quotation', String(set.quoteId));
         const { count } = await tx.followup.deleteMany({ where: { id: String(was.followupId), status: { in: ['scheduled', 'drafted'] } } });
         if (!count) throw refuse(CHANGED_SINCE);
       },
@@ -130,6 +136,7 @@ export class AssistantChanges {
         await this.giveQuote(tx, who, ids, ids.to as string | null);
         return ids;
       },
+      // Whoever gave it away may take it back, also when they no longer see it, as long as nobody has passed it on.
       undo: async (tx, who, was) => {
         const q = await tx.quotation.findUnique({ where: { id: String(was.quoteId) } });
         const r = q?.rfq_id ? await tx.rfq.findUnique({ where: { id: q.rfq_id } }) : null;
@@ -170,6 +177,7 @@ export class AssistantChanges {
       args: { quote: 'the quote number', outcome: 'won or lost', reason: 'why, in the person’s words, or empty' },
       prepare: async (tx, who, a) => {
         const q = await this.quote(tx, who, a.quote);
+        if (q.status !== 'sent') throw new CannotPropose('Only a quote that was sent can be won or lost.');
         if (a.outcome !== 'won' && a.outcome !== 'lost') throw new CannotPropose('The outcome has to be won or lost.');
         if (q.outcome === a.outcome) throw new CannotPropose(`It is noted as ${a.outcome} already.`);
         const reason = (a.reason ?? '').trim().slice(0, 500);
@@ -178,7 +186,7 @@ export class AssistantChanges {
           ids: { quoteId: q.id, outcome: a.outcome, reason: reason || null, was: q.outcome, wasReason: q.outcome_reason },
           preview: {
             title: `Note ${q.quote_number} as ${a.outcome}`,
-            changes: [{ what: 'Outcome', from: q.outcome ? sentence(q.outcome) : 'Open', to: sentence(a.outcome) }, ...(reason ? [{ what: 'Reason', from: q.outcome_reason ?? 'None', to: reason }] : [])],
+            changes: [{ what: 'Outcome', from: q.outcome ? sentence(q.outcome) : 'Open', to: sentence(a.outcome) }, ...(reason !== (q.outcome_reason ?? '') ? [{ what: 'Reason', from: q.outcome_reason || 'None', to: reason || 'None' }] : [])],
             ...(planned ? { note: `${planned === 1 ? 'The planned follow-up is' : `The ${planned} planned follow-ups are`} cancelled.` } : {}),
             link: q.link,
           },
@@ -188,8 +196,9 @@ export class AssistantChanges {
         await setOutcome(tx, this.audit, who, String(ids.quoteId), ids.outcome as 'won' | 'lost', ids.reason as string | null);
         return ids;
       },
-      undo: async (tx, _who, was) => {
-        const { count } = await tx.quotation.updateMany({ where: { id: String(was.quoteId), outcome: String(was.outcome) }, data: { outcome: was.was as string | null, outcome_reason: was.wasReason as string | null } });
+      undo: async (tx, who, was) => {
+        await assertVisible(tx, who, 'quotation', String(was.quoteId));
+        const { count } = await tx.quotation.updateMany({ where: { id: String(was.quoteId), outcome: String(was.outcome), outcome_reason: was.reason as string | null }, data: { outcome: was.was as string | null, outcome_reason: was.wasReason as string | null } });
         if (!count) throw refuse(CHANGED_SINCE);
         // A draft is written anew, so that it fits the day it is sent.
         if (!was.was) await tx.followup.updateMany({ where: { quotation_id: String(was.quoteId), status: 'cancelled', cancelled_reason: `outcome_${was.outcome}` }, data: { status: 'scheduled', cancelled_reason: null } });
@@ -227,7 +236,10 @@ export class AssistantChanges {
         return { ids, preview: { title: 'Change how your quotes look', changes, note: notes.join(' '), link: '/settings' } };
       },
       run: (tx, who, ids) => this.look(tx, who, ids),
-      undo: async (tx, who, was) => {
+      undo: async (tx, who, was, set) => {
+        const now = await tx.tenantSettings.findUniqueOrThrow({ where: { tenant_id: who.tenantId } });
+        const values = { ...((now.branding ?? {}) as Ids), quote_validity_days: now.quote_validity_days };
+        if (Object.entries(set).some(([k, v]) => values[k as keyof typeof values] !== v)) throw refuse(CHANGED_SINCE);
         await this.look(tx, who, was);
       },
     },
@@ -254,7 +266,11 @@ export class AssistantChanges {
         await this.money.settleIn(tx, { tenantId: who.tenantId, userId: who.userId, id: String(ids.id), status: ids.status as 'done' | 'dismissed', note: ids.note as string | null });
         return ids;
       },
-      undo: (tx, who, was) => this.money.settleIn(tx, { tenantId: who.tenantId, userId: who.userId, id: String(was.id), status: 'open' }),
+      undo: async (tx, who, _was, set) => {
+        const f = await tx.moneyFinding.findUnique({ where: { id: String(set.id) } });
+        if (f?.status !== set.status || f?.note !== set.note || f?.settled_by !== who.userId) throw refuse(CHANGED_SINCE);
+        await this.money.settleIn(tx, { tenantId: who.tenantId, userId: who.userId, id: String(set.id), status: 'open' });
+      },
     },
   ];
 

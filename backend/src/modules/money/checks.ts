@@ -33,7 +33,7 @@ function found<R extends Row>(rows: R[], columns: MoneyColumn[], say: (r: R) => 
  */
 export const CHECKS: Record<MoneyKind, Check> = {
   async BILL_OVER_PRICE(tx) {
-    const rows = await tx.$queryRaw<Array<Row & { party: string; number: string | null; orders: string }>>`
+    const rows = await tx.$queryRaw<Array<Row & { party: string; number: string | null; orders: string; credit: number | null }>>`
       WITH agreed AS (
         SELECT b.id AS bill_id, l.erp_item_id, max(l.unit_price / l.unit_size) AS price, min(p.number) AS order_number
         FROM public.erp_documents b
@@ -52,15 +52,25 @@ export const CHECKS: Record<MoneyKind, Check> = {
         JOIN public.erp_document_lines l ON l.document_id = b.id AND l.erp_item_id = a.erp_item_id
         LEFT JOIN public.catalog_items c ON c.erp_item_id = l.erp_item_id
         WHERE l.unit_price > 0 AND l.qty > 0
+      ), bills AS (
+        SELECT erp_document_id, party_id, sum(over) AS over, max(doc_date) AS doc_date, max(party_name) AS party, max(number) AS number, string_agg(DISTINCT order_number, ', ') AS orders,
+               jsonb_agg(jsonb_build_array(item, qty, agreed::numeric(18,4), billed::numeric(18,4), over::numeric(18,2)) ORDER BY over DESC) AS rows
+        FROM over_price WHERE over >= 1 AND (billed >= agreed * 1.01 OR over >= 25)
+        GROUP BY erp_document_id, party_id
+      ), credited AS (
+        -- What the supplier gave back: credits that name the bill, or one over just this amount that names none.
+        SELECT b.erp_document_id, sum(c.total) AS credit
+        FROM bills b JOIN public.erp_documents c ON c.kind = 'VENDOR_CREDIT' AND c.foreign_currency IS NULL
+          AND ('BILL:' || b.erp_document_id = ANY(c.links) OR (c.links = '{}' AND c.party_id = b.party_id AND c.doc_date >= b.doc_date AND abs(c.total - b.over) <= 0.01))
+        GROUP BY 1
       )
-      SELECT erp_document_id AS fingerprint, sum(over)::numeric(18,2)::text AS amount, max(doc_date)::text AS happened_on, max(party_name) AS party, max(number) AS number,
-             string_agg(DISTINCT order_number, ', ') AS orders,
-             jsonb_agg(jsonb_build_array(item, qty, agreed::numeric(18,4), billed::numeric(18,4), over::numeric(18,2)) ORDER BY over DESC) AS rows
-      FROM over_price WHERE over >= 1 AND (billed >= agreed * 1.01 OR over >= 25)
-      GROUP BY erp_document_id`;
+      SELECT b.erp_document_id AS fingerprint, (b.over - coalesce(c.credit, 0))::numeric(18,2)::text AS amount, b.doc_date::text AS happened_on, b.party, b.number, b.orders, b.rows,
+             c.credit::float8 AS credit
+      FROM bills b LEFT JOIN credited c USING (erp_document_id)
+      WHERE b.over - coalesce(c.credit, 0) >= 1`;
     return found(rows, [col('Item'), col('Quantity', 'number'), col('Price on the order', 'price'), col('Price on the bill', 'price'), col('Too much', 'money')], (r) => ({
       title: `${r.party}, bill${nr(r.number)}`,
-      detail: `Purchase order ${r.orders ?? 'without a number'} says less for ${r.rows.length === 1 ? 'this item' : plural(r.rows.length, 'item')}.`,
+      detail: `Purchase order ${r.orders ?? 'without a number'} says less for ${r.rows.length === 1 ? 'this item' : plural(r.rows.length, 'item')}.${r.credit ? ` $${price(r.credit)} of it was credited.` : ''}`,
     }));
   },
 
@@ -191,7 +201,8 @@ export const CHECKS: Record<MoneyKind, Check> = {
       ), steps AS (
         -- Against the highest price of the year before, so that two suppliers taking turns are not an increase.
         SELECT *, max(price) OVER (PARTITION BY erp_item_id ORDER BY doc_date RANGE BETWEEN interval '365 days' PRECEDING AND interval '1 day' PRECEDING) AS before,
-               first_value(price) OVER (PARTITION BY erp_item_id ORDER BY doc_date DESC) AS now
+               first_value(price) OVER (PARTITION BY erp_item_id ORDER BY doc_date DESC) AS now,
+               lead(doc_date) OVER (PARTITION BY erp_item_id ORDER BY doc_date) AS until
         FROM bought
       ), rises AS (
         SELECT DISTINCT ON (erp_item_id) erp_item_id, doc_date AS since, before, now
@@ -199,22 +210,25 @@ export const CHECKS: Record<MoneyKind, Check> = {
         ORDER BY erp_item_id, doc_date
       ), sales AS (
         SELECT r.erp_item_id, d.party_id, d.party_name, d.doc_date, d.doc_date >= r.since AS is_after, l.qty * l.unit_size AS qty, l.unit_price / l.unit_size AS price,
+               -- Against what the item cost on the day of the sale.
+               greatest(s.price - r.before, 0) * l.qty * l.unit_size AS less,
                row_number() OVER (PARTITION BY r.erp_item_id, d.party_id, d.doc_date >= r.since ORDER BY d.doc_date DESC, d.id) AS n
         FROM rises r
         JOIN public.erp_document_lines l ON l.erp_item_id = r.erp_item_id
         JOIN public.erp_documents d ON d.id = l.document_id AND d.kind = 'INVOICE' AND d.foreign_currency IS NULL AND d.doc_date >= r.since - 365
+        LEFT JOIN steps s ON s.erp_item_id = r.erp_item_id AND d.doc_date >= s.doc_date AND (s.until IS NULL OR d.doc_date < s.until)
         WHERE l.unit_price > 0 AND l.qty > 0 AND l.unit_size IS NOT NULL AND d.party_id IS NOT NULL
       ), customers AS (
         SELECT erp_item_id, party_id, max(party_name) AS party, max(price) FILTER (WHERE NOT is_after AND n = 1) AS was, max(price) FILTER (WHERE is_after AND n = 1) AS is_now,
-               sum(qty) FILTER (WHERE is_after) AS qty, max(doc_date) AS last_sale
+               sum(qty) FILTER (WHERE is_after) AS qty, sum(less) FILTER (WHERE is_after) AS less, max(doc_date) AS last_sale
         FROM sales GROUP BY 1, 2
       )
-      SELECT r.erp_item_id || '/' || r.since AS fingerprint, sum(c.qty * (r.now - r.before))::numeric(18,2)::text AS amount, max(c.last_sale)::text AS happened_on,
+      SELECT r.erp_item_id || '/' || r.since AS fingerprint, sum(c.less)::numeric(18,2)::text AS amount, max(c.last_sale)::text AS happened_on,
              max(i.sku) AS item, r.before::float8 AS old_cost, r.now::float8 AS new_cost,
-             jsonb_agg(jsonb_build_array(c.party, c.is_now::numeric(18,4), c.qty, (c.qty * (r.now - r.before))::numeric(18,2)) ORDER BY c.qty DESC) AS rows
+             jsonb_agg(jsonb_build_array(c.party, c.is_now::numeric(18,4), c.qty, c.less::numeric(18,2)) ORDER BY c.less DESC) AS rows
       FROM rises r JOIN customers c USING (erp_item_id) JOIN public.catalog_items i USING (erp_item_id)
       WHERE c.is_now <= c.was * 1.005
-      GROUP BY r.erp_item_id, r.since, r.before, r.now HAVING sum(c.qty * (r.now - r.before)) >= 10`;
+      GROUP BY r.erp_item_id, r.since, r.before, r.now HAVING sum(c.less) >= 10`;
     return found(rows, [col('Customer'), col('Price they pay', 'price'), col('Sold since', 'number'), col('Less earned', 'money')], (r) => ({
       title: r.item,
       detail: `You paid $${price(r.old_cost)} and now pay $${price(r.new_cost)}, ${((r.new_cost / r.old_cost - 1) * 100).toFixed(1)}% more.`,

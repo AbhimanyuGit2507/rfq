@@ -125,6 +125,17 @@ beforeEach(() => {
   script = [];
 });
 
+/** Runs something with the quote in a colleague's hands. */
+const asColleagues = async (q: { id: string; rfqId: string }, fn: () => Promise<unknown>) => {
+  const give = (to: string) => inTenant(async (tx) => {
+    await tx.rfq.update({ where: { id: q.rfqId }, data: { owner_user_id: to } });
+    await tx.quotation.update({ where: { id: q.id }, data: { owner_user_id: to } });
+  });
+  await give(managerId);
+  await fn();
+  await give(repId);
+};
+
 describe('answers', () => {
   it('rest on what was looked up, and link to it', async () => {
     const [q] = quotes;
@@ -251,6 +262,47 @@ describe('what can be looked up', () => {
     expect((await look(manager, 'find_quotes', { status: 'won' })).count).toBe(0);
   });
 
+  it('says how far back the records go, and keeps other currencies out of the sum', async () => {
+    const whole = await look(manager, 'erp_records', { kind: 'BILL' });
+    expect(whole).toMatchObject({ records_start: expect.any(String), in_other_currencies: 0 });
+    expect(whole.incomplete).toBeUndefined();
+    const [bill] = (await inTenant((tx) => tx.erpDocument.findMany({ where: { kind: 'BILL' }, take: 1 }))) as any[];
+    await inTenant((tx) => tx.erpDocument.update({ where: { id: bill.id }, data: { foreign_currency: 'EUR' } }));
+    const less = await look(manager, 'erp_records', { kind: 'BILL' });
+    expect(less).toMatchObject({ count: whole.count, in_other_currencies: 1 });
+    expect(Number(whole.total_of_all) - Number(less.total_of_all)).toBeCloseTo(Number(bill.total), 2);
+    await inTenant((tx) => tx.erpDocument.update({ where: { id: bill.id }, data: { foreign_currency: null } }));
+
+    // As it is while the first reading goes on: only the newest months are there.
+    const cursor = (await inTenant((tx) => tx.syncCursor.findFirst({ where: { entity: 'documents' } }))) as any;
+    const state = JSON.parse(cursor.cursor);
+    for (const k of Object.keys(state)) state[k].months = Object.fromEntries(Object.entries(state[k].months).filter(([m]) => m === TODAY.slice(0, 7)));
+    await inTenant((tx) => tx.syncCursor.update({ where: { id: cursor.id }, data: { cursor: JSON.stringify(state) } }));
+    expect((await look(manager, 'sales_figures', { by: 'total' })).incomplete).toContain('still being read');
+    expect((await look(manager, 'sales_figures', { by: 'total', from: `${TODAY.slice(0, 7)}-01` })).incomplete).toBeUndefined();
+    await inTenant((tx) => tx.syncCursor.update({ where: { id: cursor.id }, data: { cursor: cursor.cursor } }));
+  });
+
+  it('shows a purchase order to the rep whose quote it answers, and to nobody else', async () => {
+    // The emails with the orders belong to nobody. The quotes they answer do.
+    const email = quotes[2]!.rfqId;
+    await inTenant((tx) => tx.rfq.update({ where: { id: email }, data: { owner_user_id: null } }));
+    const made = await inTenant(async (tx) => {
+      const out = [];
+      for (const [q, po] of [[quotes[0]!, 'PO-MINE'], [quotes[1]!, 'PO-THEIRS']] as const) {
+        out.push(await tx.inboundOrder.create({ data: { tenant_id: TENANT, rfq_id: email, quote_id: q.id, buyer_po_number: po, status: 'pending_review' } }));
+      }
+      return out;
+    }) as any[];
+    const orders = JSON.stringify((await look(rep, 'waiting')).purchase_orders_to_check);
+    expect(orders).toContain('PO-MINE');
+    expect(orders).not.toContain('PO-THEIRS');
+    await inTenant(async (tx) => {
+      await tx.inboundOrder.deleteMany({ where: { id: { in: made.map((o) => o.id) } } });
+      await tx.rfq.update({ where: { id: email }, data: { owner_user_id: repId } });
+    });
+  });
+
   it('includes documents the company gives it', async () => {
     const { body } = await manager('post', '/v1/assistant/documents', { title: 'Freight', content: 'Ground freight is free on orders over $1,500.\n\nReturns need a number from us first.' }).expect(201);
     await rep('post', '/v1/assistant/documents', { title: 'Mine', content: 'x' }).expect(403);
@@ -348,6 +400,44 @@ describe('changes', () => {
     expect(seen[1]!.results[0]!.result).toContain('No card');
   });
 
+  it('are not taken back on a quote that went to a colleague, or over what somebody else did since', async () => {
+    const q = quotes[0]!;
+    const done = async (as: Api, tool: string, args: Record<string, string>) => {
+      const { id } = (await propose(as, tool, args)).cards[0];
+      await settle(as, id, 'done').expect(200);
+      return id as string;
+    };
+    const lost = await done(rep, 'propose_outcome', { quote: q.number, outcome: 'lost', reason: 'Price' });
+    await asColleagues(q, () => settle(rep, lost, 'undone').expect(404));
+    await inTenant((tx) => tx.quotation.update({ where: { id: q.id }, data: { outcome_reason: 'Too late' } }));
+    await settle(rep, lost, 'undone').expect(409);
+    expect(await quote(q.id)).toMatchObject({ outcome: 'lost', outcome_reason: 'Too late' });
+    // The reason that would go is on the card, also when none is given for the new outcome.
+    const won = (await propose(rep, 'propose_outcome', { quote: q.number, outcome: 'won' })).cards[0];
+    expect(won.preview.changes).toContainEqual({ what: 'Reason', from: 'Too late', to: 'None' });
+    await inTenant((tx) => tx.quotation.update({ where: { id: q.id }, data: { outcome: null, outcome_reason: null, status: 'awaiting_approval' } }));
+    expect((await propose(rep, 'propose_outcome', { quote: q.number, outcome: 'won' })).cards).toEqual([]);
+    await inTenant((tx) => tx.quotation.update({ where: { id: q.id }, data: { status: 'sent' } }));
+
+    const day = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    const reminder = await done(rep, 'propose_reminder', { quote: q.number, day });
+    await asColleagues(q, () => settle(rep, reminder, 'undone').expect(404));
+    await settle(rep, reminder, 'undone').expect(200);
+
+    const terms = await done(manager, 'propose_quote_look', { terms: 'Net 30' });
+    const own = await inTenant((tx) => tx.tenantSettings.findFirst());
+    await inTenant((tx) => tx.tenantSettings.updateMany({ data: { branding: { ...(own as any).branding, termsText: 'Net 10' } } }));
+    await settle(manager, terms, 'undone').expect(409);
+    expect(((await inTenant((tx) => tx.tenantSettings.findFirst())) as any).branding.termsText).toBe('Net 10');
+
+    const [f] = (await look(manager, 'money_findings', { kind: 'BILL_TWICE' })).findings;
+    const marked = await done(manager, 'propose_finding_settled', { id: f.id, as: 'done' });
+    await s.api('post', `/v1/money/findings/${f.id}`, { status: 'dismissed', note: 'Agreed with them' }).expect(200);
+    await settle(manager, marked, 'undone').expect(409);
+    expect(await inTenant((tx) => tx.moneyFinding.findUnique({ where: { id: f.id } }))).toMatchObject({ status: 'dismissed', note: 'Agreed with them' });
+    await s.api('post', `/v1/money/findings/${f.id}`, { status: 'open' }).expect(200);
+  });
+
   it('settle a finding of the money checks', async () => {
     const f = (await manager('get', '/v1/money/findings').expect(200)).body.items[0];
     const a = await propose(manager, 'propose_finding_settled', { id: f.id, as: 'not_a_problem', note: 'Agreed by phone' });
@@ -394,6 +484,28 @@ describe('around it', () => {
     llm.primary.invoke = invoke;
     // The answers that came after all are thrown away.
     for (const q of [one, two]) expect(await at(q)).toMatchObject({ status: 'failed', text: 'Stopped.' });
+  });
+
+  it('takes only a few questions of one person at once, and keeps no answer outside the conversation', async () => {
+    const llm = s.get(LlmService) as unknown as { primary: { invoke(p: any): Promise<unknown> } };
+    const invoke = llm.primary.invoke;
+    let [go, calls] = [() => {}, 0];
+    const wait = new Promise<void>((r) => (go = r));
+    llm.primary.invoke = async () => {
+      calls++;
+      await wait;
+      return { rawText: JSON.stringify({ calls: [], answer: 'Yes.', next: [] }), inputTokens: 1, outputTokens: 1, costUsd: '0' };
+    };
+    const got = await Promise.all(Array.from({ length: 12 }, () => manager('post', '/v1/assistant/questions', { question: 'Hello?' })));
+    expect(got.filter((r) => r.status === 201)).toHaveLength(3);
+    expect(got.filter((r) => r.status === 429)).toHaveLength(9);
+    expect(await inTenant((tx) => tx.copilotMessage.count({ where: { status: 'working' } }))).toBe(1);
+    go();
+    await new Promise((r) => setTimeout(r, 500));
+    llm.primary.invoke = invoke;
+    expect(calls).toBeLessThanOrEqual(3);
+    expect((await ask(manager, 'Hello?', [{ answer: 'Hello.' }])).status).toBe('done');
+    expect(await inTenant((tx) => tx.llmCall.count({ where: { task: 'assistant', response_key: { not: null } } }))).toBe(0);
   });
 
   it('has a daily limit of its own, which leaves the reading of emails alone', async () => {

@@ -3,7 +3,7 @@ import { MONEY_KINDS, MONEY_WORDS, type MoneyKind, type MoneyProof, ROLE_PERMISS
 import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
-import { type Coverage, ErpDocumentsService } from '../erp/erp-documents.service.js';
+import { type Coverage, ErpDocumentsService, isStillReading } from '../erp/erp-documents.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { CHECKS, type Found } from './checks.js';
 
@@ -60,7 +60,8 @@ export class MoneyService {
   /** Runs every check that has what it needs, and keeps what people decided about earlier findings. */
   async check(tenantId: string, now = new Date()): Promise<void> {
     const coverage = await this.documents.coverage(tenantId, now);
-    if (!coverage.on) return;
+    const { readingId } = coverage;
+    if (!coverage.on || !readingId) return;
     const today = now.toISOString().slice(0, 10);
     let isNews = false;
     for (const kind of MONEY_KINDS) {
@@ -69,6 +70,8 @@ export class MoneyService {
         const isNew = await this.tenancy.withTenant(
           tenantId,
           async (tx) => {
+            // Turned off meanwhile: an empty copy would look like a shelf nobody buys from.
+            if (!(await isStillReading(tx, readingId))) return false;
             // Right after the first copy the database knows nothing about the tables yet and would go through them row by row.
             await tx.$executeRaw`SET LOCAL enable_nestloop = off`;
             await tx.$executeRaw`SET LOCAL statement_timeout = '100s'`;

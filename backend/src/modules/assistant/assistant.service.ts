@@ -12,13 +12,15 @@ import { LlmService } from '../llm/llm.service.js';
 import type { AssistantOutput } from '../llm/llm.types.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { FinalError, PlanEndedError } from '../understanding/final-error.js';
-import { AssistantChanges, CannotPropose, type Preview } from './changes.js';
+import { AssistantChanges, CannotPropose, type Preview, type Undo } from './changes.js';
 import { calculate, KnownNumbers } from './numbers.js';
 import { type Args, AssistantTools, type Source } from './tools.js';
 
 const MOST_STEPS = 7;
 const MOST_CALLS = 4;
 const MOST_CARDS = 5;
+/** A step that was paid for runs to its end, also when the person has asked something else meanwhile. */
+const MOST_AT_ONCE = 3;
 /** No new step after this. An answer that is still not there after GIVEN_UP will not come: the app was restarted. */
 const NO_NEW_STEP_MS = 150_000;
 const GIVEN_UP_MS = 6 * 60_000;
@@ -36,6 +38,9 @@ interface Kept {
 
 @Injectable()
 export class AssistantService {
+  /** How many questions of a person are being worked on in this process. */
+  private readonly running = new Map<string, number>();
+
   constructor(
     private readonly tenancy: TenancyService,
     private readonly llm: LlmService,
@@ -46,7 +51,27 @@ export class AssistantService {
 
   /** Takes a question and answers it in the background. The page asks for the message until it is done. */
   async ask(who: AuthenticatedSession, p: { conversationId?: string; question: string; page?: string }): Promise<{ conversationId: string; messageId: string }> {
+    const running = this.running.get(who.userId) ?? 0;
+    if (running >= MOST_AT_ONCE) throw new AppError('RATE_LIMITED', 'Wait a few seconds, then ask again', HttpStatus.TOO_MANY_REQUESTS);
+    this.running.set(who.userId, running + 1);
+    const over = () => {
+      const left = this.running.get(who.userId)! - 1;
+      if (left) this.running.set(who.userId, left);
+      else this.running.delete(who.userId);
+    };
+    try {
+      const { work, ...made } = await this.take(who, p);
+      void work().catch((err: unknown) => this.fail(who, made.messageId, err)).finally(over);
+      return made;
+    } catch (err) {
+      over();
+      throw err;
+    }
+  }
+
+  private async take(who: AuthenticatedSession, p: { conversationId?: string; question: string; page?: string }) {
     const { conversationId, messageId, earlier, page } = await this.tenancy.withTenant(who.tenantId, async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`assistant:${who.userId}`}))`;
       if (p.conversationId) await this.own(tx, who, p.conversationId);
       await this.stopIn(tx, who);
       const conversation = p.conversationId
@@ -60,8 +85,7 @@ export class AssistantService {
       });
       return { conversationId: conversation.id, messageId: answer.id, earlier: earlier.reverse(), page: await this.pageInWords(tx, who, p.page) };
     });
-    void this.work(who, { ...p, page, messageId, earlier }).catch((err: unknown) => this.fail(who, messageId, err));
-    return { conversationId, messageId };
+    return { conversationId, messageId, work: () => this.work(who, { ...p, page, messageId, earlier }) };
   }
 
   /** One question at a time: a new one, or the Stop button, ends the one before. Its loop notices before its next step. */
@@ -292,8 +316,8 @@ export class AssistantService {
       const preview = action.preview as unknown as Preview;
       if (as === 'done') {
         const undo = await this.changes.confirm(tx, who, action.kind, action.params as Args, preview);
-        await tx.assistantAction.update({ where: { id }, data: { undo } });
-      } else await this.changes.undo(tx, who, action.kind, action.undo as Record<string, string | null>);
+        await tx.assistantAction.update({ where: { id }, data: { undo: undo as unknown as Prisma.InputJsonObject } });
+      } else await this.changes.undo(tx, who, action.kind, action.undo as unknown as Undo);
       await this.audit.log(tx, {
         tenantId: who.tenantId, actorType: 'user', actorId: who.userId, action: as === 'done' ? 'assistant.confirmed' : 'assistant.undone', entity: 'assistant_action', entityId: id, after: preview,
       });

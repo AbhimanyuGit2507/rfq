@@ -34,6 +34,16 @@ export interface Coverage {
   provider: string | null;
   kinds: Array<{ kind: ErpDocumentKind; count: number; readBackTo: string | null; isComplete: boolean; unavailable: string | null }>;
   readAt: string | null;
+  /** Names this reading. Turning it off, or connecting another ERP, ends it. */
+  readingId: string | null;
+}
+
+/** The copy was turned off, and maybe on again, while something was still working on it. */
+class ReadingEnded extends Error {}
+
+/** Holds a reading open until the end of the transaction. False when it has ended. */
+export async function isStillReading(tx: TenantTx, readingId: string): Promise<boolean> {
+  return (await tx.$queryRaw<unknown[]>`SELECT 1 FROM public.sync_cursors WHERE id = ${readingId}::uuid FOR KEY SHARE`).length > 0;
 }
 
 /**
@@ -49,15 +59,27 @@ export class ErpDocumentsService {
 
   private async load(tx: TenantTx, conn: ActiveConnection) {
     const row = await tx.syncCursor.findFirst({ where: { connection_id: conn.id, entity: 'documents' } });
-    return { state: (row?.cursor ? JSON.parse(row.cursor) : {}) as State, at: row?.last_success_at ?? null };
+    return { id: row?.id ?? null, state: (row?.cursor ? JSON.parse(row.cursor) : {}) as State, at: row?.last_success_at ?? null };
   }
 
-  private async save(tenantId: string, conn: ActiveConnection, state: State): Promise<void> {
-    const key = { tenant_id: tenantId, connection_id: conn.id, entity: 'documents' };
-    const data = { cursor: JSON.stringify(state), last_success_at: new Date() };
-    await this.tenancy.withTenant(tenantId, (tx) =>
-      tx.syncCursor.upsert({ where: { tenant_id_connection_id_entity: key }, create: { ...key, ...data }, update: data }),
+  private async save(tenantId: string, readingId: string, state: State): Promise<void> {
+    const { count } = await this.tenancy.withTenant(tenantId, (tx) =>
+      tx.syncCursor.updateMany({ where: { id: readingId }, data: { cursor: JSON.stringify(state), last_success_at: new Date() } }),
     );
+    if (!count) throw new ReadingEnded();
+  }
+
+  /** The reading that goes on, or a new one. Null when the copy is turned off. */
+  private async open(tenantId: string, conn: ActiveConnection): Promise<{ id: string; state: State } | null> {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      // Waits for whoever is turning it on or off right now.
+      const [settings] = await tx.$queryRaw<Array<{ erp_records: boolean }>>`SELECT erp_records FROM public.tenant_settings FOR SHARE`;
+      if (!settings?.erp_records) return null;
+      const key = { tenant_id: tenantId, connection_id: conn.id, entity: 'documents' };
+      await tx.syncCursor.upsert({ where: { tenant_id_connection_id_entity: key }, create: key, update: {} });
+      const { id, state } = await this.load(tx, conn);
+      return { id: id!, state };
+    });
   }
 
   async coverage(tenantId: string, now = new Date()): Promise<Coverage> {
@@ -65,7 +87,7 @@ export class ErpDocumentsService {
     const provider = conn && this.erp.canReadDocuments(conn.provider, tenantId) ? conn.provider : null;
     return this.tenancy.withTenant(tenantId, async (tx) => {
       const settings = await tx.tenantSettings.findFirst({ select: { erp_records: true } });
-      const { state, at } = provider ? await this.load(tx, conn!) : { state: {} as State, at: null };
+      const { id, state, at } = provider ? await this.load(tx, conn!) : { id: null, state: {} as State, at: null };
       const counts = await tx.erpDocument.groupBy({ by: ['kind'], _count: true });
       return {
         on: Boolean(settings?.erp_records),
@@ -81,6 +103,7 @@ export class ErpDocumentsService {
           };
         }),
         readAt: at?.toISOString() ?? null,
+        readingId: id,
       };
     });
   }
@@ -90,11 +113,9 @@ export class ErpDocumentsService {
     const now = opts.now ?? new Date();
     const conn = await this.erp.getActiveConnection(tenantId);
     if (!conn || !this.erp.canReadDocuments(conn.provider, tenantId)) return false;
-    const { on, state } = await this.tenancy.withTenant(tenantId, async (tx) => ({
-      on: (await tx.tenantSettings.findFirst({ select: { erp_records: true } }))?.erp_records,
-      state: (await this.load(tx, conn)).state,
-    }));
-    if (!on) return false;
+    const reading = await this.open(tenantId, conn);
+    if (!reading) return false;
+    const { state } = reading;
 
     const readable = ERP_DOCUMENT_KINDS.filter((k) => !state[k]?.unavailable || now.getTime() - Date.parse(state[k]!.triedAt ?? '') > UNAVAILABLE_AGAIN);
     const isDue = readable.some((k) => dueMonths(state[k]?.months ?? {}, now).length > 0 || now.getTime() - Date.parse(state[k]?.changedAt ?? '1970-01-01') > CHANGES_EVERY);
@@ -108,9 +129,13 @@ export class ErpDocumentsService {
     const finish = (data: object) => this.tenancy.withTenant(tenantId, (tx) => tx.syncRun.update({ where: { id: run.id }, data: { finished_at: new Date(), ...data } }));
     const seen = { n: 0 };
     try {
-      await this.readAll(tenantId, conn, state, readable, now, Date.now() + (opts.budgetMs ?? BUDGET), seen);
+      await this.readAll(tenantId, conn, reading, readable, now, Date.now() + (opts.budgetMs ?? BUDGET), seen);
       await finish({ status: 'success', counts: { upserted: seen.n } });
     } catch (err) {
+      if (err instanceof ReadingEnded) {
+        await finish({ status: 'success', counts: { upserted: seen.n } });
+        return false;
+      }
       if (isErpBusy(err)) {
         // Someone is quoting. What was read so far is kept, and the next check goes on from there.
         await finish({ status: 'success', counts: { upserted: seen.n } });
@@ -122,7 +147,7 @@ export class ErpDocumentsService {
     return true;
   }
 
-  private async readAll(tenantId: string, conn: ActiveConnection, state: State, kinds: ErpDocumentKind[], now: Date, until: number, seen: { n: number }): Promise<void> {
+  private async readAll(tenantId: string, conn: ActiveConnection, { id, state }: { id: string; state: State }, kinds: ErpDocumentKind[], now: Date, until: number, seen: { n: number }): Promise<void> {
     const parts = this.erp.answersAtOnce(conn.provider, tenantId) === 1 ? PARTS_OF_A_MONTH : 1;
     const ask = this.erp.documentReader(tenantId, conn);
     const stop = new Set<ErpDocumentKind>();
@@ -149,12 +174,12 @@ export class ErpDocumentsService {
       if (s.since && now.getTime() - Date.parse(s.changedAt ?? '1970-01-01') > CHANGES_EVERY) {
         const changed = await read(kind, { kind, changedSince: s.since });
         if (changed) {
-          await this.store(tenantId, kind, changed, now);
-          await this.readOpenAgain(tenantId, kind, read, now);
+          await this.store(tenantId, id, kind, changed, now);
+          await this.readOpenAgain(tenantId, id, kind, read, now);
         }
       }
       if (!stop.has(kind)) Object.assign(s, { since: from, changedAt: now.toISOString() });
-      await this.save(tenantId, conn, state);
+      await this.save(tenantId, id, state);
     }
 
     // Newest first for every kind, so that the checks on recent months can start while the rest is still being read.
@@ -172,21 +197,22 @@ export class ErpDocumentsService {
           whole.removed.push(...part.removed);
         }
         if (!stop.has(kind)) {
-          await this.store(tenantId, kind, whole, now, month);
+          await this.store(tenantId, id, kind, whole, now, month);
           s.months[month] = new Date().toISOString();
         }
-        await this.save(tenantId, conn, state);
+        await this.save(tenantId, id, state);
       }
     }
     const oldest = firstDay(now).slice(0, 7);
     for (const kind of kinds) for (const m of Object.keys(state[kind]!.months)) if (m < oldest) delete state[kind]!.months[m];
     await this.tenancy.withTenant(tenantId, (tx) => tx.erpDocument.deleteMany({ where: { doc_date: { lt: new Date(firstDay(now)) } } }));
-    await this.save(tenantId, conn, state);
+    await this.save(tenantId, id, state);
   }
 
   /** Those waiting for money, goods or an invoice, the ones not looked at for longest first. */
   private async readOpenAgain(
     tenantId: string,
+    readingId: string,
     kind: ErpDocumentKind,
     read: (kind: ErpDocumentKind, query: ErpDocumentQuery) => Promise<ErpDocumentAnswer | null>,
     now: Date,
@@ -197,20 +223,19 @@ export class ErpDocumentsService {
     for (let i = 0; i < open.length; i += 50) {
       const answer = await read(kind, { kind, ids: open.slice(i, i + 50).map((d) => d.erp_document_id) });
       if (!answer) return;
-      await this.store(tenantId, kind, answer, now);
+      await this.store(tenantId, readingId, kind, answer, now);
     }
   }
 
   /** With `month`, the answer is all there is of it, and whatever else we have of it is gone from the ERP. */
-  private async store(tenantId: string, kind: ErpDocumentKind, answer: ErpDocumentAnswer, now: Date, month?: string): Promise<void> {
+  private async store(tenantId: string, readingId: string, kind: ErpDocumentKind, answer: ErpDocumentAnswer, now: Date, month?: string): Promise<void> {
     const from = firstDay(now);
     // A list that moves while it is being read can name a document twice.
     const documents = [...new Map(answer.documents.map((d) => [d.erpDocumentId, d])).values()].filter((d) => d.date >= from);
     await this.tenancy.withTenant(
       tenantId,
       async (tx) => {
-        const settings = await tx.tenantSettings.findFirst({ select: { erp_records: true } });
-        if (!settings?.erp_records) throw new AppError('INVALID_TRANSITION', 'Reading these records was turned off', HttpStatus.CONFLICT);
+        if (!(await isStillReading(tx, readingId))) throw new ReadingEnded();
         if (month) {
           const kept = documents.map((d) => d.erpDocumentId);
           const [first, last] = [slicesOf(month, 1)[0]!.from, slicesOf(month, 1)[0]!.to];
@@ -250,9 +275,10 @@ export class ErpDocumentsService {
       async (tx) => {
         await tx.tenantSettings.updateMany({ data: { erp_records: on } });
         if (!on) {
+          // First, because it waits for whatever is being stored right now and stops what comes after.
+          await tx.syncCursor.deleteMany({ where: { entity: 'documents' } });
           await tx.erpDocument.deleteMany();
           await tx.moneyFinding.deleteMany();
-          await tx.syncCursor.deleteMany({ where: { entity: 'documents' } });
         }
         await note(tx);
       },

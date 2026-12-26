@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ERP_DOCUMENT_KINDS, hasPermission, MONEY_KINDS, MONEY_WORDS, type MoneyKind, type Permission } from '@cd/contracts';
 import { Prisma } from '@prisma/client';
-import { isLimitedToOwn } from '../auth/request-visibility.js';
+import { isLimitedToOwn, visiblePage } from '../auth/request-visibility.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
@@ -207,9 +207,10 @@ export class AssistantTools {
           ORDER BY valid_until LIMIT 30`;
         const followups = await tx.$queryRaw<any[]>`
           WITH x AS (${QUOTES(who, limited)}) SELECT x.number, x.customer, x.total::text, f.due_at::date AS due FROM public.followups f JOIN x ON x.id = f.quotation_id WHERE f.status = 'drafted' ORDER BY f.due_at LIMIT 20`;
+        const orderIds = await visiblePage(tx, who, 'order', { limit: 20, oldestFirst: true, status: 'pending_review' });
         const orders = await tx.$queryRaw<any[]>`
-          SELECT o.id, o.buyer_po_number AS purchase_order, c.name AS customer FROM public.inbound_orders o JOIN public.rfqs r ON r.id = o.rfq_id LEFT JOIN public.customers c ON c.id = o.customer_id
-          WHERE o.status = 'pending_review' ${mine} ORDER BY o.created_at LIMIT 20`;
+          SELECT o.id, o.buyer_po_number AS purchase_order, c.name AS customer FROM public.inbound_orders o LEFT JOIN public.customers c ON c.id = o.customer_id
+          WHERE o.status = 'pending_review' ${orderIds ? has`AND o.id = ANY(${orderIds}::uuid[])` : none} ORDER BY o.created_at LIMIT 20`;
         const brief = (q: any) => ({ number: q.number, customer: q.customer, total: dollars(q.total), margin: q.margin, valid_until: q.valid_until });
         return {
           data: {
@@ -254,8 +255,8 @@ export class AssistantTools {
       about: 'What was really sold, from the ERP’s invoices less its credit memos, added up. Needs the copy of the ERP’s records.',
       args: { by: 'customer, item, month or total', from: 'YYYY-MM-DD', to: 'YYYY-MM-DD', customer: 'part of the customer’s name', item: 'part of the item number', order: 'most or least' },
       run: (who, a) => this.in(who, async (tx) => {
-        const missing = await this.noCopy(who.tenantId, ['INVOICE', 'CREDIT_MEMO']);
-        if (missing) return { data: { unavailable: missing }, sources: [{ label: 'Money', to: '/money' }] };
+        const copy = await this.copyOf(who.tenantId, ['INVOICE', 'CREDIT_MEMO'], a.from);
+        if ('unavailable' in copy) return { data: copy, sources: [{ label: 'Money', to: '/money' }] };
         const by = { customer: has`d.party_name`, item: has`coalesce(c.sku, l.description)`, month: has`to_char(d.doc_date, 'YYYY-MM')` }[a.by ?? ''] ?? has`'all'`;
         const rows = await tx.$queryRaw<any[]>`
           SELECT ${by} AS name, sum(CASE WHEN d.kind = 'INVOICE' THEN l.amount ELSE -l.amount END)::numeric(18,2)::text AS sales, count(DISTINCT d.id) FILTER (WHERE d.kind = 'INVOICE')::int AS invoices,
@@ -265,7 +266,7 @@ export class AssistantTools {
             ${isDay(a.from) ? has`AND d.doc_date >= ${a.from}::date` : none} ${isDay(a.to) ? has`AND d.doc_date <= ${a.to}::date` : none}
             ${a.customer ? has`AND d.party_name ILIKE ${like(a.customer)}` : none} ${a.item ? has`AND (c.sku ILIKE ${like(a.item)} OR l.description ILIKE ${like(a.item)})` : none}
           GROUP BY 1 ORDER BY ${a.by === 'month' ? has`1` : a.order === 'least' ? has`sum(CASE WHEN d.kind = 'INVOICE' THEN l.amount ELSE -l.amount END) ASC` : has`sum(CASE WHEN d.kind = 'INVOICE' THEN l.amount ELSE -l.amount END) DESC`} LIMIT 30`;
-        return { data: { groups: rows[0]?.n ?? 0, note: 'Before tax. qty adds up only for one item.', rows: rows.map(({ n: _, last_sale, ...r }) => ({ ...r, last_sale: day(last_sale) })) }, sources: [{ label: 'Money', to: '/money' }] };
+        return { data: { ...copy, groups: rows[0]?.n ?? 0, note: 'Before tax. qty adds up only for one item.', rows: rows.map(({ n: _, last_sale, ...r }) => ({ ...r, last_sale: day(last_sale) })) }, sources: [{ label: 'Money', to: '/money' }] };
       }),
     },
     {
@@ -277,11 +278,12 @@ export class AssistantTools {
       },
       run: (who, a) => this.in(who, async (tx) => {
         const kind = ERP_DOCUMENT_KINDS.find((k) => k === a.kind) ?? 'INVOICE';
-        const missing = await this.noCopy(who.tenantId, [kind]);
-        if (missing) return { data: { unavailable: missing }, sources: [{ label: 'Money', to: '/money' }] };
+        const copy = await this.copyOf(who.tenantId, [kind], a.from);
+        if ('unavailable' in copy) return { data: copy, sources: [{ label: 'Money', to: '/money' }] };
         const rows = await tx.$queryRaw<any[]>`
           SELECT d.id, d.party_name AS party, d.number, d.their_number, d.doc_date AS date, d.due_date AS due, d.expected_date AS expected, d.total::numeric(18,2)::text AS total,
-                 d.open_amount::numeric(18,2)::text AS open, d.is_open, d.foreign_currency, count(*) OVER ()::int AS n, sum(d.total) OVER ()::numeric(18,2)::text AS sum, sum(d.open_amount) OVER ()::numeric(18,2)::text AS open_sum
+                 d.open_amount::numeric(18,2)::text AS open, d.is_open, d.foreign_currency, count(*) OVER ()::int AS n, count(d.foreign_currency) OVER ()::int AS foreign_n,
+                 (sum(d.total) FILTER (WHERE d.foreign_currency IS NULL) OVER ())::numeric(18,2)::text AS sum, (sum(d.open_amount) FILTER (WHERE d.foreign_currency IS NULL) OVER ())::numeric(18,2)::text AS open_sum
           FROM public.erp_documents d
           WHERE d.kind = ${kind} ${a.party ? has`AND d.party_name ILIKE ${like(a.party)}` : none} ${a.number ? has`AND (d.number ILIKE ${like(a.number)} OR d.their_number ILIKE ${like(a.number)})` : none}
             ${isDay(a.from) ? has`AND d.doc_date >= ${a.from}::date` : none} ${isDay(a.to) ? has`AND d.doc_date <= ${a.to}::date` : none}
@@ -294,8 +296,8 @@ export class AssistantTools {
           WHERE l.document_id = ANY(${rows.map((r) => r.id)}::uuid[]) ORDER BY l.document_id, l.line_no LIMIT 150`;
         return {
           data: {
-            kind, count: rows[0]?.n ?? 0, total_of_all: rows[0]?.sum ?? '0', open_of_all: rows[0]?.open_sum ?? null,
-            records: rows.map(({ id, n: _n, sum: _s, open_sum: _o, date, due, expected, ...r }) => ({
+            ...copy, kind, count: rows[0]?.n ?? 0, in_other_currencies: rows[0]?.foreign_n ?? 0, total_of_all: rows[0]?.sum ?? '0', open_of_all: rows[0]?.open_sum ?? null,
+            records: rows.map(({ id, n: _n, sum: _s, open_sum: _o, foreign_n: _f, date, due, expected, ...r }) => ({
               ...r, date: day(date), due: day(due), expected: day(expected), lines: lines.filter((l) => l.document_id === id).map(({ document_id: _, ...l }) => l),
             })),
           },
@@ -339,13 +341,19 @@ export class AssistantTools {
     },
   ];
 
-  private async noCopy(tenantId: string, kinds: string[]): Promise<string | null> {
+  /** Whether the copy of the ERP's records can answer, and from which day on. A sum over months that are not there yet would look right. */
+  private async copyOf(tenantId: string, kinds: string[], from: string | undefined): Promise<{ unavailable: string } | { records_start: string; incomplete?: string }> {
     const { coverage } = await this.money.overview(tenantId);
-    if (!coverage.on) return OFF;
+    if (!coverage.on) return { unavailable: OFF };
     const read = coverage.kinds.filter((k) => kinds.includes(k.kind));
     const hidden = read.find((k) => k.unavailable);
-    if (hidden) return hidden.unavailable;
-    return read.every((k) => k.readBackTo) ? null : 'These records are still being read from the ERP.';
+    if (hidden) return { unavailable: hidden.unavailable! };
+    if (read.some((k) => !k.readBackTo)) return { unavailable: 'These records are still being read from the ERP.' };
+    const start = read.map((k) => k.readBackTo!).toSorted().at(-1)!;
+    const isCovered = isDay(from) && from >= start;
+    if (isCovered || (read.every((k) => k.isComplete) && !isDay(from))) return { records_start: start };
+    const why = read.every((k) => k.isComplete) ? 'The app keeps two years of records.' : 'Older ones are still being read from the ERP.';
+    return { records_start: start, incomplete: `These figures hold only what happened since ${start}. ${why} Say so in the answer.` };
   }
 }
 

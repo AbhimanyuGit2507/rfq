@@ -247,6 +247,88 @@ describe.each(all)('money lost in $name', (books) => {
     expect(whyNot('DELIVERED_NOT_BILLED', { provider: books.provider, kinds })).toContain('QuickBooks Desktop does not');
   });
 
+  it('counts what each sale lost at the cost of its own day, and takes off what a supplier has credited', async () => {
+    const { tenancy } = await services();
+    const { CHECKS } = await import('../src/modules/money/checks.js');
+    const rollback = new Error('rollback');
+    let up: any, before: any, linked: any, equal: any;
+    await tenancy.withTenant(TENANT, async (tx) => {
+      const [item] = await tx.catalogItem.findMany({ where: { standard_cost: { gt: 0 } }, take: 1 });
+      await tx.erpDocument.deleteMany();
+      let n = 0;
+      const add = (kind: string, ago: number, qty: number, price: number, more: object = {}) => {
+        const id = `t${++n}`;
+        return tx.erpDocument.create({
+          data: {
+            tenant_id: TENANT, kind, erp_document_id: id, party_id: kind === 'INVOICE' ? 'c1' : 'v1', party_name: 'P', number: id, doc_date: new Date(now.getTime() - ago * 86_400_000),
+            total: qty * price, is_open: false, ...more,
+            lines: { create: [{ line_no: 1, erp_item_id: item!.erp_item_id, description: 'x', qty, unit_size: 1, unit_price: price, amount: qty * price }] },
+          } as never,
+        });
+      };
+      // The cost goes from 10 to 10.50 and then to 12. A customer pays 15 all along.
+      for (const [ago, cost] of [[200, 10], [120, 10.5], [20, 12]] as const) await add('BILL', ago, 100, cost);
+      for (const [ago, qty] of [[150, 5], [60, 1000], [5, 10]] as const) await add('INVOICE', ago, qty, 15);
+      up = await CHECKS.COST_UP(tx, TODAY);
+      const order = await add('PURCHASE_ORDER', 12, 100, 11);
+      await add('BILL', 10, 100, 12, { links: [`PURCHASE_ORDER:${order.erp_document_id}`] });
+      const over = async () => (await CHECKS.BILL_OVER_PRICE(tx, TODAY)).map((f) => f.amount);
+      before = await over();
+      const credit = await add('VENDOR_CREDIT', 3, 1, 60, { links: [`BILL:t${n}`] });
+      linked = await over();
+      await tx.erpDocument.update({ where: { id: credit.id }, data: { links: [], total: 100 } });
+      equal = await over();
+      throw rollback;
+    }).catch((err: unknown) => {
+      if (err !== rollback) throw err;
+    });
+    // 1,000 at 50 cents and 10 at 2 dollars.
+    expect(up.map((f: any) => f.amount)).toEqual(['520.00']);
+    expect([before, linked, equal]).toEqual([['100.00'], ['40.00'], []]);
+  });
+
+  it('leaves nothing behind when it is turned off, or off and on, while it reads or checks', async () => {
+    const { tenancy, documents, erp, money } = await services();
+    const [soon, reader, coverage] = [erp.syncSoon, erp.documentReader, documents.coverage];
+    erp.syncSoon = async () => undefined as never;
+    const again = async () => {
+      await stack.api('post', '/v1/money/records', { on: false }).expect(200);
+      await stack.api('post', '/v1/money/records', { on: true }).expect(200);
+    };
+    const kept = () => tenancy.withTenant(TENANT, async (tx) => [await tx.erpDocument.count(), await tx.moneyFinding.count()]);
+    try {
+      documents.coverage = async (...a) => {
+        const c = await coverage.apply(documents, a);
+        documents.coverage = coverage;
+        await again();
+        return c;
+      };
+      await money.check(TENANT, now);
+      expect(await kept()).toEqual([0, 0]);
+
+      let asked = 0;
+      erp.documentReader = (...a) => {
+        const ask = reader.apply(erp, a);
+        return async (q) => {
+          const answer = await ask(q);
+          if (++asked === 10) await again();
+          return answer;
+        };
+      };
+      expect(await documents.refresh(TENANT, { now })).toBe(false);
+      // It goes on to the end of the month it was reading, which is asked for in four parts.
+      expect(asked).toBeLessThan(14);
+      expect(await kept()).toEqual([0, 0]);
+      expect((await documents.coverage(TENANT, now)).kinds.map((k) => k.readBackTo)).toEqual([null, null, null, null, null, null]);
+      erp.documentReader = reader;
+      expect(await documents.refresh(TENANT, { now })).toBe(true);
+      expect((await kept())[0]).toBeGreaterThan(0);
+    } finally {
+      Object.assign(erp, { syncSoon: soon, documentReader: reader });
+      documents.coverage = coverage;
+    }
+  }, 60_000);
+
   it('deletes the copy and the findings when an admin turns it off', async () => {
     const { tenancy, documents } = await services();
     await stack.api('post', '/v1/money/records', { on: false }).expect(200);
