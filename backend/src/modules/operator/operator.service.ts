@@ -9,6 +9,7 @@ import { logJson } from '../../common/logger.js';
 import { PeopleService } from '../admin/people.service.js';
 import { RequeueService } from '../admin/requeue.service.js';
 import { PlanService } from '../billing/plan.service.js';
+import { HealthService } from '../health/health.service.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService, type PlatformWorkspace } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
@@ -67,6 +68,7 @@ export class OperatorService {
     private readonly storage: StorageService,
     private readonly reader: SidecarClient,
     private readonly mail: SystemMailService,
+    private readonly health: HealthService,
     private readonly module: ModuleRef,
     @InjectQueue(QUEUES.INTAKE) intake: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) understand: Queue,
@@ -101,6 +103,7 @@ export class OperatorService {
         newRequests: pilots.filter((p) => p.status === 'new').length,
       },
       attention,
+      unknownMail: await this.platform.listUnknownMail(),
       workspaces,
     };
   }
@@ -229,7 +232,8 @@ export class OperatorService {
     const answers = (work: Promise<unknown>) => work.then(() => true, () => false);
     const cfg = getConfig();
     const tenants = await this.platform.listActiveTenants();
-    const [database, redis, storage, reader, queues, ai] = await Promise.all([
+    const [worker, database, redis, storage, reader, queues, ai] = await Promise.all([
+      this.health.workerRuns().catch(() => false),
       answers(this.platform.getPgPool().query('SELECT 1')),
       answers(this.redis.getClient().ping()),
       answers(this.storage.check()),
@@ -251,6 +255,7 @@ export class OperatorService {
       ),
     ]);
     return {
+      worker,
       database,
       redis,
       storage,

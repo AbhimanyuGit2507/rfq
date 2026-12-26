@@ -57,6 +57,8 @@ export interface Stack {
   /** Delivers an email without waiting for what becomes of it. */
   deliver(email: Email): Promise<unknown>;
   get<T>(token: abstract new (...args: never[]) => T): T;
+  /** Stops the app and leaves the containers running. */
+  stopApp(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -178,6 +180,9 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
     return body ? r.send(body) : r;
   };
 
+  let stopped: Promise<void> | undefined;
+  const stopApp = () => (stopped ??= app.close());
+
   const postMail = async (email: Email): Promise<string> => {
     const messageId = `<${crypto.randomUUID()}@test>`;
     const boundary = 'BOUND';
@@ -261,8 +266,9 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
       }
       throw new Error(`No quote drafted for "${email.subject}"`);
     },
+    stopApp,
     async close() {
-      await app.close();
+      await stopApp();
       await Promise.all(containers.map((c) => c.stop()));
     },
   };

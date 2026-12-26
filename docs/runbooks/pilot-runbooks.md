@@ -14,16 +14,18 @@
 - Confirm customer's mailbox rule is a **Redirect** (preserving `From` and `Message-ID`), not a Forward, and check Microsoft 365 outbound auto-forward policy.
 
 ## 4. Bad Release Rollback
-- Roll back container image to the previous tag; database migrations are expand-then-contract backward-compatible (`prisma migrate deploy` stays applied).
+- Start the previous `VERSION` again with `--no-build`, see [going-live.md](going-live.md), section 2. Database migrations are
+  expand-then-contract, so they stay applied.
 
 ## 5. Backup & Restore Drill
-- PostgreSQL managed PITR (≥ 7-day window, RPO ≤ 15 min, RTO ≤ 4 h) + daily logical `pg_dump` backups.
-- Quarterly restore with `scripts/restore-db.sh`. The steps are in [going-live.md](going-live.md), section 6.
+- PostgreSQL managed PITR (≥ 7-day window, RPO ≤ 15 min, RTO ≤ 4 h) + daily `scripts/backup-db.sh` as `cd_backup`.
+- A new table with row security needs the policy `backup_reads` in its migration (see `0032`). Without it the backup refuses to run.
+- Quarterly restore with `scripts/restore-db.sh`. The steps are in [going-live.md](going-live.md), section 7.
 
 
 ## 6. Database Passwords
 - Migration `0002` creates the roles with passwords that are public. Before the first production migration run
-  `scripts/create-db-roles.mjs` with an admin connection and two passwords of your own. The migration then leaves the roles alone.
+  `scripts/create-db-roles.mjs` with an admin connection and three passwords of your own. The migration then leaves the roles alone.
 - To change passwords later, run it again, then update `DATABASE_URL` and `DATABASE_MIGRATE_URL` and restart.
 - With `NODE_ENV=production` the backend does not start while a role still accepts a public password.
 
@@ -78,3 +80,21 @@ Nothing here has been tried with a real QuickBooks yet, only with a stand-in tha
 6. **Write one estimate:** a request with two items for a test customer, approve, write to the ERP. Compare quantity, unit, price and total in QuickBooks, then delete the estimate there.
 7. **Look at ten exceptions** of different reports together with somebody who knows the company. For each wrong one note the document numbers.
 8. Send the connection check (Download CSV) with the notes. It has no names in it. The notes may.
+
+## 14. Buyer Mail: the First Customer's Rule
+Nobody has tried this on a real Microsoft 365 or Google Workspace account yet. Do it on a call with whoever runs the customer's
+email, half an hour, and write down what differs from this list.
+
+Before the call: the intake address from the panel, and an outside mailbox to send from that is not at the customer's domain.
+
+1. Microsoft 365: Exchange admin center, Mail flow, Rules, add a rule. Condition: the recipient is the quotes address. Action: add
+   the intake address to the Bcc box. Switch the rule on, because new rules start switched off.
+   Google Workspace: Admin console, Apps, Google Workspace, Gmail, Routing. Inbound mail for the quotes address, also deliver to
+   the intake address.
+2. Send from the outside mailbox: a plain request, one with a PDF, and one with a spreadsheet.
+3. Check for each: it is under Requests within a few minutes, the sender is the outside address and not the customer's, the file is
+   there, and the customer still has the email in their own mailbox.
+4. Answer one of them from the outside mailbox and check that it lands with the same request.
+5. Wrong sender: an ordinary forward is in use instead of the rule. Nothing arrives: look under "Needs you" in the super admin panel
+   for a mistyped address, then in the message trace (Microsoft) or the email log search (Google), which show whether it was sent.
+   Some companies block mail that goes on to outside addresses by itself, and their admin has to allow the intake domain.

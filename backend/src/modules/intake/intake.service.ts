@@ -6,8 +6,10 @@ import { simpleParser } from 'mailparser';
 import sanitizeHtml from 'sanitize-html';
 import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
+import { logJson } from '../../common/logger.js';
 import { BUYER_REPLIED, FollowupsService } from '../followups/followups.service.js';
 import { htmlToText } from './html-text.js';
+import { OperatorAlarms } from '../operator/alarms.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { assertUploadKey } from '../storage/tenant-keys.js';
@@ -59,6 +61,7 @@ export class IntakeService {
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
     private readonly followups: FollowupsService,
+    private readonly alarms: OperatorAlarms,
     @InjectQueue(QUEUES.INTAKE) private readonly intakeQueue: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) private readonly understandQueue: Queue,
   ) {}
@@ -77,6 +80,18 @@ export class IntakeService {
     if (!route) {
       const quarantineKey = `quarantine/${yyyy}/${mm}/${id}.eml`;
       await this.storage.putObject(quarantineKey, params.rawMime, 'message/rfc822');
+      const address = params.recipient.trim().toLowerCase().slice(0, 320);
+      await this.platform.noteUnknownMail(address);
+      logJson('warn', 'Mail came in for an unknown address', { address, rawKey: quarantineKey });
+      await this.alarms.raise(
+        'unknown-mail',
+        'Mail came in for an address that belongs to nobody',
+        [
+          `It was sent to ${address}. No customer has this address, or their workspace is switched off, so it was not read.`,
+          'It may be spam, or the address was mistyped in the rule that forwards a customer’s mail. The email is kept for 30 days.',
+        ],
+        'This email comes at most once a day. The super admin panel lists every such address.',
+      );
       return { status: 'quarantined', rawKey: quarantineKey };
     }
 

@@ -52,6 +52,8 @@ import { FollowupsService } from './modules/followups/followups.service.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
 import { SingletonGuardService } from './modules/health/singleton.guard.js';
+import { StopWorkers } from './modules/health/stop-workers.service.js';
+import { OperatorAlarms } from './modules/operator/alarms.service.js';
 import { ChannelsController } from './modules/intake/channels.controller.js';
 import { IntakeController } from './modules/intake/intake.controller.js';
 import { IntakeProcessor } from './modules/intake/intake.processor.js';
@@ -223,6 +225,8 @@ const workerProviders =
     OperatorService,
     SystemMailService,
     HealthService,
+    StopWorkers,
+    OperatorAlarms,
     ExportsService,
     ...workerProviders,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },

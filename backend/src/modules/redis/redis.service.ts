@@ -1,9 +1,9 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { getConfig } from '../../common/config.js';
 
 @Injectable()
-export class RedisService implements OnModuleDestroy {
+export class RedisService implements OnApplicationShutdown {
   private readonly client: Redis;
 
   constructor() {
@@ -17,7 +17,8 @@ export class RedisService implements OnModuleDestroy {
     return this.client;
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** After the jobs and the open requests, which still use it. */
+  async onApplicationShutdown(): Promise<void> {
     await this.client.quit();
   }
 }

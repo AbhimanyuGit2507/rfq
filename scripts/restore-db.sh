@@ -9,6 +9,18 @@ if [ "$(psql "$url" -Atc "select count(*) from pg_tables where schemaname in ('p
   echo "That database is not empty. Nothing was changed." >&2
   exit 1
 fi
-pg_restore --exit-on-error --no-password --dbname="$url" "$file"
-psql "$url" -c "select (select count(*) from platform.tenants) as workspaces, (select count(*) from rfqs) as requests,
-  (select count(*) from quotations) as quotes, (select max(at) from audit_events) as last_event"
+# The tables go to the roles that own them. An admin who is not a superuser has to belong to those roles first.
+psql "$url" -q -v ON_ERROR_STOP=1 <<'SQL'
+select format('grant cd_migrator, cd_platform_owner, cd_backup to %I', current_user)
+where not (select rolsuper from pg_roles where rolname = current_user) \gexec
+select format('grant create on database %I to cd_migrator', current_database()) \gexec
+grant usage, create on schema public to cd_migrator;
+SQL
+# Without comments: those on extensions belong to the database provider.
+pg_restore --exit-on-error --no-comments --no-password --dbname="$url" "$file"
+psql "$url" -v ON_ERROR_STOP=1 <<'SQL'
+set row_security = on;
+set role cd_backup;
+select (select count(*) from platform.tenants) as workspaces, (select count(*) from rfqs) as requests,
+  (select count(*) from quotations) as quotes, (select max(at) from audit_events) as last_event;
+SQL

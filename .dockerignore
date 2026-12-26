@@ -7,3 +7,4 @@
 logs
 golden
 **/production.env
+infra/certs

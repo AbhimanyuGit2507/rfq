@@ -19,3 +19,6 @@ RUN npm run build -w @cd/contracts -w @cd/vertical-packs && SITE_URL=$SITE_URL n
 FROM caddy:2-alpine
 COPY infra/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/frontend/dist /srv
+# Certificates are kept in /data. A new volume takes its owner from the image.
+RUN adduser -S -D -H web && chown -R web /data /config
+USER web

@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
 import { loadConfig } from './common/config.js';
+import { refuseUnsafeLogin } from './common/database-login.js';
 import { refuseDefaultPasswords } from './common/default-passwords.js';
 import { reportError } from './common/error-tracking.js';
 import { HTTP_APP_OPTIONS, configureHttp } from './common/http-setup.js';
@@ -14,7 +15,10 @@ import { RedisService } from './modules/redis/redis.service.js';
 
 async function bootstrap() {
   const cfg = loadConfig();
-  if (cfg.NODE_ENV === 'production') await refuseDefaultPasswords(cfg.DATABASE_URL);
+  if (cfg.NODE_ENV === 'production') {
+    await refuseDefaultPasswords(cfg.DATABASE_URL);
+    await refuseUnsafeLogin(cfg.DATABASE_URL);
+  }
   const crash = (where: string) => (err: unknown) => {
     logJson('error', 'The process stopped on an unhandled error', { where, err: err instanceof Error ? err.message : String(err) });
     void reportError(err, { where }).finally(() => process.exit(1));
