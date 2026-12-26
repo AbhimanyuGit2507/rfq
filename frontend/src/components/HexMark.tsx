@@ -5,8 +5,8 @@ const HEX = 'M12 2 20.66 7v10L12 22 3.34 17V7z';
 export type LineState = 'settled' | 'open' | 'manager';
 
 const LABEL: Record<LineState, string> = {
-  settled: 'Settled',
-  open: 'Needs an answer',
+  settled: 'Resolved',
+  open: 'Needs review',
   manager: 'Needs a manager',
 };
 

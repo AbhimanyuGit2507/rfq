@@ -118,7 +118,7 @@ export function SettingsPage() {
         <AssistantTexts />
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <SectionCard title="What you sell">
+          <SectionCard title="Quoting defaults">
             <form onSubmit={saveSettings} className="space-y-3">
               <div>
                 <label htmlFor="vertical" className="label">Products</label>
@@ -138,7 +138,7 @@ export function SettingsPage() {
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="validity" className="label">Quotes are valid for (days)</label>
+                  <label htmlFor="validity" className="label">Quote validity (days)</label>
                   <input id="validity" value={validityDays} onChange={(e) => setValidityDays(e.target.value)} className="field" />
                 </div>
               </div>
@@ -148,17 +148,17 @@ export function SettingsPage() {
             </form>
           </SectionCard>
 
-          <SectionCard title="When a manager has to approve" subtitle="A quote goes to a manager when either of these is true.">
+          <SectionCard title="Approval rules" subtitle="A quote needs a manager’s approval when either limit is passed.">
             <form onSubmit={saveThreshold} className="space-y-3">
               <div>
                 <label className="label" htmlFor="margin-floor">
-                  A line earns less than this percent of its price
+                  Minimum line margin (%)
                 </label>
                 <input id="margin-floor" type="number" min="0" max="99" step="0.1" required value={marginFloorDraft} onChange={(e) => setMarginFloorDraft(e.target.value)} className="field" />
               </div>
               <div>
                 <label className="label" htmlFor="approval-total">
-                  The whole quote is above this amount
+                  Maximum quote total without approval
                 </label>
                 <input id="approval-total" type="number" min="0" step="0.01" placeholder="No limit" value={approvalTotal} onChange={(e) => setApprovalTotal(e.target.value)} className="field" />
               </div>
@@ -236,7 +236,7 @@ export function AdminPage() {
   const retry = useMutation({
     mutationFn: (j: { queue: string; jobId: string }) =>
       apiFetch(`/v1/admin/failed-jobs/${j.queue}/${encodeURIComponent(j.jobId)}/retry`, { method: 'POST' }),
-    onSuccess: () => notify('success', 'Running it again'),
+    onSuccess: () => notify('success', 'Retrying'),
     onError: (err) => notify('error', err instanceof ApiError ? err.message : 'Could not reach the server'),
     onSettled: () => void qc.invalidateQueries({ queryKey: ['admin', 'failed-jobs'] }),
   });
@@ -253,7 +253,7 @@ export function AdminPage() {
     <div className="min-h-full">
       <PageHeader
         title="System"
-        subtitle="Whether everything is running, what failed, and who did what."
+        subtitle="Service status, failed jobs and the activity log."
       />
 
       <div className="page space-y-5">
@@ -277,10 +277,10 @@ export function AdminPage() {
           </SectionCard>
 
           {canRunAgain && (
-            <SectionCard title={failed?.items.length ? `Failed work (${failed.items.length})` : 'Failed work'}>
+            <SectionCard title={failed?.items.length ? `Failed jobs (${failed.items.length})` : 'Failed jobs'}>
               {!failed?.items.length ? (
                 <p className="flex items-center gap-2">
-                  <HexMark state="settled" label="Fine" /> Nothing has failed.
+                  <HexMark state="settled" label="Fine" /> No failed jobs.
                 </p>
               ) : (
                 <div className="space-y-1.5 text-xs text-red-700">
@@ -290,7 +290,7 @@ export function AdminPage() {
                         {j.name}: {j.failedReason}
                       </span>
                       <button type="button" className="btn shrink-0" disabled={retry.isPending} onClick={() => retry.mutate(j)}>
-                        Run again
+                        Retry
                       </button>
                     </div>
                   ))}

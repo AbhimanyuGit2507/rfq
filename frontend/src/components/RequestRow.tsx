@@ -31,10 +31,10 @@ export interface InboxItem {
 
 /** The next thing to do on a request, in words. Someone who can only look is told how it stands instead. */
 export function nextStep(r: InboxItem, canEdit = true): { text: string; state: 'open' | 'manager' | 'settled' } | null {
-  if (r.failureCode === 'plan.ended') return { text: 'Kept until your plan runs again', state: 'open' };
+  if (r.failureCode === 'plan.ended') return { text: 'On hold until your plan is renewed', state: 'open' };
   if (r.status === 'failed') return { text: 'Could not be read', state: 'manager' };
   if (r.changeCount !== null && r.status === 'needs_attention') {
-    const what = r.changeCount === 0 ? 'Buyer answered' : `Buyer wants ${r.changeCount} ${r.changeCount === 1 ? 'change' : 'changes'} to`;
+    const what = r.changeCount === 0 ? 'Buyer replied' : `Buyer requested ${r.changeCount} ${r.changeCount === 1 ? 'change' : 'changes'} to`;
     return { text: `${what} ${r.aboutQuote ?? 'a quote'}`, state: 'open' };
   }
   if (!r.quotationId) return null;
@@ -42,8 +42,8 @@ export function nextStep(r: InboxItem, canEdit = true): { text: string; state: '
   // What a manager had to look at has been looked at.
   if (r.quoteStatus === 'approved') return { text: 'Approved, ready to send', state: 'settled' };
   const parts = [
-    ...(r.customerName ? [] : [canEdit ? 'Choose the customer' : 'Customer not known']),
-    ...(r.openLineCount > 0 ? [`${r.openLineCount} of ${r.lineCount} lines ${!canEdit ? 'open' : r.openLineCount === 1 ? 'needs you' : 'need you'}`] : []),
+    ...(r.customerName ? [] : [canEdit ? 'Select a customer' : 'Unknown customer']),
+    ...(r.openLineCount > 0 ? [`${r.openLineCount} of ${r.lineCount} lines ${!canEdit ? 'open' : r.openLineCount === 1 ? 'needs review' : 'need review'}`] : []),
   ];
   if (parts.length > 0) return { text: parts.join(', '), state: 'open' };
   if (r.criticalCount > 0) return { text: r.reasons[0] ?? 'Needs a manager', state: 'manager' };

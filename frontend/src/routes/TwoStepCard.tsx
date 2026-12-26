@@ -36,7 +36,7 @@ export function TwoStepCard() {
       setSetup(null);
       setCode('');
       setCurrentCode('');
-      notify('success', 'From now on you sign in with a code as well');
+      notify('success', 'Two-factor authentication is on');
       await refetch();
     });
   };
@@ -60,10 +60,10 @@ export function TwoStepCard() {
   );
 
   return (
-    <SectionCard title="Sign-in codes" subtitle={on ? 'On. You sign in with your password and a code.' : 'Off. Your password alone signs you in.'}>
+    <SectionCard title="Two-factor authentication" subtitle={on ? 'On. You sign in with your password and a code from your authenticator app.' : 'Off. You sign in with your password only.'}>
       {!setup ? (
         <button type="button" className={`btn ${on ? '' : 'btn-primary'}`} disabled={busy} onClick={() => void start()}>
-          {on ? 'Use another phone' : 'Turn on sign-in codes'}
+          {on ? 'Use another phone' : 'Turn on two-factor authentication'}
         </button>
       ) : (
         <form onSubmit={confirm} className="space-y-3 text-sm">

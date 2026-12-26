@@ -64,7 +64,7 @@ export function EmailPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Your account" subtitle="Your name, the mailbox you send quotes from, and how you sign in." />
+      <PageHeader title="Your account" subtitle="Profile, sending mailbox and sign-in." />
       <div className="page space-y-4">
         <NameCard />
         {account && (

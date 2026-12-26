@@ -16,14 +16,6 @@ export const STOPS = [
 const RESULT = { right: 285, rightlyOpen: 68, leftThoughClear: 7, wrong: 0 };
 const LINES = RESULT.right + RESULT.rightlyOpen + RESULT.leftThoughClear;
 
-/** What `packages/eval/src/trading-history.ts` plants in the books that were loaded into Odoo 18 and 19. */
-const PLANTED = { cases: 43, deadStock: 231 };
-const LOSSES = [
-  ['Supplier bills', 'Entered twice, above the price on your order, or for more than came in.'],
-  ['Sales', 'Delivered but never invoiced, sold below cost, or still at the old price after your cost went up.'],
-  ['What is slipping away', 'Invoices past due, regular customers who stopped buying, late supplier orders and stock nobody buys.'],
-] as const;
-
 const QUESTIONS = [
   ['Does it send anything on its own?', 'No. A person approves every quote before it can go out. If a price is below the margin you set, a manager has to approve it as well.'],
   [
@@ -37,7 +29,7 @@ const QUESTIONS = [
   ['Do we have to replace our ERP?', 'No. Your items, customers and prices stay where they are. Counterdesk reads them and writes back the quote or the order.'],
   [
     'Does it work for what we sell?',
-    'It knows fasteners best: threads, grades, materials, heads and finishes. Other lines match by part number and by the words in your item list, and more of them will be left for you to settle.',
+    'It knows fasteners best: threads, grades, materials, heads and finishes. Other lines match by part number and by the words in your item list, and more of them will be left for you to resolve.',
   ],
   [
     'What does it cost?',
@@ -57,7 +49,7 @@ export function HomePage() {
                 Counterdesk finds each item in your catalog, prices it for that customer, and asks you about any line it isn’t sure of. You approve, then it goes out.
               </p>
               <a href="#pilot" className="site-btn site-btn-white mt-5 sm:hidden">
-                Ask for a pilot
+                Request a pilot
               </a>
             </div>
           </div>
@@ -121,14 +113,14 @@ export function HomePage() {
               <Step n={2} title="Most lines are filled in">
                 Each one shows the item, that customer’s price and the reason it was picked.
               </Step>
-              <Step n={3} title="You settle the rest">
+              <Step n={3} title="You resolve the rest">
                 Open lines come first, with the likely items under them. Press a key to choose. Prices below your margin go to a manager.
               </Step>
             </ol>
           </div>
           <div className="mt-16 grid items-center gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,4fr)]">
             <ol start={4} className="site-steps max-lg:order-1">
-              <Step n={4} title="The buyer says yes online">
+              <Step n={4} title="The buyer accepts online">
                 They get your quote as a PDF and as a page under your name, and can accept it or ask a question from a phone.
               </Step>
               <Step n={5} title="The order is in your ERP">
@@ -191,15 +183,15 @@ export function HomePage() {
         <div className="site grid items-center gap-x-20 gap-y-10 py-20 lg:grid-cols-[minmax(0,7fr)_minmax(0,4fr)] lg:py-28">
           <div>
             <h2 className="site-h2">Keep the ERP you have</h2>
-            <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">Here is how far each connection is.</p>
+            <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">Where each connection stands today.</p>
             <dl className="mt-8 divide-y divide-slate-300 border-y border-slate-300">
-              <Erp name="Odoo 18 and 19" state="Tested on the real program">
+              <Erp name="Odoo 18 and 19" state="Tested on our own Odoo servers">
                 Reads items, customers and their prices, and your invoices, bills and orders if you turn that on. Writes quotes and sales orders.
               </Erp>
-              <Erp name="QuickBooks Desktop" state="Built, waiting for its first company">
+              <Erp name="QuickBooks Desktop" state="Built, not yet used by a customer">
                 Tested against the published rules of the connection, not yet on a company’s own file. We would set up the first one together with you.
               </Erp>
-              <Erp name="Any other ERP" state="Works with files">
+              <Erp name="Any other ERP" state="File import and export">
                 Load items, customers and prices from spreadsheets, and save approved quotes to a file your ERP can take in.
               </Erp>
             </dl>
@@ -216,37 +208,23 @@ export function HomePage() {
         </div>
       </section>
 
-      <section className="site py-20 lg:py-28">
-        <div className="grid gap-x-20 gap-y-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-end">
-          <h2 className="site-h2">It also finds money your records say you are losing</h2>
-          <p className="max-w-prose text-lg leading-relaxed text-slate-700">
-            Turn it on, and after every update Counterdesk compares your invoices, supplier bills and orders. Each finding shows the documents behind it, so you can check
-            it yourself.
-          </p>
-        </div>
-        <img
-          src="/site/money-1680.webp"
-          srcSet="/site/money-840.webp 840w, /site/money-1680.webp 1680w"
-          sizes="(min-width: 1280px) 1150px, 100vw"
-          width={1680}
-          height={1008}
-          loading="lazy"
-          decoding="async"
-          alt="The Money page lists findings such as bills entered twice, each with its amount. Beside it the assistant has a change ready to confirm."
-          className="mt-12 w-full rounded-xl border border-slate-300 max-sm:hidden"
-        />
-        <ul className="mt-10 grid gap-x-12 gap-y-6 sm:grid-cols-3">
-          {LOSSES.map(([name, what]) => (
-            <li key={name}>
-              <h3 className="text-lg font-semibold">{name}</h3>
-              <p className="mt-1 leading-relaxed text-slate-700">{what}</p>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-10 max-w-prose text-slate-600">
-          This company is made up. We hid {PLANTED.cases} such cases and {PLANTED.deadStock} items nobody buys in its books, in Odoo. The checks found all of them and
-          nothing else. No real company has run them yet.
-        </p>
+      <section className="site grid gap-x-20 gap-y-8 py-16 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:py-20">
+        <h2 className="site-h2">Also in every plan</h2>
+        <dl className="grid gap-x-12 gap-y-8 sm:grid-cols-2">
+          <div>
+            <dt className="text-lg font-semibold">Exception reports</dt>
+            <dd className="mt-1 leading-relaxed text-slate-700">
+              Duplicate bills, bill prices above PO, sales below cost, past-due invoices, dead stock and more, from the records in QuickBooks Desktop or Odoo. Each
+              exception lists the documents behind it. Tested on a sample company so far, not on a customer’s records.
+            </dd>
+          </div>
+          <div>
+            <dt className="text-lg font-semibold">Assistant</dt>
+            <dd className="mt-1 leading-relaxed text-slate-700">
+              Ask about quotes, customers, stock or invoices in plain English. It answers from your records, links them, and changes something only after you confirm.
+            </dd>
+          </div>
+        </dl>
       </section>
 
       <section id="questions" className="site grid scroll-mt-6 gap-x-20 gap-y-8 py-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:py-28">

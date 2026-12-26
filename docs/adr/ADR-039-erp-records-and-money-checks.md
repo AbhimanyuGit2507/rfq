@@ -1,4 +1,4 @@
-# ADR-039: A copy of the ERP's records, and checks that find lost money
+# ADR-039: A copy of the ERP's records, and exception reports on it
 
 **Status:** accepted.
 
@@ -21,7 +21,10 @@ the cost rose sit in the ERP's invoices, bills and orders, and nobody has the ti
 - The copy is in `erp_documents` and `erp_document_lines`, under the same row-level security as everything else. It
   goes when somebody turns the reading off, and when the workspace is deleted. The export leaves it out, because the records are in the ERP.
 - Ten checks run after each sync (`modules/money`). Each finding names the documents and the sum that led to it. An amount says what it
-  is: money to get back, money at risk, or money tied up. These are never added together.
+  is, such as billed above PO price or at cost. Amounts of different reports are never added together.
+- In the app these are the exception reports, under Exceptions, with the names an ERP user knows (duplicate bills, shipped not invoiced, dead
+  stock). Nothing is called lost: an exception is something to review. They come second to quoting, on the website as well. In the code
+  they are still called money checks and findings.
 - A finding that a person has settled stays settled. One that no longer holds closes by itself.
 - Managers and admins see the findings. Reps do not, because they show cost.
 

@@ -164,7 +164,7 @@ function Invite({ onDone }: { onDone: () => void }) {
         </p>
       </div>
       <fieldset>
-        <legend className="label">They join as</legend>
+        <legend className="label">Role</legend>
         <div className="divide-y divide-slate-200 rounded-lg border border-slate-300">
           {ROLES.map(([value, words]) => (
             <label key={value} className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 has-[:checked]:bg-blue-50">
@@ -206,7 +206,7 @@ function TakeOver({ id, label, person, everyone, value, onChange }: { id: string
               {p.name}
             </option>
           ))}
-        <option value="nobody">Nobody yet. Every rep sees the requests.</option>
+        <option value="nobody">Unassigned. Every rep sees the requests.</option>
       </select>
     </div>
   );
@@ -263,7 +263,7 @@ function EditPerson({ person, everyone, isMe, onDone }: { person: Person; everyo
               {doing === 'block' && `${person.name} is signed out everywhere at once and cannot come back in. Their quotes stay. `}
               {work ? `They have ${work}.` : 'They have no open work.'}
             </p>
-            {work && <TakeOver id="take-over" label="Who takes over" person={person} everyone={everyone} value={to} onChange={setTo} />}
+            {work && <TakeOver id="take-over" label="Reassign to" person={person} everyone={everyone} value={to} onChange={setTo} />}
           </>
         )}
         <div className="flex justify-end gap-2">
@@ -271,7 +271,7 @@ function EditPerson({ person, everyone, isMe, onDone }: { person: Person; everyo
             Back
           </button>
           <button type="submit" disabled={busy} className="btn btn-primary">
-            {doing === 'phone' ? 'Turn off codes' : doing === 'block' ? 'Block sign-in' : 'Hand over'}
+            {doing === 'phone' ? 'Reset two-factor authentication' : doing === 'block' ? 'Block sign-in' : 'Reassign'}
           </button>
         </div>
       </form>
@@ -299,7 +299,7 @@ function EditPerson({ person, everyone, isMe, onDone }: { person: Person; everyo
           </select>
           <p className="mt-1 text-xs text-slate-600">{isMe ? 'Another admin has to change your own role.' : ROLE_WORDS[role].can}</p>
         </div>
-        {stopsQuoting && <TakeOver id="role-take-over" label={`Who takes over ${work}`} person={person} everyone={everyone} value={to} onChange={setTo} />}
+        {stopsQuoting && <TakeOver id="role-take-over" label={`Reassign ${work} to`} person={person} everyone={everyone} value={to} onChange={setTo} />}
         <div className="flex justify-end">
           <button type="submit" disabled={busy || (name.trim() === person.name && role === person.role)} className="btn btn-primary">
             Save
@@ -314,7 +314,7 @@ function EditPerson({ person, everyone, isMe, onDone }: { person: Person; everyo
             <div className="flex flex-wrap gap-2">
               {work && (
                 <button type="button" className="btn" onClick={() => setDoing('hand-over')}>
-                  Hand over their work
+                  Reassign their work
                 </button>
               )}
               <button type="button" className="btn" disabled={busy} onClick={() => void run(() => send<PasswordLink>(`${path}/password-link`, 'POST')).then((l) => l && setLink(l))}>
@@ -322,7 +322,7 @@ function EditPerson({ person, everyone, isMe, onDone }: { person: Person; everyo
               </button>
               {person.two_step && (
                 <button type="button" className="btn" onClick={() => setDoing('phone')}>
-                  They lost their phone
+                  Reset two-factor authentication
                 </button>
               )}
               <button type="button" className="btn text-red-700" onClick={() => setDoing('block')}>
@@ -346,7 +346,7 @@ function Waiting({ people }: { people: Person[] }) {
     setLink(res && !res.emailed ? { name: p.name, link: res.passwordLink } : null);
   };
   return (
-    <SectionCard title="Invited, not here yet">
+    <SectionCard title="Invited, not joined yet">
       <ul className="divide-y divide-slate-200">
         {people.map((p) => {
           const over = !p.invite_expires_at || new Date(p.invite_expires_at) < new Date();
@@ -355,14 +355,14 @@ function Waiting({ people }: { people: Person[] }) {
               <div className="min-w-0 flex-1 basis-60">
                 <div className="truncate font-semibold">{p.email}</div>
                 <div className="text-slate-600">
-                  {ROLE_WORDS[p.role].name}. {over ? 'The invitation has run out.' : `The invitation works until ${formatDateTime(p.invite_expires_at!)}.`}
+                  {ROLE_WORDS[p.role].name}. {over ? 'The invitation has expired.' : `The invitation is valid until ${formatDateTime(p.invite_expires_at!)}.`}
                 </div>
               </div>
               <button type="button" className={`btn ${over ? 'btn-primary' : ''}`} disabled={busy} onClick={() => void again(p)}>
-                Invite again
+                Resend invitation
               </button>
-              <button type="button" className="btn" disabled={busy} onClick={() => void run(() => send(`/v1/users/${p.id}`, 'DELETE'), `The invitation to ${p.email} was taken back`)}>
-                Take back
+              <button type="button" className="btn" disabled={busy} onClick={() => void run(() => send(`/v1/users/${p.id}`, 'DELETE'), `The invitation to ${p.email} was revoked`)}>
+                Revoke
               </button>
             </li>
           );
@@ -392,26 +392,26 @@ function Rules() {
     {
       key: 'repViewAll',
       on: settings.rep_view_all,
-      title: 'Reps can see every request',
-      text: 'When this is off, a rep sees their own requests and those nobody has taken yet.',
+      title: 'Reps can see all requests',
+      text: 'When this is off, a rep sees their own requests and unassigned ones.',
     },
     {
       key: 'requireTwoStep',
       on: settings.require_two_step,
-      title: 'Everyone signs in with a code as well',
+      title: 'Require two-factor authentication',
       text: 'A code from an app on their phone. Whoever has none yet sets it up the next time they open Counterdesk.',
       // Otherwise the admin would be the first to be locked out.
-      locked: !settings.require_two_step && !session?.user.twoStep ? 'Turn on codes for yourself first, under Your account.' : undefined,
+      locked: !settings.require_two_step && !session?.user.twoStep ? 'Turn it on for yourself first, under Your account.' : undefined,
     },
     {
       key: 'weeklyEmail',
       on: settings.weekly_email,
-      title: 'Email last week’s results every Monday',
-      text: 'Goes to managers and admins: requests, quotes sent, quotes won and what is waiting.',
+      title: 'Weekly summary email',
+      text: 'Sent to managers and admins every Monday: requests, quotes sent, quotes won and open work.',
     },
   ];
   return (
-    <SectionCard title="For everyone">
+    <SectionCard title="Team settings">
       <div className="space-y-3">
         {rules.map((r) => (
           <label key={r.key} className="flex items-start gap-2.5">
@@ -449,7 +449,7 @@ export function TeamPage() {
     <div className="min-h-full">
       <PageHeader
         title="Team"
-        subtitle="Who can sign in, and what each of them may do."
+        subtitle="Users, roles and access."
         actions={
           <button type="button" className="btn btn-primary" onClick={() => setInviting(true)}>
             Invite people
@@ -469,8 +469,8 @@ export function TeamPage() {
                   <th className="hidden sm:table-cell">Role</th>
                   <th className="num hidden sm:table-cell">Open requests</th>
                   <th className="num hidden sm:table-cell">Customers</th>
-                  <th className="hidden md:table-cell">Sign-in codes</th>
-                  <th className="hidden lg:table-cell">Last here</th>
+                  <th className="hidden md:table-cell">Two-factor authentication</th>
+                  <th className="hidden lg:table-cell">Last active</th>
                   <th>
                     <span className="sr-only">Change</span>
                   </th>
@@ -489,11 +489,11 @@ export function TeamPage() {
                     <td className="num hidden sm:table-cell">{p.open_requests || ''}</td>
                     <td className="num hidden sm:table-cell">{p.customers || ''}</td>
                     <td className="hidden md:table-cell">{p.two_step ? 'On' : 'Off'}</td>
-                    <td className="hidden text-slate-600 lg:table-cell">{p.last_active_at ? `${formatRelativeAge(p.last_active_at)} ago` : 'Not yet'}</td>
+                    <td className="hidden text-slate-600 lg:table-cell">{p.last_active_at ? `${formatRelativeAge(p.last_active_at)} ago` : 'Never'}</td>
                     <td className="text-right">
                       {p.status === 'disabled' ? (
-                        <button type="button" className="btn" disabled={busy} aria-label={`Let ${p.name} back in`} onClick={() => void run(() => send(`/v1/users/${p.id}`, 'PATCH', { status: 'active' }), `${p.name} can sign in again`)}>
-                          Let back in
+                        <button type="button" className="btn" disabled={busy} aria-label={`Restore access for ${p.name}`} onClick={() => void run(() => send(`/v1/users/${p.id}`, 'PATCH', { status: 'active' }), `${p.name} can sign in again`)}>
+                          Restore access
                         </button>
                       ) : (
                         <button type="button" className="btn" aria-label={`Change ${p.name}`} onClick={() => setEditing(p.id)}>
@@ -510,7 +510,7 @@ export function TeamPage() {
         )}
       </div>
 
-      <Modal open={inviting} onClose={() => setInviting(false)} title="Invite people" subtitle="Each of them gets a link to choose a password and start.">
+      <Modal open={inviting} onClose={() => setInviting(false)} title="Invite people" subtitle="Each person gets an email with a link to set a password and join.">
         {inviting && <Invite onDone={() => setInviting(false)} />}
       </Modal>
       <Modal open={Boolean(person)} onClose={() => setEditing(null)} title={person?.name ?? ''} subtitle={person?.email}>

@@ -40,7 +40,7 @@ export function NameCard() {
       >
         <div className="flex-1">
           <label className="label" htmlFor="my-name">
-            Name, as buyers and colleagues see it
+            Display name
           </label>
           <input id="my-name" required maxLength={200} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className="field" />
         </div>
@@ -56,18 +56,18 @@ export function AlertEmails() {
   const me = useAuth().session!.user;
   const { busy, save } = useSaveMe();
   return (
-    <SectionCard title="Alerts by email">
+    <SectionCard title="Email notifications">
       <label className="flex items-start gap-2.5">
         <input
           type="checkbox"
           checked={me.emailAlerts}
           disabled={busy}
-          onChange={(e) => void save({ emailAlerts: e.target.checked }, e.target.checked ? 'Alerts also come by email' : 'Alerts stay in the app')}
+          onChange={(e) => void save({ emailAlerts: e.target.checked }, e.target.checked ? 'Email notifications are on' : 'Email notifications are off')}
           className="mt-0.5 h-4 w-4"
         />
         <span>
-          Email me when something waits for me
-          <span className="block text-slate-600">Only what you have not seen here after ten minutes, and at most once an hour.</span>
+          Email me when something needs my attention
+          <span className="block text-slate-600">Sent only for items you have not opened after ten minutes, at most once an hour.</span>
         </span>
       </label>
     </SectionCard>
@@ -113,7 +113,7 @@ export function PasswordCard() {
           <input type="hidden" name="username" autoComplete="username" value={session!.user.email} readOnly />
           <div>
             <label className="label" htmlFor="current-password">
-              The password you use now
+              Current password
             </label>
             <input id="current-password" type="password" required autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className="field" />
           </div>

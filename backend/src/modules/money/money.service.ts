@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { MONEY_KINDS, MONEY_WORDS, type MoneyKind, type MoneyProof, ROLE_PERMISSIONS, type UserRole } from '@cd/contracts';
 import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
+import { csvCell } from '../admin/exports.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { type Coverage, ErpDocumentsService, isStillReading } from '../erp/erp-documents.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
@@ -27,13 +28,13 @@ export interface Finding {
 /** Why a check cannot say anything yet, in words for the person looking. Null when it can. */
 export function whyNot(kind: MoneyKind, coverage: Pick<Coverage, 'provider' | 'kinds'>): string | null {
   const words = MONEY_WORDS[kind];
-  if (kind === 'DELIVERED_NOT_BILLED' && coverage.provider === 'QBD_CONDUCTOR') return 'QuickBooks Desktop does not keep a record of what was delivered.';
+  if (kind === 'DELIVERED_NOT_BILLED' && coverage.provider === 'QBD_CONDUCTOR') return 'QuickBooks Desktop does not record shipped quantities.';
   const needed = coverage.kinds.filter((k) => words.needs.includes(k.kind));
   const hidden = needed.find((k) => k.unavailable);
   if (hidden) return `${hidden.unavailable}.`;
-  if (needed.some((k) => (words.needsAll ? !k.isComplete : k.readBackTo === null))) return 'Still reading your records.';
+  if (needed.some((k) => (words.needsAll ? !k.isComplete : k.readBackTo === null))) return 'Still importing records.';
   const empty = needed.find((k) => k.count === 0 && k.isComplete);
-  if (empty) return `No ${RECORDS[empty.kind]} are visible to the user Counterdesk signs in with.`;
+  if (empty) return `No ${RECORDS[empty.kind]} are visible to the ERP user Counterdesk connects with.`;
   return null;
 }
 
@@ -118,6 +119,18 @@ export class MoneyService {
       coverage,
       checks: MONEY_KINDS.map((kind) => ({ kind, whyNot: coverage.on ? whyNot(kind, coverage) : null, open: of(kind, 'open'), done: of(kind, 'done'), dismissed: of(kind, 'dismissed') })),
     };
+  }
+
+  /** One report as a spreadsheet, for whoever works through it outside the app. */
+  async csv(tenantId: string, kind: MoneyKind, status: FindingStatus): Promise<string> {
+    const items: Finding[] = [];
+    for (;;) {
+      const page = await this.list(tenantId, { kind, status, limit: MOST_LISTED, offset: items.length });
+      items.push(...page.items);
+      if (page.items.length < MOST_LISTED) break;
+    }
+    const rows = items.map((f) => [MONEY_WORDS[kind].name, f.proof.title, f.proof.detail, f.happenedOn, Number(f.amount).toFixed(2), f.note, f.settledBy, f.settledAt?.slice(0, 10) ?? null]);
+    return [['Report', 'Exception', 'Details', 'Date', 'Amount', 'Note', 'Reviewed by', 'Reviewed on'], ...rows].map((r) => r.map(csvCell).join(',')).join('\n');
   }
 
   /** The biggest first. */

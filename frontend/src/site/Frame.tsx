@@ -3,8 +3,8 @@ import { Logo } from '../components/HexMark';
 
 const LINKS = [
   ['/#how', 'How it works'],
-  ['/#erp', 'Your ERP'],
-  ['/pricing', 'Prices'],
+  ['/#erp', 'ERP connections'],
+  ['/pricing', 'Pricing'],
   ['/security', 'Security'],
 ] as const;
 
@@ -32,7 +32,7 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
               Sign in
             </a>
             <a href="/#pilot" className={`site-btn hidden sm:inline-flex ${onBlue ? 'site-btn-white' : 'site-btn-blue'}`}>
-              Ask for a pilot
+              Request a pilot
             </a>
           </div>
         </div>
@@ -48,7 +48,7 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
             <p className="mt-3 text-sm">Priced quotes from buyers’ emails, for industrial distributors.</p>
           </div>
           <nav aria-label="Footer" className="-my-2 grid grid-cols-2 gap-x-12 text-sm">
-            {[...LINKS, ['/#questions', 'Questions'], ['/#pilot', 'Ask for a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (
+            {[...LINKS, ['/#questions', 'Questions'], ['/#pilot', 'Request a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (
               <a key={href} href={href} className="py-2 hover:text-white hover:underline">
                 {label}
               </a>

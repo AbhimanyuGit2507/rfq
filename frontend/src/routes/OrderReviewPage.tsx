@@ -33,8 +33,8 @@ interface Order {
 }
 
 const RESOLVED: Record<string, string> = {
-  accept_po: 'Following the order',
-  keep_quote: 'Keeping the quote',
+  accept_po: 'Following the purchase order',
+  keep_quote: 'Keeping the quoted terms',
   remove_line: 'Line removed',
   choose_item: 'Item chosen',
   waive: 'Ignored',
@@ -64,8 +64,8 @@ function answersFor(d: Difference): Array<{ resolution: string; label: string }>
     ];
   }
   if (d.kind === 'DUPLICATE_PO') return [{ resolution: 'second_order', label: 'It is a second order' }];
-  if (d.kind === 'QUOTE_EXPIRED') return [{ resolution: 'accept_po', label: 'Honor the quote anyway' }];
-  return [{ resolution: 'accept_po', label: 'Go with the order' }];
+  if (d.kind === 'QUOTE_EXPIRED') return [{ resolution: 'accept_po', label: 'Honor the quoted price' }];
+  return [{ resolution: 'accept_po', label: 'Follow the purchase order' }];
 }
 
 export function OrderReviewPage() {
@@ -146,7 +146,7 @@ export function OrderReviewPage() {
                 onClick={() => void post('approve').then((r) => r && notify('success', 'Order approved'))}
                 className="btn btn-primary"
               >
-                {mustSettle > 0 ? `Settle ${mustSettle} to approve` : 'Approve order'}
+                {mustSettle > 0 ? `Resolve ${mustSettle} to approve` : 'Approve order'}
               </button>
             )}
             {canEdit && ['approved', 'written'].includes(data.status) && !unlinked && (

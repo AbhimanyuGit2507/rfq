@@ -333,6 +333,6 @@ function named(sources: Source[], answer: string): Source[] {
   const text = answer.toLowerCase();
   const unique = [...new Map(sources.map((s) => [s.to + s.label, s])).values()];
   const inText = unique.filter((s) => /\/.+\/|\/catalog/.test(s.to) && text.includes(s.label.toLowerCase()));
-  const pages = unique.filter((s) => ['/money', '/reports'].includes(s.to));
+  const pages = unique.filter((s) => ['/exceptions', '/reports'].includes(s.to));
   return [...new Map([...inText, ...pages].map((s) => [s.to, s])).values()].slice(0, 8);
 }

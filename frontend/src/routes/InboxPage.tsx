@@ -12,10 +12,10 @@ import { EmptyState, Loading, PageHeader, SearchField, Tabs, useToast } from '..
 
 const TABS = [
   { id: 'to_review', label: 'To review' },
-  { id: 'awaiting_approval', label: 'With a manager' },
-  { id: 'needs_buyer', label: 'Waiting on buyer' },
+  { id: 'awaiting_approval', label: 'Awaiting approval' },
+  { id: 'needs_buyer', label: 'Awaiting buyer' },
   { id: 'sent', label: 'Sent' },
-  { id: 'failed', label: 'Could not read' },
+  { id: 'failed', label: 'Failed to read' },
   { id: 'duplicates', label: 'Duplicates' },
 ] as const;
 
@@ -174,16 +174,16 @@ export function InboxPage() {
               {selected.length > 0 && (
                 <>
                   <button type="button" className="btn" onClick={() => void assign(session!.user.id)}>
-                    Take {selected.length === 1 ? 'it' : 'them'}
+                    Assign to me
                   </button>
                   <select
-                    aria-label="Give to"
+                    aria-label="Assign to"
                     className="field w-auto py-1.5"
                     value=""
                     onChange={(e) => void assign(e.target.value === 'none' ? null : e.target.value)}
                   >
                     <option value="" disabled>
-                      Give to…
+                      Assign to…
                     </option>
                     {team?.items.map((u) => (
                       <option key={u.id} value={u.id}>
@@ -197,7 +197,7 @@ export function InboxPage() {
               {canAssign && (
                 <label className="ml-auto flex items-center gap-2">
                   <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
-                  Only mine
+                  My requests
                 </label>
               )}
             </div>

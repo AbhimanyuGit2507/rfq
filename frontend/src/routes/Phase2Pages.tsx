@@ -75,7 +75,7 @@ export function OrdersPage() {
                     <td className="hidden md:table-cell">
                       <span className="flex items-center gap-2">
                         <HexMark state={open ? 'open' : 'settled'} />
-                        {open === 0 ? 'Agrees' : open === 1 ? '1 difference to settle' : `${open} differences to settle`}
+                        {open === 0 ? 'Agrees' : open === 1 ? '1 difference to resolve' : `${open} differences to resolve`}
                       </span>
                     </td>
                     <td className="num hidden text-slate-600 sm:table-cell">{formatDate(o.created_at)}</td>
@@ -166,7 +166,7 @@ export function FollowupsPage() {
   const runTick = async () => {
     try {
       const res = await apiFetch<{ drafted: number }>('/v1/followups/tick', { method: 'POST' });
-      notify('success', res.drafted === 0 ? 'No follow-ups are due' : `Drafts written: ${res.drafted}`);
+      notify('success', res.drafted === 0 ? 'No follow-ups are due' : `Follow-ups drafted: ${res.drafted}`);
       void qc.invalidateQueries({ queryKey: ['followups'] });
     } catch (e) {
       notify('error', e instanceof ApiError ? e.message : 'The drafts could not be written. Try again.');
@@ -177,11 +177,11 @@ export function FollowupsPage() {
     <div className="min-h-full">
       <PageHeader
         title="Follow-ups"
-        subtitle="Drafts written 3, 7 and 14 days after a quote is sent. They stop when the buyer answers or orders."
+        subtitle="Reminder emails drafted 3, 7 and 14 days after a quote is sent. They stop when the buyer replies or orders."
         actions={
           canSend && (
             <button type="button" onClick={() => void runTick()} className="btn">
-              <RefreshCw className="h-3.5 w-3.5" /> Write due drafts
+              <RefreshCw className="h-3.5 w-3.5" /> Draft due follow-ups
             </button>
           )
         }
@@ -236,7 +236,7 @@ export function FollowupsPage() {
                       )}
                       {open && canSend && (
                         <button type="button" onClick={() => void act(f.id, 'mark-sent')} className="btn">
-                          I sent it myself
+                          Mark as sent
                         </button>
                       )}
                       {f.status === 'drafted' && canSend && mailbox && (
@@ -288,7 +288,7 @@ export function ReportsPage() {
     queryFn: () => apiFetch<{ provider?: string; ok: boolean; message: string }>('/v1/erp/health'),
   });
 
-  const erp = erpHealth?.provider && erpHealth.provider !== 'CSV' ? erpHealth.provider : null;
+  const erp = erpHealth?.provider && erpHealth.provider !== 'CSV' ? (erpHealth.provider === 'ODOO' ? 'Odoo' : 'QuickBooks Desktop') : null;
 
   return (
     <div className="min-h-full">
@@ -301,7 +301,7 @@ export function ReportsPage() {
               <option value="30">Last 30 days</option>
               <option value="90">Last 90 days</option>
               <option value="365">Last 12 months</option>
-              <option value="0">Since the start</option>
+              <option value="0">All time</option>
             </select>
             <a href={`/v1/reports/executive?format=csv&days=${days}`} className="btn">
               <Download className="h-3.5 w-3.5" /> Download CSV
@@ -315,9 +315,9 @@ export function ReportsPage() {
           <section aria-label="Results" className="sheet">
             <dl className="grid divide-slate-200 max-sm:divide-y sm:grid-cols-2 lg:grid-cols-4 lg:divide-x">
               <Figure
-                label="Approved and sent"
+                label="Quoted value"
                 value={formatMoney(data.totalSentValue)}
-                hint={data.avgBlendedMargin === null ? 'Margin not known' : `${(data.avgBlendedMargin * 100).toFixed(1)}% margin on average`}
+                hint={data.avgBlendedMargin === null ? 'Margin unknown' : `${(data.avgBlendedMargin * 100).toFixed(1)}% average margin`}
               />
               <Figure
                 label="Quotes approved or sent"
@@ -325,12 +325,12 @@ export function ReportsPage() {
                 hint={`${data.rfqCount.toLocaleString()} requests in, ${data.quoteCount.toLocaleString()} quotes drafted`}
               />
               <Figure
-                label="Usual time from email to draft"
+                label="Median time to draft"
                 value={formatMinutes(Number(data.medianTimeToDraftMins))}
-                hint="Half of the drafts were faster"
+                hint="From email received to quote drafted"
               />
               <Figure
-                label="Lines nobody had to change"
+                label="Lines accepted without changes"
                 value={data.untouchedLineShare === null ? 'No lines yet' : `${Math.round(data.untouchedLineShare * 100)}%`}
                 hint={data.winRate === null ? 'No quotes won or lost yet' : `${Math.round(data.winRate * 100)}% of decided quotes won`}
               />

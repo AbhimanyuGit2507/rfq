@@ -14,13 +14,13 @@ describe('what a request needs next', () => {
 
   it('does not ask anything of someone who can only look', () => {
     const open = { ...row, openLineCount: 1, customerName: null };
-    expect(nextStep(open)?.text).toBe('Choose the customer, 1 of 2 lines needs you');
-    expect(nextStep(open, false)?.text).toBe('Customer not known, 1 of 2 lines open');
+    expect(nextStep(open)?.text).toBe('Select a customer, 1 of 2 lines needs review');
+    expect(nextStep(open, false)?.text).toBe('Unknown customer, 1 of 2 lines open');
   });
 
   it('says that mail was kept, not that it could not be read, when the plan had ended', () => {
     const failed = { ...row, quotationId: null, status: 'failed' };
     expect(nextStep({ ...failed, failureCode: 'understand.extract.failed' })?.text).toBe('Could not be read');
-    expect(nextStep({ ...failed, failureCode: 'plan.ended' })).toEqual({ text: 'Kept until your plan runs again', state: 'open' });
+    expect(nextStep({ ...failed, failureCode: 'plan.ended' })).toEqual({ text: 'On hold until your plan is renewed', state: 'open' });
   });
 });

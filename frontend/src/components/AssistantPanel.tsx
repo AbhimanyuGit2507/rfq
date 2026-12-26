@@ -96,7 +96,7 @@ function ChangeCard({ card, settled }: { card: Card; settled: () => void }) {
               Confirm
             </button>
             <button type="button" disabled={busy} onClick={() => void settle('dismissed')} className="btn">
-              Leave it as it is
+              Decline
             </button>
           </>
         )}
@@ -108,8 +108,8 @@ function ChangeCard({ card, settled }: { card: Card; settled: () => void }) {
             </button>
           </>
         )}
-        {status === 'dismissed' && <span className="text-slate-600">Left as it was</span>}
-        {status === 'undone' && <span className="text-slate-600">Taken back</span>}
+        {status === 'dismissed' && <span className="text-slate-600">Declined</span>}
+        {status === 'undone' && <span className="text-slate-600">Undone</span>}
       </div>
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
     </section>
@@ -269,8 +269,8 @@ export function AssistantPanel({ onClose }: { onClose: () => void }) {
   };
 
   const first = can('money:view')
-    ? ['What is waiting for me?', 'Where are we losing money?', 'Who were our largest customers this year?', 'How did we do last month?']
-    : ['What is waiting for me?', 'Which quotes run out this week?', 'Which open quotes are the largest?'];
+    ? ['What is waiting for me?', 'Which exceptions are open?', 'Who were our largest customers this year?', 'How did we do last month?']
+    : ['What is waiting for me?', 'Which quotes expire this week?', 'Which open quotes are the largest?'];
 
   return (
     <aside

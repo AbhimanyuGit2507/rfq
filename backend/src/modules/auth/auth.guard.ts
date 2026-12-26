@@ -76,7 +76,7 @@ export class SessionAuthGuard implements CanActivate {
     }
 
     if (session.mustAddTwoStep && !this.reflector.get<boolean>(BEFORE_TWO_STEP_KEY, context.getHandler())) {
-      throw new AppError('FORBIDDEN', 'Your company asks for sign-in codes. Set them up first.', HttpStatus.FORBIDDEN);
+      throw new AppError('FORBIDDEN', 'Your company requires two-factor authentication. Set it up first.', HttpStatus.FORBIDDEN);
     }
 
     if (session.planEnded && !SAFE_METHODS.has(req.method.toUpperCase()) && !this.reflector.get<boolean>(AFTER_PLAN_KEY, context.getHandler())) {

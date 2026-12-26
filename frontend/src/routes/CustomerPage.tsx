@@ -39,7 +39,7 @@ function Rep({ id, owner, ownerName }: { id: string; owner: string | null; owner
   const { can } = useAuth();
   const { data: team } = useTeam();
   const [saving, setSaving] = useState(false);
-  if (!can('rules:manage')) return <p className={ownerName ? 'font-semibold' : 'text-slate-600'}>{ownerName ?? 'Nobody yet. Every rep sees their requests.'}</p>;
+  if (!can('rules:manage')) return <p className={ownerName ? 'font-semibold' : 'text-slate-600'}>{ownerName ?? 'Unassigned. Every rep sees their requests.'}</p>;
 
   const choose = async (ownerUserId: string | null) => {
     setSaving(true);
@@ -100,7 +100,7 @@ export function CustomerPage() {
       />
       <div className="page grid gap-5 lg:grid-cols-3">
         <div className="min-w-0 space-y-5 lg:col-span-2">
-          <SectionCard title="What they usually buy">
+          <SectionCard title="Frequently quoted items">
             {!history.length ? (
               none('Nothing yet. Items appear here after a quote to them is sent.')
             ) : (

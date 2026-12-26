@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { MONEY_KINDS } from '@cd/contracts';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -12,6 +12,7 @@ const ListSchema = z.object({
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
+const CsvSchema = ListSchema.pick({ status: true }).extend({ kind: z.enum(MONEY_KINDS) });
 const SettleSchema = z.object({ status: z.enum(['open', 'done', 'dismissed']), note: z.string().trim().max(500).nullish() });
 const TurnSchema = z.object({ on: z.boolean() });
 
@@ -29,6 +30,14 @@ export class MoneyController {
   @RequirePermission('money:view')
   list(@CurrentSession() session: AuthenticatedSession, @Query(new ZodValidationPipe(ListSchema)) q: z.infer<typeof ListSchema>) {
     return this.money.list(session.tenantId, q);
+  }
+
+  @Get('findings.csv')
+  @RequirePermission('money:view')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="exceptions.csv"')
+  csv(@CurrentSession() session: AuthenticatedSession, @Query(new ZodValidationPipe(CsvSchema)) q: z.infer<typeof CsvSchema>) {
+    return this.money.csv(session.tenantId, q.kind, q.status);
   }
 
   @Post('findings/:id')

@@ -8,7 +8,7 @@ import {
   Building2,
   CalendarClock,
   ChartColumn,
-  CircleDollarSign,
+  FileWarning,
   CreditCard,
   Inbox,
   ListChecks,
@@ -135,19 +135,19 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
       ],
     },
     {
-      title: 'What quotes use',
+      title: 'Customers and catalog',
       items: [
         { to: '/customers', label: 'Customers', icon: Building2, show: true },
         { to: '/catalog', label: 'Catalog', icon: Boxes, show: true },
         { to: '/price-rules', label: 'Price rules', icon: Tags, show: can('rules:manage') },
         { to: '/sourcing', label: 'Supplier quotes', icon: Truck, show: true },
-        { to: '/aliases', label: 'Remembered wording', icon: BookA, show: can('aliases:manage') || can('aliases:suggest') },
+        { to: '/aliases', label: 'Cross-references', icon: BookA, show: can('aliases:manage') || can('aliases:suggest') },
       ],
     },
     {
       title: 'Company',
       items: [
-        { to: '/money', label: 'Money', icon: CircleDollarSign, show: can('money:view') },
+        { to: '/exceptions', label: 'Exceptions', icon: FileWarning, show: can('money:view') },
         { to: '/reports', label: 'Reports', icon: ChartColumn, show: can('audit:view') },
         { to: '/onboarding', label: 'Setup', icon: ListChecks, show: can('admin:users') },
         { to: '/team', label: 'Team', icon: Users, show: can('admin:users') },

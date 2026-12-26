@@ -206,11 +206,11 @@ export class PeopleService {
     await this.platform.setMfaSecret(id, null);
     await this.mail.send(
       email,
-      'Sign-in codes were turned off for you',
+      'Two-factor authentication was turned off for you',
       systemMail({
-        title: 'Sign-in codes were turned off for you',
+        title: 'Two-factor authentication was turned off for you',
         lines: [
-          `${who} turned off your Counterdesk sign-in codes. You now sign in with your password alone, and can turn the codes on again under Your account.`,
+          `${who} turned off two-factor authentication on your Counterdesk account. You now sign in with your password alone, and can turn it on again under Your account.`,
         ],
         button: { label: 'Open your account', url: `${getConfig().WEB_BASE_URL}/email` },
         after: 'If you did not ask for this, tell your admin at once.',

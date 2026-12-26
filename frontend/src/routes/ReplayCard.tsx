@@ -36,9 +36,9 @@ function Comparison({ lines }: { lines: Array<Compared & { source: React.ReactNo
       <dl className="mt-4 grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
         {(
           [
-            ['Same item, by itself', count('same')],
-            ['Left to you, item suggested', count('offered')],
-            ['Left to you', count('blank')],
+            ['Same item, matched automatically', count('same')],
+            ['Needs review, right item suggested', count('offered')],
+            ['Needs review', count('blank')],
             ['A different item', count('different')],
           ] as const
         ).map(([label, n]) => (
@@ -57,8 +57,8 @@ function Comparison({ lines }: { lines: Array<Compared & { source: React.ReactNo
         </p>
       )}
       {toCheck.length > 0 && (
-        <div tabIndex={0} role="region" aria-label="Lines that disagree" className="mt-4 overflow-x-auto">
-          <h3 className="mb-1 text-sm font-semibold">Where it disagrees with what you sent</h3>
+        <div tabIndex={0} role="region" aria-label="Differences" className="mt-4 overflow-x-auto">
+          <h3 className="mb-1 text-sm font-semibold">Differences from what you sent</h3>
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-slate-600">
               <tr>
@@ -136,14 +136,14 @@ export function ReplayCard() {
     ) ?? [];
 
   return (
-    <SectionCard title="Replay" subtitle="Quote your last 50 sent requests again, with today’s items and prices, and compare. Nothing is changed.">
+    <SectionCard title="Replay" subtitle="Re-quotes your last 50 sent requests with today’s items and prices and compares the results. Nothing is changed.">
       <div className="flex flex-wrap items-center gap-4 text-sm">
         <button type="button" className="btn btn-primary" disabled={running} onClick={() => void run()}>
           {running ? 'Replaying…' : 'Run the replay'}
         </button>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={useWording} disabled={running} onChange={(e) => setUseWording(e.target.checked)} />
-          Use what has been learned since
+          Include cross-references learned since then
         </label>
         <span className="text-slate-600" aria-live="polite">
           {progress}
@@ -182,8 +182,8 @@ export function PastQuotesCard() {
 
   return (
     <SectionCard
-      title="Try it on quotes you sent before"
-      subtitle="A spreadsheet with what the buyer wrote and the item you quoted, one line each. Each is matched again and compared. Nothing is saved."
+      title="Test on past quotes"
+      subtitle="Upload a spreadsheet with the buyer’s text and the item you quoted, one per row. Each row is matched again and compared. Nothing is saved."
     >
       {!running && <ListImport<unknown> kind="past_quotes" what={['line', 'lines']} action="Check" onDone={(r) => void score(r.records ?? [])} />}
       {progress && (

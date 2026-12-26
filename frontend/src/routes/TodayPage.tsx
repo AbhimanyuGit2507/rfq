@@ -118,18 +118,18 @@ export function TodayPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Today" subtitle={!can('quote:edit') ? 'What is open in your company.' : firstName ? `What needs you, ${firstName}.` : undefined} />
+      <PageHeader title="Today" subtitle={!can('quote:edit') ? 'Open work across your company.' : firstName ? `What needs your attention, ${firstName}.` : undefined} />
       <div className="page space-y-6">
         <UnreadMail />
         <FirstSteps />
 
         {!isLoading && nothing && !notStarted && (
-          <EmptyState icon={CircleCheck} title="You are up to date" description="New requests and buyer replies appear here." />
+          <EmptyState icon={CircleCheck} title="You’re all caught up" description="New requests and buyer replies appear here." />
         )}
 
-        <News title="Buyers who answered" items={replies} />
-        <News title="From your colleagues" items={fromTeam} />
-        <News title="Found in your records" items={money} />
+        <News title="Buyer replies" items={replies} />
+        <News title="From your team" items={fromTeam} />
+        <News title="ERP exceptions" items={money} />
 
         {waiting.length > 0 && (
           <Block title="Waiting for your approval" more={{ to: '/approvals', label: 'All approvals' }}>
@@ -168,7 +168,7 @@ export function TodayPage() {
                     <span className="block truncate text-xs text-slate-600">{o.customer?.name ?? 'Customer not chosen'}</span>
                   </span>
                   <span className={differences(o) ? 'font-semibold' : 'text-slate-600'}>
-                    {differences(o) ? `${differences(o)} ${differences(o) === 1 ? 'difference' : 'differences'} to settle` : 'Agrees with the quote'}
+                    {differences(o) ? `${differences(o)} ${differences(o) === 1 ? 'difference' : 'differences'} to resolve` : 'Agrees with the quote'}
                   </span>
                 </Link>
               </li>
@@ -190,7 +190,7 @@ export function TodayPage() {
         )}
 
         {expiring.length > 0 && (
-          <Block title="Prices about to run out">
+          <Block title="Quotes about to expire">
             {expiring.map((q) => (
               <li key={q.id}>
                 <Link to={`/quote/${q.id}/preview`} className={line}>

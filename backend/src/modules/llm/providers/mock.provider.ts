@@ -208,7 +208,7 @@ function pretendToAssist(payload: Record<string, unknown>): unknown {
   const call = (tool: string, args: Record<string, string> = {}) => ({ calls: [{ tool, args: Object.entries(args).map(([key, value]) => ({ key, value })) }], answer: '', next: [] });
   if (number && /\b(won|lost)\b/i.test(question)) return call('propose_outcome', { quote: number, outcome: /\bwon\b/i.test(question) ? 'won' : 'lost', reason: '' });
   if (number) return call('quote_details', { number });
-  if (/lost money|money|losing/i.test(question) && has('money_findings')) return call('money_findings');
+  if (/exception|duplicate|overbilled|money/i.test(question) && has('money_findings')) return call('money_findings');
   if (/stock|item|price/i.test(question)) return call('find_items', { text: question });
   if (/quote/i.test(question)) return call('find_quotes', { status: 'open' });
   return call('waiting');
