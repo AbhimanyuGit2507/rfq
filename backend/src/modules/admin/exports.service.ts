@@ -34,6 +34,9 @@ export const NOT_EXPORTED: Readonly<Record<string, string>> = {
   tenant_document_chunks: 'pieces of the documents, which are included whole',
   erp_documents: 'the copy of invoices, bills and orders, which are in your accounting system',
   erp_document_lines: 'the lines of that copy',
+  copilot_conversations: 'conversations with the assistant, which only the person who had them can see',
+  copilot_messages: 'the messages in them',
+  assistant_actions: 'changes proposed in them; what was confirmed is in the log',
   exports: 'earlier downloads',
 };
 

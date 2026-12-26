@@ -16,11 +16,23 @@ export const STOPS = [
 const RESULT = { right: 285, rightlyOpen: 68, leftThoughClear: 7, wrong: 0 };
 const LINES = RESULT.right + RESULT.rightlyOpen + RESULT.leftThoughClear;
 
+/** What `packages/eval/src/trading-history.ts` plants in the books that were loaded into Odoo 18 and 19. */
+const PLANTED = { cases: 43, deadStock: 231 };
+const LOSSES = [
+  ['Supplier bills', 'Entered twice, above the price on your order, or for more than came in.'],
+  ['Sales', 'Delivered but never invoiced, sold below cost, or still at the old price after your cost went up.'],
+  ['What is slipping away', 'Invoices past due, regular customers who stopped buying, late supplier orders and stock nobody buys.'],
+] as const;
+
 const QUESTIONS = [
   ['Does it send anything on its own?', 'No. A person approves every quote before it can go out. If a price is below the margin you set, a manager has to approve it as well.'],
   [
     'What if it picks the wrong item?',
     'It fills in a line only when one item fits everything the buyer wrote, and shows you why. You see the buyer’s own words beside every line and can change any of them before you approve.',
+  ],
+  [
+    'Can I ask it questions?',
+    'Yes. The built-in assistant looks up your quotes, customers, items and ERP records, links what it found, and marks a number it cannot trace. It can prepare a change, such as a new reminder, and nothing happens until you confirm it.',
   ],
   ['Do we have to replace our ERP?', 'No. Your items, customers and prices stay where they are. Counterdesk reads them and writes back the quote or the order.'],
   [
@@ -182,7 +194,7 @@ export function HomePage() {
             <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">Here is how far each connection is.</p>
             <dl className="mt-8 divide-y divide-slate-300 border-y border-slate-300">
               <Erp name="Odoo 18 and 19" state="Tested on the real program">
-                Reads items, customers and their prices. Writes quotes and sales orders.
+                Reads items, customers and their prices, and your invoices, bills and orders if you turn that on. Writes quotes and sales orders.
               </Erp>
               <Erp name="QuickBooks Desktop" state="Built, waiting for its first company">
                 Tested against the published rules of the connection, not yet on a company’s own file. We would set up the first one together with you.
@@ -202,6 +214,39 @@ export function HomePage() {
             className="aspect-3/2 w-full rounded-xl object-cover lg:aspect-4/5"
           />
         </div>
+      </section>
+
+      <section className="site py-20 lg:py-28">
+        <div className="grid gap-x-20 gap-y-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-end">
+          <h2 className="site-h2">It also finds money your records say you are losing</h2>
+          <p className="max-w-prose text-lg leading-relaxed text-slate-700">
+            Turn it on, and after every update Counterdesk compares your invoices, supplier bills and orders. Each finding shows the documents behind it, so you can check
+            it yourself.
+          </p>
+        </div>
+        <img
+          src="/site/money-1680.webp"
+          srcSet="/site/money-840.webp 840w, /site/money-1680.webp 1680w"
+          sizes="(min-width: 1280px) 1150px, 100vw"
+          width={1680}
+          height={1008}
+          loading="lazy"
+          decoding="async"
+          alt="The Money page lists findings such as bills entered twice, each with its amount. Beside it the assistant has a change ready to confirm."
+          className="mt-12 w-full rounded-xl border border-slate-300 max-sm:hidden"
+        />
+        <ul className="mt-10 grid gap-x-12 gap-y-6 sm:grid-cols-3">
+          {LOSSES.map(([name, what]) => (
+            <li key={name}>
+              <h3 className="text-lg font-semibold">{name}</h3>
+              <p className="mt-1 leading-relaxed text-slate-700">{what}</p>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-10 max-w-prose text-slate-600">
+          The picture shows our made-up company. We hid {PLANTED.cases} such cases and {PLANTED.deadStock} items nobody buys in its books, in Odoo. The checks found all of
+          them and nothing else. No real company has run them yet.
+        </p>
       </section>
 
       <section id="questions" className="site grid scroll-mt-6 gap-x-20 gap-y-8 py-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:py-28">

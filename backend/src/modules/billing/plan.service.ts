@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { BillingSubscription } from '@prisma/client';
+import { Prisma, type BillingSubscription } from '@prisma/client';
 import { PLANS, extraCharge, planLocksAt, planName, planState, type PlanTerms } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
 import { logJson } from '../../common/logger.js';
@@ -54,13 +54,18 @@ async function toBill(tx: TenantTx, row: PlanRow) {
 }
 
 /** How much of the last 24 hours' reading limit is used, from 0 to 1 and above. It keeps a runaway from costing a fortune. */
-export async function readingUsed(tx: TenantTx, factor: number, limit = getConfig()): Promise<number> {
+export const readingUsed = async (tx: TenantTx, factor: number, limit = getConfig()): Promise<number> =>
+  (await usedToday(tx, Prisma.sql`task <> 'assistant'`, limit.LLM_DAILY_CALL_LIMIT, limit.LLM_DAILY_USD_LIMIT)) / factor;
+
+/** The same for questions to the assistant, which leave the reading limit alone. */
+export const assistantUsed = async (tx: TenantTx, factor: number, limit = getConfig()): Promise<number> =>
+  (await usedToday(tx, Prisma.sql`task = 'assistant'`, limit.ASSISTANT_DAILY_CALL_LIMIT, limit.ASSISTANT_DAILY_USD_LIMIT)) / factor;
+
+async function usedToday(tx: TenantTx, which: Prisma.Sql, calls: number, usd: number): Promise<number> {
   const [used] = await tx.$queryRaw<Array<{ calls: number; usd: number }>>`
     SELECT count(*)::int AS calls, coalesce(sum(cost_usd), 0)::float AS usd
-    FROM public.llm_calls
-    WHERE created_at > now() - interval '24 hours'
-  `;
-  return Math.max(used!.calls / limit.LLM_DAILY_CALL_LIMIT, used!.usd / limit.LLM_DAILY_USD_LIMIT) / factor;
+    FROM public.llm_calls WHERE created_at > now() - interval '24 hours' AND ${which}`;
+  return Math.max(used!.calls / calls, used!.usd / usd);
 }
 
 export async function describePlan(tx: TenantTx, now = new Date()) {

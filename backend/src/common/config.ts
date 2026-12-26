@@ -14,7 +14,7 @@ export const LLM_TASK_NAMES = [
   'draft_clarification',
   'draft_followup_opener',
   'parse_vendor_reply',
-  'copilot',
+  'assistant',
 ] as const;
 export type LlmTaskName = (typeof LLM_TASK_NAMES)[number];
 
@@ -94,6 +94,9 @@ const BaseEnvSchema = z.object({
   /** Most model calls and dollars one workspace may use in 24 hours. A flood of mail stops here, not on the bill. */
   LLM_DAILY_CALL_LIMIT: z.coerce.number().int().positive().default(5_000),
   LLM_DAILY_USD_LIMIT: z.coerce.number().positive().default(50),
+  // The assistant has a limit of its own, so that questions never use up what buyers' emails need.
+  ASSISTANT_DAILY_CALL_LIMIT: z.coerce.number().int().positive().default(1_000),
+  ASSISTANT_DAILY_USD_LIMIT: z.coerce.number().positive().default(10),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().default(1024),
   ERROR_TRACKING_DSN: z.string().optional().default(''),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),

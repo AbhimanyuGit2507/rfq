@@ -115,7 +115,7 @@ export function PricingPage() {
           </Rule>
           <Rule name="What if we go above the plan?">Nothing stops. The extra requests go on your next bill, at the price in the list.</Rule>
           <Rule name="What is in every plan?">
-            As many people as you like, the connection to your ERP, quotes and order pages for your buyers, supplier quotes, approvals and reports.
+            As many people as you like, the connection to your ERP, quotes and order pages for your buyers, supplier quotes, approvals, reports, the money checks and the assistant.
           </Rule>
           <Rule name="What happens when we stop?">
             Everything works for {PLAN_GRACE_DAYS} days after a pilot ends or a payment fails. After that you can still sign in, look at all of it and download it. An admin can

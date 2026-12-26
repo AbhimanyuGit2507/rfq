@@ -286,7 +286,7 @@ export function MoneyPage() {
               <EmptyState
                 icon={CircleCheck}
                 title={status !== 'open' ? 'Nothing here yet' : reading ? 'Reading your records' : 'Nothing to look at'}
-                description={status !== 'open' ? 'What you mark as done or as no problem is kept here.' : reading ? 'What is found appears here while the reading goes on.' : 'The checks run again after every update from your ERP.'}
+                description={status !== 'open' ? 'What you mark as done or as no problem is kept here.' : reading ? 'What is found appears here once your records have been read. That can take from a few minutes to an hour.' : 'The checks run again after every update from your ERP.'}
               />
             ) : (
               <ul className="space-y-3">

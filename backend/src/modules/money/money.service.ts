@@ -41,6 +41,14 @@ const RECORDS: Record<Coverage['kinds'][number]['kind'], string> = {
   INVOICE: 'invoices', CREDIT_MEMO: 'credit memos', BILL: 'supplier bills', VENDOR_CREDIT: 'supplier credits', PURCHASE_ORDER: 'purchase orders', SALES_ORDER: 'sales orders',
 };
 
+interface Settling {
+  tenantId: string;
+  userId: string;
+  id: string;
+  status: 'open' | 'done' | 'dismissed';
+  note?: string | null;
+}
+
 @Injectable()
 export class MoneyService {
   constructor(
@@ -137,24 +145,26 @@ export class MoneyService {
   }
 
   /** What a person decided. `open` takes it back. */
-  async settle(p: { tenantId: string; userId: string; id: string; status: 'open' | 'done' | 'dismissed'; note?: string | null }): Promise<void> {
-    await this.tenancy.withTenant(p.tenantId, async (tx) => {
-      const before = await tx.moneyFinding.findFirst({ where: { id: p.id } });
-      if (!before) throw new AppError('NOT_FOUND', 'This is not there any more', HttpStatus.NOT_FOUND);
-      if (before.status === 'gone') throw new AppError('INVALID_TRANSITION', 'This was put right in the ERP already', HttpStatus.CONFLICT);
-      await tx.moneyFinding.update({
-        where: { id: p.id },
-        data: {
-          status: p.status,
-          note: p.status === 'open' ? null : (p.note ?? null),
-          settled_by: p.status === 'open' ? null : p.userId,
-          settled_at: p.status === 'open' ? null : new Date(),
-        },
-      });
-      await this.audit.log(tx, {
-        tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'money.settled', entity: 'money_finding', entityId: p.id,
-        before: { status: before.status }, after: { status: p.status, kind: before.kind, title: (before.proof as unknown as MoneyProof).title, note: p.note ?? null },
-      });
+  async settle(p: Settling): Promise<void> {
+    await this.tenancy.withTenant(p.tenantId, (tx) => this.settleIn(tx, p));
+  }
+
+  async settleIn(tx: TenantTx, p: Settling): Promise<void> {
+    const before = await tx.moneyFinding.findFirst({ where: { id: p.id } });
+    if (!before) throw new AppError('NOT_FOUND', 'This is not there any more', HttpStatus.NOT_FOUND);
+    if (before.status === 'gone') throw new AppError('INVALID_TRANSITION', 'This was put right in the ERP already', HttpStatus.CONFLICT);
+    await tx.moneyFinding.update({
+      where: { id: p.id },
+      data: {
+        status: p.status,
+        note: p.status === 'open' ? null : (p.note ?? null),
+        settled_by: p.status === 'open' ? null : p.userId,
+        settled_at: p.status === 'open' ? null : new Date(),
+      },
+    });
+    await this.audit.log(tx, {
+      tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'money.settled', entity: 'money_finding', entityId: p.id,
+      before: { status: before.status }, after: { status: p.status, kind: before.kind, title: (before.proof as unknown as MoneyProof).title, note: p.note ?? null },
     });
   }
 

@@ -124,4 +124,6 @@ The same web container serves the home page, `/pricing`, `/security` and `/priva
 - `https://<SITE_ADDRESS>/v1/health` answers 200 while the database and Redis do. Point an uptime check at it.
 - The worker has the same check inside its container: `docker compose ps` shows it as healthy.
 - **System** in the super admin panel shows the database, queues, storage, document reader and AI of all customers.
+- Each workspace may use the AI for reading up to `LLM_DAILY_CALL_LIMIT` calls and `LLM_DAILY_USD_LIMIT` dollars a day, and the assistant up to
+  `ASSISTANT_DAILY_CALL_LIMIT` and `ASSISTANT_DAILY_USD_LIMIT` (1,000 calls, 10 dollars). At the limit the assistant says so; reading goes on.
 - Set `ERROR_TRACKING_DSN`. Failed jobs are under System in the app, with a button to run them again.

@@ -6,6 +6,7 @@ import { useAuth } from '../lib/auth';
 import { DEFAULT_MARGIN_FLOOR } from '@cd/contracts';
 import { ErpSettingsSection } from './ErpSettings';
 import { WorkspaceData } from './WorkspaceData';
+import { AssistantTexts } from './AssistantTexts';
 import { CompanyDetails } from './CompanyDetails';
 import { HexMark } from '../components/HexMark';
 import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
@@ -114,6 +115,7 @@ export function SettingsPage() {
 
       <div className="page space-y-5">
         <CompanyDetails />
+        <AssistantTexts />
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           <SectionCard title="What you sell">

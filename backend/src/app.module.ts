@@ -27,8 +27,11 @@ import { PlanService } from './modules/billing/plan.service.js';
 import { CatalogController } from './modules/catalog/catalog.controller.js';
 import { CatalogService } from './modules/catalog/catalog.service.js';
 import { EmbeddingService } from './modules/catalog/embedding.service.js';
-import { CopilotController } from './modules/copilot/copilot.controller.js';
-import { CopilotService } from './modules/copilot/copilot.service.js';
+import { AssistantController } from './modules/assistant/assistant.controller.js';
+import { AssistantService } from './modules/assistant/assistant.service.js';
+import { AssistantChanges } from './modules/assistant/changes.js';
+import { AssistantDocuments } from './modules/assistant/documents.service.js';
+import { AssistantTools } from './modules/assistant/tools.js';
 import { CustomersController } from './modules/customers/customers.controller.js';
 import { CustomersProcessor } from './modules/customers/customers.processor.js';
 import { ListsController } from './modules/lists/lists.controller.js';
@@ -163,7 +166,7 @@ const workerProviders =
     SourcingController,
     ReportsController,
     BillingController,
-    CopilotController,
+    AssistantController,
     MoneyController,
     PartnersController,
     SettingsController,
@@ -205,7 +208,10 @@ const workerProviders =
     PeopleService,
     OrdersService,
     SourcingService,
-    CopilotService,
+    AssistantService,
+    AssistantChanges,
+    AssistantDocuments,
+    AssistantTools,
     RequeueService,
     PlanService,
     PlanNoticesService,
@@ -235,7 +241,10 @@ const workerProviders =
     OrdersService,
     FollowupsService,
     SourcingService,
-    CopilotService,
+    AssistantService,
+    AssistantChanges,
+    AssistantDocuments,
+    AssistantTools,
   ],
 })
 export class AppModule {}

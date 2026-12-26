@@ -15,6 +15,7 @@ import {
   ListTodo,
   LogOut,
   Menu,
+  MessageCircleQuestion,
   PackageCheck,
   Search,
   Settings2,
@@ -28,6 +29,7 @@ import { apiFetch, setCsrfToken } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { DeletionNotice } from '../routes/WorkspaceData';
 import { PlanNotice } from './PlanNotice';
+import { AssistantPanel } from './AssistantPanel';
 import { Logo } from './HexMark';
 import { NotificationBell } from './Notifications';
 import { SearchPalette } from './SearchPalette';
@@ -86,6 +88,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   const qc = useQueryClient();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
   const openSearch = useCallback(() => setSearchOpen(true), []);
 
   const { data: tenantsData } = useQuery({
@@ -225,6 +228,18 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
           Search
           <kbd className="ml-auto hidden font-sans text-xs text-blue-300 lg:inline">Ctrl K</kbd>
         </button>
+        <button
+          type="button"
+          aria-expanded={assistantOpen}
+          onClick={() => {
+            setMobileOpen(false);
+            setAssistantOpen(!assistantOpen);
+          }}
+          className="mt-1.5 flex w-full items-center gap-2.5 rounded-lg bg-blue-950 px-2.5 py-2 text-blue-200 hover:text-white"
+        >
+          <MessageCircleQuestion className="h-4 w-4" />
+          Ask the assistant
+        </button>
       </div>
 
       <Nav groups={groups} onNavigate={() => setMobileOpen(false)} />
@@ -278,6 +293,9 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
           <button type="button" onClick={openSearch} aria-label="Search" className="ml-auto p-1.5">
             <Search className="h-5 w-5" />
           </button>
+          <button type="button" onClick={() => setAssistantOpen(true)} aria-label="Ask the assistant" className="p-1.5">
+            <MessageCircleQuestion className="h-5 w-5" />
+          </button>
           <div>
             <NotificationBell align="right" />
           </div>
@@ -291,6 +309,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
           </Suspense>
         </main>
       </div>
+      {assistantOpen && <AssistantPanel onClose={() => setAssistantOpen(false)} />}
     </div>
   );
 }

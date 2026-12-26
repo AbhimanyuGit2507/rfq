@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { type AppConfig, getConfig } from '../../common/config.js';
-import { planEnded, planRow, readingUsed } from '../billing/plan.service.js';
+import { assistantUsed, planEnded, planRow, readingUsed } from '../billing/plan.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { FinalError, PlanEndedError } from '../understanding/final-error.js';
@@ -107,7 +107,7 @@ export class LlmService {
     costUsd: string | null;
     outcome: Outcome;
   }> {
-    await this.refuseOverLimit(opts.tenantId);
+    await this.refuseOverLimit(opts.tenantId, task);
     const promptVersion = opts.promptVersion ?? DEFAULT_PROMPT_VERSION;
     const systemPrompt = this.loadPromptTemplate(task, promptVersion);
     const userPrompt = `INPUT_JSON:\n${JSON.stringify(input)}`;
@@ -188,12 +188,13 @@ export class LlmService {
     }
   }
 
-  private async refuseOverLimit(tenantId: string): Promise<void> {
+  private async refuseOverLimit(tenantId: string, task: TaskName): Promise<void> {
     const { ended, used } = await this.tenancy.withTenant(tenantId, async (tx) => ({
       ended: await planEnded(tx),
-      used: await readingUsed(tx, (await planRow(tx)).reading_factor, this.cfg),
+      used: await (task === 'assistant' ? assistantUsed : readingUsed)(tx, (await planRow(tx)).reading_factor, this.cfg),
     }));
     if (ended) throw new PlanEndedError();
+    if (used >= 1 && task === 'assistant') throw new FinalError('Your company has asked the assistant as much as it can today. It answers again tomorrow.');
     if (used >= 1) {
       throw new FinalError('This workspace has reached its reading limit for today. Run it again tomorrow, or ask support to raise the limit.');
     }
