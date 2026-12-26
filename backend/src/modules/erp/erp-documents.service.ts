@@ -89,7 +89,8 @@ export class ErpDocumentsService {
       const [settings] = await tx.$queryRaw<Array<{ erp_records: boolean }>>`SELECT erp_records FROM public.tenant_settings FOR SHARE`;
       if (!settings?.erp_records) return null;
       const key = { tenant_id: tenantId, connection_id: conn.id, entity: 'documents' };
-      await tx.syncCursor.upsert({ where: { tenant_id_connection_id_entity: key }, create: key, update: {} });
+      // Turning it on and the hourly check can both get here first.
+      await tx.syncCursor.createMany({ data: [key], skipDuplicates: true });
       const { id, state } = await this.load(tx, conn);
       return { id: id!, state };
     });

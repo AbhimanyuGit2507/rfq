@@ -1544,7 +1544,7 @@ export class QuotationsService {
           uom: l.uom,
           unit_price: printUnitPrice(l.unit_price),
           extended_price: Number(l.extended_price).toFixed(2),
-          note: [l.note, l.lead_time_days ? `Ships in about ${l.lead_time_days} days` : null].filter(Boolean).join('. ') || null,
+          note: [l.note, l.lead_time_days ? `Ships in about ${l.lead_time_days === 1 ? '1 day' : `${l.lead_time_days} days`}` : null].filter(Boolean).join('. ') || null,
         })),
         subtotal: Number(data.v.subtotal ?? 0).toFixed(2),
         freightAmount: Number(data.v.freight_amount ?? 0).toFixed(2),

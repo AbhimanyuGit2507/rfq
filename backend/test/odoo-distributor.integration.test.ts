@@ -72,6 +72,8 @@ describe.runIf(address)('a whole distributor in Odoo', () => {
         continue;
       }
       await stack.api('post', `/v1/quotes/${w.id}/write`, { docType: 'ESTIMATE' }).expect(201);
+      // The comparison of what was saved must not warn about an order that is right.
+      if (first.body.differences.length > 0) unlike.push({ differences: first.body.differences });
       const log = await flow.inTenant((tx) => tx.erpWritebackLog.findUniqueOrThrow({ where: { id: first.body.id } }));
       const { reference } = log.request_payload;
       const there = await orderIn(reference);
@@ -121,7 +123,7 @@ describe.runIf(address)('a whole distributor in Odoo', () => {
       const wasDown = line.down;
       line.down = false;
       if (wasDown) expect(first.status).toBe(502);
-      else expect(first.body).toMatchObject({ status: 'SUCCESS' });
+      else expect(first.body).toMatchObject({ status: 'SUCCESS', differences: [] });
       // Again, as someone who is not sure it worked would do.
       await stack.api('post', `/v1/orders/${order.id}/write`).expect(wasDown ? 201 : 409);
       const log = await flow.inTenant((tx) => tx.erpWritebackLog.findFirstOrThrow({ where: { quotation_id: w.id, target_doc_type: 'SALES_ORDER' } }));

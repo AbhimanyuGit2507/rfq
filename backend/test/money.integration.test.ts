@@ -113,9 +113,16 @@ describe.each(all)('exceptions in $name', (books) => {
     expect(body.coverage.kinds.every((k: any) => k.count === 0)).toBe(true);
   });
 
-  it('then copies every document, line by line', async () => {
+  it('then starts, also when several ask for it in the same moment', async () => {
     const { documents, tenancy } = await services();
     await stack.api('post', '/v1/money/records', { on: true }).expect(200);
+    await tenancy.withTenant(TENANT, (tx) => tx.syncCursor.deleteMany({ where: { entity: 'documents' } }));
+    await Promise.all(Array.from({ length: 6 }, () => documents.refresh(TENANT, { now, budgetMs: 0 })));
+    expect(await tenancy.withTenant(TENANT, (tx) => tx.syncCursor.count({ where: { entity: 'documents' } }))).toBe(1);
+  });
+
+  it('then copies every document, line by line', async () => {
+    const { documents, tenancy } = await services();
     const from = Date.now();
     for (let i = 0; i < 60; i++) {
       await documents.refresh(TENANT, { now });

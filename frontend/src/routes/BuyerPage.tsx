@@ -165,7 +165,7 @@ export function BuyerQuoteLinkPage() {
                 {l.sku && <p className="text-sm text-slate-600">{l.description}</p>}
                 {l.note && <p className="text-sm text-slate-600">{l.note}</p>}
                 {l.leadTimeDays !== null && l.leadTimeDays > 0 && (
-                  <p className="text-sm text-amber-700">Ships in about {l.leadTimeDays} days</p>
+                  <p className="text-sm text-amber-700">Ships in about {l.leadTimeDays === 1 ? '1 day' : `${l.leadTimeDays} days`}</p>
                 )}
               </div>
               <p className="text-sm text-slate-600 tabular-nums">

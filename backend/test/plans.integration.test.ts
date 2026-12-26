@@ -155,7 +155,8 @@ describe('a plan', () => {
     await pay('customer.subscription.updated', { id: 'sub_1', customer: 'cus_acme', status: 'active', items: { data: [{ current_period_end: unix(until) }] } }).expect(200);
     expect(await plan()).toMatchObject({ state: 'running', status: 'active', plan: 'starter' });
     expect(Math.abs(new Date((await plan()).endsAt).getTime() - until.getTime())).toBeLessThan(2_000);
-    const waiting = () => inTenant((tx) => tx.rfq.count({ where: { status: 'failed' } }));
+    // Until it is read, not only until it is taken up: its request is counted at the end.
+    const waiting = () => inTenant((tx) => tx.rfq.count({ where: { status: { notIn: ['drafted', 'needs_attention', 'needs_buyer', 'closed'] } } }));
     for (let i = 0; i < 100 && (await waiting()) > 0; i++) await new Promise((r) => setTimeout(r, 200));
     expect(await waiting()).toBe(0);
   });
