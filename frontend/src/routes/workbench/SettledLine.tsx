@@ -10,7 +10,7 @@ import { EVIDENCE_WORD, lineState, priceSource, type QuoteIssue, type QuoteLine 
 export const SETTLED_COLUMNS = 'grid-cols-[1.25rem_minmax(0,1fr)_auto] sm:grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_6rem_6rem_4.5rem]';
 
 /** A line with its item and price. Opening it shows why that item was chosen. */
-export function SettledLine({
+export const SettledLine = React.memo(function SettledLine({
   line,
   issues,
   selected,
@@ -27,7 +27,7 @@ export function SettledLine({
   selected: boolean;
   editing: 'qty' | 'price' | null;
   frozen: boolean;
-  onSelect: () => void;
+  onSelect: (lineId: string) => void;
   onEditDone: () => void;
   actions: LineActions;
   memory?: PriceMemory;
@@ -46,7 +46,7 @@ export function SettledLine({
 
   return (
     <li ref={ref} className={`bg-white [content-visibility:auto] [contain-intrinsic-size:auto_4rem] ${selected ? 'relative z-10 rounded-lg ring-2 ring-blue-600' : ''}`}>
-      <div onClick={onSelect} className={`grid ${SETTLED_COLUMNS} cursor-pointer items-start gap-x-3 px-4 py-2.5 text-sm`}>
+      <div onClick={() => onSelect(line.id)} className={`grid ${SETTLED_COLUMNS} cursor-pointer items-start gap-x-3 px-4 py-2.5 text-sm`}>
         <HexMark state={lineState(issues)} className="mt-0.5 h-5 w-5" />
         {/* The row handles the click, so this button must not handle it a second time. */}
         <button type="button" aria-expanded={selected} className="min-w-0 text-left">
@@ -181,4 +181,4 @@ export function SettledLine({
       )}
     </li>
   );
-}
+});

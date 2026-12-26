@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../components/Modal';
 import { StatusBadge, Unopened, usePageTitle, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { formatDate, formatMoney, formatPct } from '../lib/format';
+import { typedNumber } from '../lib/typed-number';
 import { CustomerPicker } from './workbench/CustomerPicker';
 import {
   CatalogDialog,
@@ -42,6 +43,8 @@ interface UndoStep {
   lineId: string;
   patch: { qty?: string; uom?: string; unitPrice?: string | null };
 }
+
+const NO_ISSUES: QuoteIssue[] = [];
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -84,7 +87,7 @@ export function WorkbenchPage() {
       else forQuote.push(i);
     }
     const lines = version?.lines ?? [];
-    const issues = (l: QuoteLine) => byLine.get(l.id) ?? [];
+    const issues = (l: QuoteLine) => byLine.get(l.id) ?? NO_ISSUES;
     const openLines = lines.filter((l) => lineState(issues(l)) === 'open');
     const rest = lines.filter((l) => lineState(issues(l)) !== 'open');
     return {
@@ -183,29 +186,50 @@ export function WorkbenchPage() {
     setPrice: (line) => ask({ kind: 'price', lineId: line.id }),
     note: (line) => ask({ kind: 'note', lineId: line.id }),
     editQty: (line, value) => {
-      const m = value.replaceAll(',', '').match(/^(\d+(?:\.\d+)?)\s*([a-z]+)?$/i);
-      if (!m) {
+      const [, number = '', uom] = value.match(/^([\d.,]+)\s*([a-z]+)?$/i) ?? [];
+      const qty = typedNumber(number);
+      if (!qty) {
         setError(`“${value}” is not a quantity. Write a number, with a unit if it changes, such as 24 or 2 BX.`);
         return;
       }
       void patchLine(
         line,
-        { qty: m[1]!, ...(m[2] ? { uom: m[2] } : {}) },
+        { qty, ...(uom ? { uom } : {}) },
         // A typed price is converted with the unit. Putting it back means the very price that was there.
-        line.price_source === 'MANUAL' && m[2]
+        line.price_source === 'MANUAL' && uom
           ? { qty: line.qty, uom: line.uom, unitPrice: line.unit_price }
           : { qty: line.requested_qty ?? line.qty, uom: line.requested_uom ?? line.uom },
       );
     },
     editPrice: (line, value) => {
-      const price = value.replace(/[A-Z]{0,2}[$£€]|[,\s]/g, '');
-      if (!/^\d+(\.\d+)?$/.test(price)) {
-        setError(`“${value}” is not a price.`);
+      const price = typedNumber(value.replace(/^\s*[A-Z]{0,2}[$£€]/, ''));
+      if (!price) {
+        setError(`“${value}” is not a price. Write it like 12.50 or 1,250.00.`);
         return;
       }
       void patchLine(line, { unitPrice: price }, { unitPrice: line.price_source === 'MANUAL' ? line.unit_price : null });
     },
   };
+
+  // The same functions on every draw, so that a long list is not drawn again for one opened box.
+  const latest = useRef(actions);
+  useEffect(() => {
+    latest.current = actions;
+  });
+  const [rowActions] = useState<LineActions>(() => ({
+    pick: (lineId, catalogItemId) => latest.current.pick(lineId, catalogItemId),
+    search: (lineId) => latest.current.search(lineId),
+    editQty: (line, value) => latest.current.editQty(line, value),
+    editPrice: (line, value) => latest.current.editPrice(line, value),
+    remove: (lineId) => latest.current.remove(lineId),
+    setPrice: (line) => latest.current.setPrice(line),
+    note: (line) => latest.current.note(line),
+    sendToSuppliers: (lineId) => latest.current.sendToSuppliers(lineId),
+    substitutes: (line) => latest.current.substitutes(line),
+  }));
+  const memoryOf = useMemo(() => new Map(priceMemory?.lines.map((m) => [m.lineId, m])), [priceMemory]);
+  const editDone = useCallback(() => setEditing(null), []);
+  const toggle = useCallback((lineId: string) => setSelectedId((cur) => (cur === lineId ? null : lineId)), []);
 
   const undoLast = () => {
     const last = undo.at(-1);
@@ -287,8 +311,36 @@ export function WorkbenchPage() {
     selected: line.id === selectedId,
     frozen: frozen || busy,
     canEdit,
-    actions,
+    actions: rowActions,
   });
+
+  /** Where the prices are from, and what is said about the whole quote. */
+  const notes = quote && version && (
+    <>
+      <div className="text-xs text-slate-600">
+        {/* A price somebody typed is from neither. */}
+        {version.lines.some((l) => l.price_source !== 'MANUAL' && Number(l.unit_price) > 0) &&
+          (version.prices_live ? 'Prices are live from the ERP. ' : 'Prices are from the saved catalog, not live. ')}
+        {!frozen && (
+          <button
+            type="button"
+            disabled={busy}
+            className="font-medium text-blue-700 hover:underline"
+            onClick={() => void change(() => send('/refresh-live', 'POST'), 'Prices and stock refreshed')}
+          >
+            Refresh
+          </button>
+        )}
+      </div>
+      {quoteIssues
+        .filter((i) => i.severity !== 'info' && i.code !== 'CUSTOMER_UNKNOWN')
+        .map((i) => (
+          <div key={i.id} className={`text-sm ${i.severity === 'critical' ? 'font-medium text-red-700' : 'text-amber-700'}`}>
+            {i.message}
+          </div>
+        ))}
+    </>
+  );
 
   return (
     <div className="flex h-full flex-col">
@@ -432,7 +484,7 @@ export function WorkbenchPage() {
                         </li>
                       )}
                       {open.map((l) => (
-                        <OpenLine key={l.id} {...rowProps(l)} onSelect={() => setSelectedId(l.id)} />
+                        <OpenLine key={l.id} {...rowProps(l)} onSelect={setSelectedId} />
                       ))}
                     </ul>
                   </section>
@@ -456,15 +508,16 @@ export function WorkbenchPage() {
                           key={l.id}
                           {...rowProps(l)}
                           currency={currency}
-                          memory={priceMemory?.lines.find((m) => m.lineId === l.id)}
+                          memory={memoryOf.get(l.id)}
                           editing={l.id === selectedId ? editing : null}
-                          onEditDone={() => setEditing(null)}
-                          onSelect={() => setSelectedId((cur) => (cur === l.id ? null : l.id))}
+                          onEditDone={editDone}
+                          onSelect={toggle}
                         />
                       ))}
                     </ul>
                   )}
                 </section>
+                <div className="mt-4 space-y-2 px-1 sm:hidden">{notes}</div>
                 {!frozen && settled.length > 0 && (
                   <GoesWith
                     quotationId={quote.quotation.id}
@@ -487,28 +540,7 @@ export function WorkbenchPage() {
                   {version.blended_margin == null ? 'margin unknown' : `${formatPct(version.blended_margin)} margin`}
                 </div>
               </div>
-              <div className="text-xs text-slate-600">
-                {/* A price somebody typed is from neither. */}
-                {version.lines.some((l) => l.price_source !== 'MANUAL' && Number(l.unit_price) > 0) &&
-                  (version.prices_live ? 'Prices are live from the ERP. ' : 'Prices are from the saved catalog, not live. ')}
-                {!frozen && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="font-medium text-blue-700 hover:underline"
-                    onClick={() => void change(() => send('/refresh-live', 'POST'), 'Prices and stock refreshed')}
-                  >
-                    Refresh
-                  </button>
-                )}
-              </div>
-              {quoteIssues
-                .filter((i) => i.severity !== 'info' && i.code !== 'CUSTOMER_UNKNOWN')
-                .map((i) => (
-                  <div key={i.id} className={`text-sm ${i.severity === 'critical' ? 'font-medium text-red-700' : 'text-amber-700'}`}>
-                    {i.message}
-                  </div>
-                ))}
+              <div className="hidden flex-wrap items-center gap-x-6 gap-y-2 sm:flex">{notes}</div>
               {!frozen && (
                 <button
                   type="button"

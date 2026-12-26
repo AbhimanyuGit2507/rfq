@@ -66,7 +66,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
                 ? 'VERSION_CONFLICT'
                 : status === 429
                   ? 'RATE_LIMITED'
-                  : 'VALIDATION_FAILED';
+                  : status >= 500
+                    ? 'INTERNAL'
+                    : 'VALIDATION_FAILED';
       const msg =
         typeof body === 'string'
           ? body
@@ -106,6 +108,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       requestId,
       tenantId: req?.session?.tenantId,
     });
+
+    // Redis is away for a moment. What was sent is asked for again under the same id, so nothing doubles.
+    if (text === 'Command timed out') {
+      res.status(HttpStatus.SERVICE_UNAVAILABLE).json({ error: { code: 'INTERNAL', message: 'This could not be finished. Try again in a minute.', requestId } });
+      return;
+    }
 
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       error: {

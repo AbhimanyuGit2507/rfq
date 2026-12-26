@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -57,6 +58,8 @@ export interface Stack {
   /** Delivers an email without waiting for what becomes of it. */
   deliver(email: Email): Promise<unknown>;
   get<T>(token: abstract new (...args: never[]) => T): T;
+  /** Redis hangs while the work runs, as it does on a machine that ran out of memory. */
+  withoutRedis<T>(work: () => Promise<T>): Promise<T>;
   /** Stops the app and leaves the containers running. */
   stopApp(): Promise<void>;
   close(): Promise<void>;
@@ -267,6 +270,14 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
       throw new Error(`No quote drafted for "${email.subject}"`);
     },
     stopApp,
+    async withoutRedis(work) {
+      execFileSync('docker', ['pause', redis!.getId()]);
+      try {
+        return await work();
+      } finally {
+        execFileSync('docker', ['unpause', redis!.getId()]);
+      }
+    },
     async close() {
       await stopApp();
       await Promise.all(containers.map((c) => c.stop()));

@@ -19,7 +19,22 @@ export function getCsrfToken(): string {
   return csrfTokenStore;
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Changes on their way to the server. */
+const underWay = new Map<string, Promise<unknown>>();
+
+/** A second click while the first is still being saved gets the answer to the first, and is not saved twice. */
+export function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || init.signal || (init.body && typeof init.body !== 'string')) return request<T>(path, init);
+  const key = `${method} ${path} ${init.body ?? ''}`;
+  const same = underWay.get(key) as Promise<T> | undefined;
+  if (same) return same;
+  const sent = request<T>(path, init).finally(() => underWay.delete(key));
+  underWay.set(key, sent);
+  return sent;
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
   const method = (init.method ?? 'GET').toUpperCase();
   const headers = new Headers(init.headers);
   if (!headers.has('Content-Type') && init.body && !(init.body instanceof FormData)) {

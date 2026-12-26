@@ -8,8 +8,12 @@ export class HealthController {
 
   @Public()
   @Get()
-  health() {
-    return this.healthService.check();
+  async health() {
+    try {
+      return await this.healthService.check();
+    } catch {
+      throw new HttpException('The database or Redis does not answer', HttpStatus.SERVICE_UNAVAILABLE);
+    }
   }
 
   /** For the uptime check. Apart from the one above, so that nothing restarts an API that works. */

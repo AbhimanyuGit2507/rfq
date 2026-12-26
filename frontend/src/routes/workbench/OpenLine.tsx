@@ -19,7 +19,7 @@ export interface LineActions {
 }
 
 /** A line nobody has settled yet: what the buyer wrote, the question, and the answers to pick from. */
-export function OpenLine({
+export const OpenLine = React.memo(function OpenLine({
   line,
   issues,
   selected,
@@ -33,7 +33,7 @@ export function OpenLine({
   selected: boolean;
   frozen: boolean;
   canEdit: boolean;
-  onSelect: () => void;
+  onSelect: (lineId: string) => void;
   actions: LineActions;
 }) {
   const ref = useRef<HTMLLIElement>(null);
@@ -48,7 +48,7 @@ export function OpenLine({
   return (
     <li
       ref={ref}
-      onClick={onSelect}
+      onClick={() => onSelect(line.id)}
       className={`rounded-xl bg-white px-4 py-4 ${selected ? 'ring-2 ring-blue-600' : ''}`}
     >
       <div className="flex items-start gap-3">
@@ -128,4 +128,4 @@ export function OpenLine({
       </div>
     </li>
   );
-}
+});

@@ -11,6 +11,16 @@ export const inUsualCurrency = (text: string): string => inCurrency(text, usual)
 /** "$", "CA$" or "€": what stands before an amount in the workspace's currency. */
 export const usualSign = (): string => formatMoney(0).replace(/[\d.,\s]/g, '');
 
+const formats = new Map<string, Intl.NumberFormat>();
+/** Making one takes longer than using it, and a long quote uses thousands. */
+function moneyFormat(currency: string, decimals: number): Intl.NumberFormat {
+  const key = `${currency} ${decimals}`;
+  const made = formats.get(key) ?? new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: decimals });
+  formats.set(key, made);
+  return made;
+}
+const quantities = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 });
+
 /**
  * Safe decimal-string formatting helpers (§24.2).
  * Client NEVER computes or rounds money in arithmetic; formats server-provided strings only.
@@ -20,12 +30,7 @@ export function formatMoney(val: string | number | null | undefined, currency = 
   const str = String(val);
   const num = Number(str);
   if (!Number.isFinite(num)) return str;
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(num);
+  return moneyFormat(currency, 2).format(num);
 }
 
 /** A price per unit, in full: fasteners sell for fractions of a cent, and $0.04 is not $0.0375. */
@@ -33,18 +38,13 @@ export function formatUnitPrice(val: string | null | undefined, currency = usual
   if (val === null || val === undefined || val === '') return '—';
   const num = Number(val);
   if (!Number.isFinite(num)) return val;
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 6,
-  }).format(num);
+  return moneyFormat(currency, 6).format(num);
 }
 
 export function formatQty(val: string | number | null | undefined): string {
   if (val === null || val === undefined || val === '') return '—';
   const n = Number(val);
-  return Number.isFinite(n) ? n.toLocaleString('en-US', { maximumFractionDigits: 6 }) : String(val);
+  return Number.isFinite(n) ? quantities.format(n) : String(val);
 }
 
 export function formatPct(marginDecimal: string | number | null | undefined): string {

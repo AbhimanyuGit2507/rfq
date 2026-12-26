@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import request from 'supertest';
+import { REDIS_ANSWER_MS } from '../src/common/redis-connection.js';
+import { MaintenanceProcessor } from '../src/modules/admin/maintenance.processor.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
 import { type Stack, TENANT, startStack } from './harness.js';
@@ -278,4 +280,32 @@ describe('catalog files nobody planned for', () => {
     expect((await item('CF-20'))?.is_active).toBe(true);
     expect((await item('CF-1'))?.is_active).toBe(false);
   });
+});
+
+describe('Redis does not answer', () => {
+  it('is not said of a worker that only waits for a job planned for later', async () => {
+    const said: string[] = [];
+    const { worker } = s.get<MaintenanceProcessor>(MaintenanceProcessor);
+    worker.on('error', (err) => said.push(err.message));
+    await new Promise((r) => setTimeout(r, REDIS_ANSWER_MS + 6_000));
+    expect(said).toEqual([]);
+  }, 20_000);
+
+  it('says so instead of waiting, and loses nothing', async () => {
+    const upload = `/v1/rfqs/upload/${crypto.randomUUID()}/complete`;
+    const body = { subject: 'Counter request', bodyText: `Please quote\n5 ea ${BOLT}`, files: [] };
+    await s.withoutRedis(async () => {
+      const started = Date.now();
+      const [health, saved, list] = await Promise.all([s.api('get', '/v1/health'), s.api('post', upload, body), s.api('get', '/v1/rfqs')]);
+      expect([health.status, saved.status, list.status]).toEqual([503, 503, 200]);
+      expect(Date.now() - started).toBeLessThan(15_000);
+    });
+    // Pressing the button again finishes it, and does not make a second request.
+    const again = (await s.api('post', upload, body).expect(201)).body;
+    for (let i = 0; i < 50; i++) {
+      if ((await inTenant(TENANT, (tx) => tx.rfq.count({ where: { message_id: again.messageId, stage: 'notify.draft' } }))) > 0) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(await inTenant(TENANT, (tx) => tx.rfq.count({ where: { message_id: again.messageId, stage: 'notify.draft' } }))).toBe(1);
+  }, 60_000);
 });

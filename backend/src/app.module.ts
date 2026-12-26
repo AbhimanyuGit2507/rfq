@@ -4,7 +4,7 @@ import { APP_FILTER, APP_GUARD, DiscoveryModule } from '@nestjs/core';
 import { BullModule } from '@nestjs/bullmq';
 import { getConfig } from './common/config.js';
 import { GlobalExceptionFilter } from './common/errors.js';
-import { redisConnectionFromUrl } from './common/redis-connection.js';
+import { AnsweringQueue, redisConnectionFromUrl } from './common/redis-connection.js';
 import { AdminController } from './modules/admin/admin.controller.js';
 import { ExportsProcessor } from './modules/admin/exports.processor.js';
 import { MaintenanceProcessor } from './modules/admin/maintenance.processor.js';
@@ -120,6 +120,8 @@ const workerProviders =
         MaintenanceProcessor,
         PipelineFailureService,
       ];
+
+BullModule.queueClass = AnsweringQueue;
 
 @Module({
   imports: [

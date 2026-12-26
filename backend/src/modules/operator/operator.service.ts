@@ -240,10 +240,11 @@ export class OperatorService {
       this.reader.health().then((h) => h.ok),
       Promise.all(
         this.queues.map(async (q) => {
-          const n = await q.getJobCounts('waiting', 'active', 'delayed', 'failed');
-          return { name: q.name, waiting: n.waiting ?? 0, active: n.active ?? 0, delayed: n.delayed ?? 0, failed: n.failed ?? 0 };
+          // “prioritized” are those that wait for their turn, which is nearly all.
+          const n = await q.getJobCounts('waiting', 'prioritized', 'active', 'delayed', 'failed');
+          return { name: q.name, waiting: (n.waiting ?? 0) + (n.prioritized ?? 0), active: n.active ?? 0, delayed: n.delayed ?? 0, failed: n.failed ?? 0 };
         }),
-      ),
+      ).catch(() => []),
       eachOf(tenants, (t) =>
         this.tenancy.withTenant(
           t.id,

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../api/client';
 import { Modal, Problem } from '../../components/Modal';
 import { formatUnitPrice, usualSign } from '../../lib/format';
+import { typedNumber } from '../../lib/typed-number';
 import type { QuoteLine, QuoteVersion } from './types';
 
 interface CatalogHit {
@@ -237,7 +238,7 @@ export function OwnPriceDialog({
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          onSave({ text: text.trim(), qty: qty.replaceAll(',', ''), uom: uom.trim(), unitPrice: unitPrice.replaceAll(',', '') });
+          onSave({ text: text.trim(), qty: typedNumber(qty) ?? qty, uom: uom.trim(), unitPrice: typedNumber(unitPrice) ?? unitPrice });
         }}
       >
         {!line && (

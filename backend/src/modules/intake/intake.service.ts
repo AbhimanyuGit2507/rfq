@@ -12,6 +12,7 @@ import { BUYER_REPLIED, FollowupsService } from '../followups/followups.service.
 import { htmlToText } from './html-text.js';
 import { OperatorAlarms } from '../operator/alarms.service.js';
 import { PlatformService } from '../platform/platform.service.js';
+import { RedisService } from '../redis/redis.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { assertUploadKey } from '../storage/tenant-keys.js';
 import { assertCustomer } from '../tenancy/belongs.js';
@@ -86,6 +87,7 @@ export class IntakeService {
     private readonly storage: StorageService,
     private readonly followups: FollowupsService,
     private readonly alarms: OperatorAlarms,
+    private readonly redis: RedisService,
     @InjectQueue(QUEUES.INTAKE) private readonly intakeQueue: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) private readonly understandQueue: Queue,
   ) {}
@@ -132,7 +134,7 @@ export class IntakeService {
         rawKey,
         requestId: params.requestId,
       },
-      { ...DEFAULT_JOB_OPTS, jobId },
+      { ...DEFAULT_JOB_OPTS, jobId, priority: await this.arrivalTurn(route.tenant_id) },
     );
 
     return { status: 'accepted', tenantId: route.tenant_id, rawKey };
@@ -301,6 +303,15 @@ export class IntakeService {
     });
 
     return { messageId: msgId, rfqIds: [] };
+  }
+
+  /** How many emails this distributor got within the minute: a pile of theirs lets a single one of somebody else go first. */
+  private async arrivalTurn(tenantId: string): Promise<number> {
+    const key = `intake:turn:${tenantId}:${Math.floor(Date.now() / 60_000)}`;
+    const redis = this.redis.getClient();
+    const turn = await redis.incr(key);
+    if (turn === 1) await redis.expire(key, 120);
+    return turn;
   }
 
   /**
