@@ -191,6 +191,16 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       });
     }
 
+    if (WHOLE_UNITS.has(line.uom.toUpperCase()) && !dec(line.qty).isInteger()) {
+      out.push({
+        code: 'QTY_ANOMALY',
+        severity: 'warning',
+        lineId: line.lineId,
+        lineNo: line.lineNo,
+        message: `${dec(line.qty).toFixed()} ${line.uom} is not a whole number`,
+      });
+    }
+
     const chosen = line.catalogItemId !== null || line.priceSource === 'VENDOR_QUOTE';
     if (chosen && dec(line.unitPrice).lte(0) && !ctx.priceExceptions.some((e) => e.code === 'NO_PRICE')) {
       out.push({
@@ -355,6 +365,9 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
 
   return out;
 }
+
+/** Nobody sells part of one of these. Half a hundred, a dozen and a half and 2.5 feet are fine. */
+const WHOLE_UNITS: ReadonlySet<string> = new Set(['EA', 'BX', 'CS', 'CT', 'PK', 'BG', 'RL', 'PR']);
 
 /** Problems that stop a quote until someone fixes them. A manager cannot approve past these. */
 export const BLOCKING_CODES: ReadonlySet<string> = new Set([

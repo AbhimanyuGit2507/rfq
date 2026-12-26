@@ -53,6 +53,12 @@ TOTAL_ROW_RE = re.compile(
     r"^\s*(grand\s+)?totals?(\s+(bid|extended|price|amount|cost|value|qty|quantity|weight|due|usd))*[\s:=$\d.,-]*$",
     re.IGNORECASE,
 )
+# What stands under the total of any price list.
+CLOSING_ROW_RE = re.compile(
+    r"^\s*((sub|grand)?\s*-?\s*totals?|(sales\s+|state\s+|local\s+)?tax|vat|gst|hst|pst|freight|shipping|delivery|discount|deposit|balance|amount|surcharge|fuel)\b",
+    re.IGNORECASE,
+)
+NOTHING_FOUND = "There are no items in this file"
 
 
 def _normalise_cell(val: Any) -> str:
@@ -83,6 +89,11 @@ def _is_numeric_like(s: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def _looks_like_an_item(row: list[str]) -> bool:
+    filled = [c.strip() for c in row if c.strip()]
+    return len(filled) >= 2 and any(_is_numeric_like(c) for c in filled) and not CLOSING_ROW_RE.match(filled[0])
 
 
 def _score_header_row(rows: list[list[str]], idx: int) -> float:
@@ -161,14 +172,18 @@ def _extract_table_from_rows(
         row = norm_rows[r_idx]
         if not any(c.strip() for c in row):
             consecutive_empty += 1
-            if consecutive_empty >= 5:
-                break
+            continue
+        # A list with a wide gap goes on below it. A remark that stands on its own there is not part of it.
+        if consecutive_empty >= 5 and not _looks_like_an_item(row):
             continue
         consecutive_empty = 0
         first_non_empty = next((c for c in row if c.strip()), "")
         if SUBTOTAL_ROW_RE.match(first_non_empty):
             continue
         if TOTAL_ROW_RE.match(first_non_empty):
+            more = next((i for i in range(r_idx + 1, len(norm_rows)) if _looks_like_an_item(norm_rows[i])), None)
+            if more is not None:
+                warnings.append(f"There is more under the total in “{sheet_name}”, from row {more + 1} on, that was not read")
             break
         data_rows.append(row)
         row_refs.append(
@@ -256,7 +271,7 @@ def parse_xlsx(attachment_id: str, data: bytes) -> dict[str, Any]:
         "tables": tables,
         "textBlocks": [],
         "scanPages": [],
-        "warnings": warnings,
+        "warnings": warnings if tables else [*warnings, NOTHING_FOUND],
     }
 
 
@@ -285,7 +300,7 @@ def parse_xls(attachment_id: str, data: bytes) -> dict[str, Any]:
         "tables": tables,
         "textBlocks": [],
         "scanPages": [],
-        "warnings": warnings,
+        "warnings": warnings if tables else [*warnings, NOTHING_FOUND],
     }
 
 
@@ -315,6 +330,6 @@ def parse_csv(attachment_id: str, data: bytes) -> dict[str, Any]:
         "tables": [tbl] if tbl else [],
         "textBlocks": [],
         "scanPages": [],
-        "warnings": warnings,
+        "warnings": warnings if tbl else [*warnings, NOTHING_FOUND],
     }
 

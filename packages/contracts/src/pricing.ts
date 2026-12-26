@@ -169,7 +169,7 @@ export type RuleException = z.infer<typeof RuleExceptionSchema>;
 export const FreightSchema = z.object({
   mode: z.enum(['flat', 'pct']),
   value: DecimalStringSchema,
-  label: z.string().default('Freight'),
+  label: z.string().max(100).default('Freight'),
 });
 export type FreightConfig = z.infer<typeof FreightSchema>;
 

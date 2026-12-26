@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
-import { hasPermission } from '@cd/contracts';
+import { FreightSchema, NonNegativeDecimalSchema, hasPermission } from '@cd/contracts';
 import { z } from 'zod';
 import { getRegionPack } from '@cd/vertical-packs';
 import { AppError } from '../../common/errors.js';
@@ -34,11 +34,11 @@ const BrandingSchema = z.object({
 });
 
 const PatchSettingsSchema = z.object({
-  verticalPack: z.string().optional(),
+  verticalPack: z.enum(['fasteners', 'pvf', 'electrical']).optional(),
   regionPack: z.enum(['us', 'ca', 'uk']).optional(),
   branding: BrandingSchema.optional(),
   quoteValidityDays: z.number().int().min(1).max(365).optional(),
-  defaultFreight: z.record(z.string(), z.unknown()).nullable().optional(),
+  defaultFreight: FreightSchema.extend({ value: NonNegativeDecimalSchema }).nullable().optional(),
   repViewAll: z.boolean().optional(),
   requireShipTo: z.boolean().optional(),
   requireDueDate: z.boolean().optional(),
@@ -206,6 +206,10 @@ export class SettingsController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(CreateMailboxSchema)) body: z.infer<typeof CreateMailboxSchema>,
   ) {
+    const address = body.displayAddress.toLowerCase();
+    if (await this.tenancy.withTenant(session.tenantId, (tx) => tx.mailbox.findFirst({ where: { display_address: address } }))) {
+      throw new AppError('VERSION_CONFLICT', `${address} is already in the list`, HttpStatus.CONFLICT);
+    }
     const tenantRows = await this.platform.listActiveTenants();
     const t = tenantRows.find((r) => r.id === session.tenantId);
     const intakeAddress = newIntakeAddress(t?.slug ?? session.tenantId.slice(0, 8));
@@ -217,7 +221,7 @@ export class SettingsController {
           id: mailboxId,
           tenant_id: session.tenantId,
           kind: 'redirect',
-          display_address: body.displayAddress.toLowerCase(),
+          display_address: address,
           intake_address: intakeAddress,
           status: 'active',
         },

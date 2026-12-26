@@ -7,8 +7,17 @@ export const DecimalStringSchema = z
   .regex(DECIMAL_REGEX, 'Must be a valid decimal string matching ^-?\\d+(\\.\\d+)?$');
 
 /** Digits only, so nothing under zero gets through. */
-export const NonNegativeDecimalSchema = z.string().regex(/^\d+(\.\d+)?$/, 'Must be zero or more');
-export const PositiveDecimalSchema = NonNegativeDecimalSchema.refine((v) => Number(v) > 0, 'Must be more than zero');
+export const NonNegativeDecimalSchema = z.string().regex(/^\d+(\.\d+)?$/, 'must be zero or more');
+export const PositiveDecimalSchema = NonNegativeDecimalSchema.refine((v) => Number(v) > 0, 'must be more than zero');
+
+/** A number typed for a quote, as exact as it is stored. More decimals would change it without a word. */
+const typed = (decimals: number) =>
+  PositiveDecimalSchema.refine((v) => (v.split('.')[1] ?? '').replace(/0+$/, '').length <= decimals, `${decimals} decimals at most`).refine(
+    (v) => Number(v) < 1_000_000_000,
+    'must be less than 1,000,000,000',
+  );
+export const QuantitySchema = typed(4);
+export const PriceSchema = typed(6);
 
 export type DecimalString = z.infer<typeof DecimalStringSchema>;
 

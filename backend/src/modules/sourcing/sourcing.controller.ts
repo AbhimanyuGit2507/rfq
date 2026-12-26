@@ -53,6 +53,9 @@ export class SourcingController {
     @Body(new ZodValidationPipe(CreateVendorSchema)) body: z.infer<typeof CreateVendorSchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      if (await tx.vendor.findFirst({ where: { erp_vendor_id: body.erpVendorId } })) {
+        throw new AppError('VERSION_CONFLICT', `There is already a supplier with number ${body.erpVendorId}`, HttpStatus.CONFLICT);
+      }
       return tx.vendor.create({
         data: {
           tenant_id: session.tenantId,

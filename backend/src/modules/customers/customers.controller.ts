@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
-import { PaginationQuerySchema } from '@cd/contracts';
+import { NonNegativeDecimalSchema, PaginationQuerySchema } from '@cd/contracts';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -23,7 +23,7 @@ const CreateCustomerSchema = z.object({
   emailDomains: z.array(z.string()).default([]),
   priceLevel: z.string().nullable().optional(),
   terms: z.string().nullable().optional(),
-  creditLimit: z.string().nullable().optional(),
+  creditLimit: NonNegativeDecimalSchema.nullable().optional(),
 });
 
 /** "Theirs.com", or the address of somebody there. */
@@ -99,6 +99,9 @@ export class CustomersController {
     @Body(new ZodValidationPipe(CreateCustomerSchema)) body: z.infer<typeof CreateCustomerSchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      if (await tx.customer.findFirst({ where: { erp_customer_id: body.erpCustomerId } })) {
+        throw new AppError('VERSION_CONFLICT', `There is already a customer with number ${body.erpCustomerId}`, HttpStatus.CONFLICT);
+      }
       return tx.customer.create({
         data: {
           tenant_id: session.tenantId,

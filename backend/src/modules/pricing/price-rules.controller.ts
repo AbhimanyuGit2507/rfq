@@ -11,6 +11,7 @@ import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { assertCustomer, assertItem } from '../tenancy/belongs.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
 const TestRuleSchema = z.object({
@@ -25,7 +26,7 @@ const TestRuleSchema = z.object({
 
 const { ruleType, rulePayload } = PriceRuleCreateSchema.shape;
 // Without the default a create has: leaving the priority out must not change it.
-const PatchRuleSchema = z.object({ ruleType, rulePayload }).partial().extend({ priority: z.number().int().min(0).optional() });
+const PatchRuleSchema = z.object({ ruleType, rulePayload }).partial().extend({ priority: z.number().int().min(0).max(10000).optional() });
 
 @Controller('v1/price-rules')
 export class PriceRulesController {
@@ -75,6 +76,8 @@ export class PriceRulesController {
     }
 
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      await assertCustomer(tx, body.customerId);
+      await assertItem(tx, body.catalogItemId);
       const created = await tx.customerPriceRule.create({
         data: {
           tenant_id: session.tenantId,

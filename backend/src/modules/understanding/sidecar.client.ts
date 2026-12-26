@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ParsedDocument, ParsedDocumentSchema } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
+import { storableValue } from '../../common/storable.js';
 import { FinalError } from './final-error.js';
 
 @Injectable()
@@ -48,7 +49,8 @@ export class SidecarClient {
       throw new FinalError(`The attachment “${params.filename}” is damaged, protected or too large to read.`);
     }
     if (!res.ok) throw new Error(`Sidecar /v1/parse failed: HTTP ${res.status}`);
-    return ParsedDocumentSchema.parse(await res.json());
+    // Files hold characters that cannot be stored more often than emails do.
+    return ParsedDocumentSchema.parse(JSON.parse(await res.text(), storableValue));
   }
 
   async renderPages(params: { url: string; pages: number[]; dpi?: number; uploadUrls?: Record<string, string> }) {

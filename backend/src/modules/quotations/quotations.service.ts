@@ -29,6 +29,7 @@ import { approvalSettled, tellApprovers, tellSubmitter } from '../notifications/
 import { MatchingService } from '../matching/matching.service.js';
 import { QuotePricingService, RecomputeLineInput } from '../pricing/quote-pricing.service.js';
 import { StorageService } from '../storage/storage.service.js';
+import { assertCustomer } from '../tenancy/belongs.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { inTurn } from '../understanding/turns.js';
@@ -731,6 +732,7 @@ export class QuotationsService {
         params.patch.customerId !== undefined ? params.patch.customerId : quotation.customer_id;
 
       if (params.patch.customerId !== undefined) {
+        await assertCustomer(tx, nextCustomerId);
         await tx.quotation.update({
           where: { id: quotation.id },
           data: { customer_id: nextCustomerId, status: version.status === 'draft' ? 'in_review' : version.status },
@@ -1149,6 +1151,9 @@ export class QuotationsService {
         params.quotationId,
         params.rowVersion,
       );
+      if (!version.lines.some((l) => !l.is_freight)) {
+        throw new AppError('VALIDATION_FAILED', 'There is nothing on this quote yet. Add a line first.', HttpStatus.BAD_REQUEST);
+      }
       // Checked again here: a price rule, a cost or a credit hold may have changed since the last edit.
       await this.recomputeVersionInTx(tx, { tenantId: params.tenantId, quotation, version, incrementRowVersion: true });
       const checked = await tx.quoteVersion.findUniqueOrThrow({ where: { id: version.id }, include: { exceptions: true } });
@@ -1395,7 +1400,11 @@ export class QuotationsService {
       });
       await tx.quoteLine.createMany({ data: v.lines.map((line) => copyLine(line, newVerId)) });
       await this.recheckInTx(tx, tenantId, newVerId);
-      await tx.quotation.update({ where: { id: q.id }, data: { current_version: nextVer, status: 'draft' } });
+      await tx.quotation.update({
+        where: { id: q.id },
+        // A lost quote that is quoted anew is open again. A won one stays won while the order is changed.
+        data: { current_version: nextVer, status: 'draft', ...(q.outcome === 'lost' ? { outcome: null, outcome_reason: null } : {}) },
+      });
       await this.audit.log(tx, {
         tenantId,
         actorType: 'user',
