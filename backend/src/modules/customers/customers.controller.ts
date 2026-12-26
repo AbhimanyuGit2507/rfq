@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { PaginationQuerySchema } from '@cd/contracts';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
@@ -8,7 +8,7 @@ import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { giveCustomer, namesOf } from '../workspace/ownership.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { normEmail } from '../catalog/normalise.js';
 
 const AddContactSchema = z.object({
@@ -26,7 +26,21 @@ const CreateCustomerSchema = z.object({
   creditLimit: z.string().nullable().optional(),
 });
 
-const PatchCustomerSchema = z.object({ ownerUserId: z.string().uuid().nullable() });
+/** "Theirs.com", or the address of somebody there. */
+const DomainSchema = z
+  .string()
+  .transform((v) => v.trim().toLowerCase().replace(/^.*@/, ''))
+  .refine((v) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v), 'Write an email domain, such as theircompany.com');
+
+const PatchCustomerSchema = z.object({
+  ownerUserId: z.string().uuid().nullable().optional(),
+  name: z.string().trim().min(1, 'Fill in the name').max(200).optional(),
+  terms: z.string().trim().max(100).nullable().optional(),
+  emailDomains: z.array(DomainSchema).max(50).optional(),
+});
+
+/** Names and terms are read from the ERP again every hour, so a change here would not last. */
+const keptByErp = async (tx: TenantTx) => (await tx.erpConnection.count({ where: { provider: { not: 'CSV' }, status: { not: 'disconnected' } } })) > 0;
 
 @Controller('v1/customers')
 export class CustomersController {
@@ -99,7 +113,7 @@ export class CustomersController {
     });
   }
 
-  /** Whose customer it is. New requests from them go to that person. */
+  /** Whose customer it is, and what is known about them. New requests from them go to that person. */
   @Patch(':id')
   @RequirePermission('rules:manage')
   async patch(
@@ -108,7 +122,21 @@ export class CustomersController {
     @Body(new ZodValidationPipe(PatchCustomerSchema)) body: z.infer<typeof PatchCustomerSchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      await giveCustomer(tx, this.audit, session, id, body.ownerUserId);
+      const { ownerUserId, name, terms, emailDomains } = body;
+      if (ownerUserId !== undefined) await giveCustomer(tx, this.audit, session, id, ownerUserId);
+      if ((name !== undefined || terms !== undefined) && (await keptByErp(tx))) {
+        throw new AppError('VALIDATION_FAILED', 'The name and the terms come from your ERP. Change them there.', HttpStatus.BAD_REQUEST);
+      }
+      const data = {
+        ...(name !== undefined ? { name } : {}),
+        ...(terms !== undefined ? { terms: terms || null } : {}),
+        ...(emailDomains !== undefined ? { email_domains: [...new Set(emailDomains)] } : {}),
+      };
+      if (Object.keys(data).length > 0) {
+        const { count } = await tx.customer.updateMany({ where: { id }, data: { ...data, updated_at: new Date() } });
+        if (!count) throw new AppError('NOT_FOUND', 'Customer not found', HttpStatus.NOT_FOUND);
+        await this.audit.log(tx, { tenantId: session.tenantId, actorType: 'user', actorId: session.userId, action: 'customer.edited', entity: 'customer', entityId: id, after: data });
+      }
       return { ok: true };
     });
   }
@@ -147,7 +175,7 @@ export class CustomersController {
         take: 20,
       });
       const owner = customer.owner_user_id;
-      return { customer: { ...customer, owner_name: owner ? ((await namesOf(tx, [owner])).get(owner) ?? null) : null }, rules, history, quotes, orders };
+      return { keptByErp: await keptByErp(tx), customer: { ...customer, owner_name: owner ? ((await namesOf(tx, [owner])).get(owner) ?? null) : null }, rules, history, quotes, orders };
     });
   }
 
@@ -170,5 +198,14 @@ export class CustomersController {
       });
     });
   }
-}
 
+  @Delete(':id/contacts/:contactId')
+  @RequirePermission('quote:edit')
+  async removeContact(@CurrentSession() session: AuthenticatedSession, @Param('id') customerId: string, @Param('contactId') contactId: string) {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const { count } = await tx.customerContact.deleteMany({ where: { id: contactId, customer_id: customerId } });
+      if (!count) throw new AppError('NOT_FOUND', 'That person was not found', HttpStatus.NOT_FOUND);
+      return { ok: true };
+    });
+  }
+}

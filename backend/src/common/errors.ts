@@ -72,6 +72,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    // An id that is not one, as in a link that was cut off: there is nothing under it.
+    const text = exception instanceof Error ? exception.message : '';
+    if (/Error creating UUID|invalid input syntax for type uuid/.test(text)) {
+      res.status(HttpStatus.NOT_FOUND).json({ error: { code: 'NOT_FOUND', message: 'Not found', requestId } });
+      return;
+    }
+
     logJson('error', 'Unhandled exception', {
       requestId,
       err: exception instanceof Error ? exception.message : String(exception),

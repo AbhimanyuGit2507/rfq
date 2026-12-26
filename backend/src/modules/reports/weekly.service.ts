@@ -20,7 +20,7 @@ function localTime(now: Date, timeZone: string) {
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const dollars = (v: string) => Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const inMoney = (currency: string) => (v: string) => Number(v).toLocaleString('en-US', { style: 'currency', currency });
 
 interface Exceptions {
   open: number;
@@ -78,6 +78,7 @@ export class WeeklyService {
         before: await this.results.between(tx, new Date(lastWeek.getTime() - WEEK_MS), lastWeek),
         waiting: await tx.quotation.count({ where: { status: { in: ['draft', 'in_review', 'awaiting_approval'] } } }),
         followups: await tx.followup.count({ where: { status: 'drafted' } }),
+        currency: settings.currency,
         exceptions: await exceptions(tx, settings.erp_records, lastWeek),
       };
     });
@@ -87,22 +88,23 @@ export class WeeklyService {
     for (const p of found.people) await this.mail.send(p.email, 'Your week in Counterdesk', this.body(p, found));
   }
 
-  private body(to: { id: string; name: string }, r: { week: Results; before: Results; waiting: number; followups: number; exceptions: Exceptions | null }) {
+  private body(to: { id: string; name: string }, r: { currency: string; week: Results; before: Results; waiting: number; followups: number; exceptions: Exceptions | null }) {
     const { week, before, exceptions: ex } = r;
+    const money = inMoney(r.currency);
     const mine = ex?.assigned.get(to.id) ?? 0;
     return systemMail({
       title: 'Your week in Counterdesk',
       lines: [
         `Hello ${to.name}, here are the last seven days.`,
         `${count(week.rfqCount, 'request', 'requests')} came in (${before.rfqCount} the week before)`,
-        `${count(week.approvedOrSentCount, 'quote', 'quotes')} approved or sent, worth ${dollars(week.totalSentValue)} (${dollars(before.totalSentValue)} the week before)`,
+        `${count(week.approvedOrSentCount, 'quote', 'quotes')} approved or sent, worth ${money(week.totalSentValue)} (${money(before.totalSentValue)} the week before)`,
         `${count(week.wonCount, 'quote', 'quotes')} won`,
         ...(week.medianTimeToDraftMins > 0 ? [`A draft was usually ready in ${week.medianTimeToDraftMins} minutes`] : []),
         `Waiting now: ${count(r.waiting, 'quote', 'quotes')} to finish, ${count(r.followups, 'follow-up', 'follow-ups')} to send.`,
         ...(ex && ex.open + ex.resolved > 0
           ? [
               `${count(ex.open, 'open exception', 'open exceptions')} in your ERP records, ${ex.fresh} of them new${ex.resolved > 0 ? `, and ${ex.resolved} resolved` : ''}:`,
-              ...ex.reports.map((x) => `${MONEY_WORDS[x.kind].name}: ${x.n.toLocaleString('en-US')}, ${dollars(String(x.amount))}`),
+              ...ex.reports.map((x) => `${MONEY_WORDS[x.kind].name}: ${x.n.toLocaleString('en-US')}, ${money(String(x.amount))}`),
               ...(mine > 0 ? [`${mine} ${mine === 1 ? 'is' : 'are'} assigned to you.`] : []),
             ]
           : []),

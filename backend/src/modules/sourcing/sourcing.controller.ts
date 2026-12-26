@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpStatus, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { page, pageLimit } from '../../common/page-limit.js';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -82,19 +83,26 @@ export class SourcingController {
   }
 
   @Get('vendor-requests')
-  async listRequests(@CurrentSession() session: AuthenticatedSession) {
+  async listRequests(@CurrentSession() session: AuthenticatedSession, @Query('limit') limitRaw?: string) {
+    const limit = pageLimit(limitRaw, 50);
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const visible = await visiblePage(tx, session, 'vendor_request', { limit: 100 });
-      const items = await tx.vendorRequest.findMany({
+      const visible = await visiblePage(tx, session, 'vendor_request', { limit: limit + 1 });
+      const rows = await tx.vendorRequest.findMany({
         ...(visible ? { where: { id: { in: visible } } } : {}),
         include: {
           lines: true,
           quotes: { include: { lines: true } },
         },
         orderBy: { created_at: 'desc' },
-        take: 100,
+        take: limit + 1,
       });
-      return { items };
+      const { items, hasMore } = page(rows, limit);
+      const quotes = await tx.quotation.findMany({ where: { id: { in: items.map((r) => r.quotation_id) } }, select: { id: true, quote_number: true, rfq_id: true } });
+      const quoteOf = new Map(quotes.map((q) => [q.id, q]));
+      return {
+        items: items.map((r) => ({ ...r, quoteNumber: quoteOf.get(r.quotation_id)?.quote_number ?? null, rfqId: quoteOf.get(r.quotation_id)?.rfq_id ?? null })),
+        hasMore,
+      };
     });
   }
 

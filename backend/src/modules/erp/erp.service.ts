@@ -27,11 +27,13 @@ import {
   LiveCommercialSnapshot,
   PriceRulePage,
   RulePayloadByType,
+  type DraftErpDocument,
 } from '@cd/contracts';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { getConfig } from '../../common/config.js';
 import { decryptAesGcm, encryptAesGcm, sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
+import { quoteWritten } from '../orders/acceptance.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
@@ -808,6 +810,13 @@ export class ErpService {
               { orderId: order.id },
             );
           }
+          if (v.version > 1 && (await quoteWritten(tx, params.tenantId, q.id, v.version - 1))) {
+            throw new AppError(
+              'INVALID_TRANSITION',
+              'A sales order was already written or exported from an earlier version of this quote. Change that one in your ERP.',
+              HttpStatus.CONFLICT,
+            );
+          }
         }
 
         const hdr = (v.header ?? {}) as Record<string, string | null>;
@@ -859,8 +868,10 @@ export class ErpService {
         const existing = await tx.erpWritebackLog.findUnique({
           where: { tenant_id_idempotency_key: { tenant_id: tenantId, idempotency_key: source.idempotencyKey } },
         });
-        if (existing?.status === 'SUCCESS') return { source, log: existing };
-        const payload = source.doc as unknown as object;
+        if (existing?.status === 'SUCCESS') return { source, log: existing, unsure: null };
+        // What an earlier attempt may have written. Kept until it is known whether it arrived.
+        const unsure = existing?.status === 'NEEDS_REVIEW' ? (existing.request_payload as unknown as DraftErpDocument) : null;
+        const payload = (unsure ?? source.doc) as unknown as object;
         const log = existing
           ? await tx.erpWritebackLog.update({
               where: { id: existing.id },
@@ -884,7 +895,7 @@ export class ErpService {
                 approved_by: userId,
               },
             });
-        return { source, log };
+        return { source, log, unsure };
       });
       if (prep.log.status === 'SUCCESS') return prep.log;
       const { doc, problems, idempotencyKey, quotationId } = prep.source;
@@ -893,7 +904,7 @@ export class ErpService {
         this.tenancy.withTenant(tenantId, (tx) =>
           tx.erpWritebackLog.update({ where: { id: prep.log.id }, data: { ...data, updated_at: new Date() } }),
         );
-      const succeed = async (ref: { erpExternalId: string; erpReference: string }, action: string, raw: unknown) => {
+      const succeed = async (ref: { erpExternalId: string; erpReference: string }, action: string, raw: unknown, differences: string[] = []) => {
         const log = await this.tenancy.withTenant(tenantId, async (tx) => {
           const updated = await tx.erpWritebackLog.update({
             where: { id: prep.log.id },
@@ -913,12 +924,12 @@ export class ErpService {
             action,
             entity: 'erp_writeback_log',
             entityId: updated.id,
-            after: { erpExternalId: ref.erpExternalId, erpReference: ref.erpReference },
+            after: { erpExternalId: ref.erpExternalId, erpReference: ref.erpReference, ...(differences.length > 0 ? { differences } : {}) },
           });
           return updated;
         });
         this.events.emitToTenant(tenantId, 'erp.writeback', { id: quotationId });
-        return log;
+        return { ...log, differences };
       };
       /** The number of a document an earlier attempt left in the ERP without completing it. */
       let draft: string | null = null;
@@ -945,7 +956,10 @@ export class ErpService {
       let dry;
       try {
         const found = await find();
-        if (found && !found.unfinished) return await succeed(found, 'erp.writeback.recovered', { recovered: true, ...found });
+        if (found && !found.unfinished) {
+          const changed = prep.unsure && !sameDocument(prep.unsure, doc) ? ['It was already in the ERP from an earlier attempt, as it was before it was changed here. Correct it in the ERP'] : [];
+          return await succeed(found, 'erp.writeback.recovered', { recovered: true, ...found }, changed);
+        }
         draft = found?.erpReference ?? null;
         if (problems.length === 0) dry = await this.tracked(tenantId, conn, () => connector.dryRun(ctx, doc));
       } catch (err) {
@@ -953,6 +967,9 @@ export class ErpService {
       }
       if (problems.length > 0) throw await reject(problems);
       if (dry && !dry.ok) throw await reject(dry.errors);
+
+      // The earlier attempt did not arrive, so what is sent from here on is the document as it is now.
+      if (prep.unsure) await save({ request_payload: doc as unknown as object });
 
       const startedAt = Date.now();
       let lastError: unknown = null;
@@ -964,7 +981,7 @@ export class ErpService {
         }
         try {
           const res = await this.tracked(tenantId, conn, () => connector.write(ctx, doc, idempotencyKey));
-          return await succeed(res, 'erp.writeback.success', res.rawResponse ?? res);
+          return await succeed(res, 'erp.writeback.success', res.rawResponse ?? res, res.differences);
         } catch (err) {
           lastError = err;
           const known = err instanceof ErpConnectorError;
@@ -1062,6 +1079,19 @@ export class ErpService {
       csv: res.exportCsv ?? '',
     };
   }
+}
+
+/** The same sale, whatever day it is written on. */
+function sameDocument(a: DraftErpDocument, b: DraftErpDocument): boolean {
+  const of = (d: DraftErpDocument) =>
+    JSON.stringify([
+      d.erpCustomerId,
+      d.buyerPo ?? null,
+      d.shipToRef ?? null,
+      d.freight ? [d.freight.erpItemId, Number(d.freight.amount)] : null,
+      d.lines.map((l) => [l.erpItemId, Number(l.qty), l.uom, Number(l.unitPrice), l.description ?? null]),
+    ]);
+  return of(a) === of(b);
 }
 
 /** Which books a set of credentials opens. A new key for the same ones is not a new connection. */

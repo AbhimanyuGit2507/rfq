@@ -12,3 +12,7 @@ export const PositiveDecimalSchema = NonNegativeDecimalSchema.refine((v) => Numb
 
 export type DecimalString = z.infer<typeof DecimalStringSchema>;
 
+/** Texts are written with the dollar sign of the first market. Elsewhere it is this one. */
+export const currencySign = (currency: string | null | undefined): string => (currency === 'GBP' ? '£' : '$');
+export const inCurrency = (text: string, currency: string | null | undefined): string =>
+  currencySign(currency) === '$' ? text : text.replace(/\$(?=\d)/g, currencySign(currency));

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import { hasPermission } from '@cd/contracts';
 import { z } from 'zod';
+import { getRegionPack } from '@cd/vertical-packs';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -51,6 +52,7 @@ const share = (label: string) =>
 const THRESHOLD_VALUES: Record<string, z.ZodType<string>> = {
   'confidence.green': share('Confidence'),
   'margin.floor': share('The lowest margin'),
+  'approval.no_cost': z.enum(['true', 'false']),
   'approval.total': z.string().regex(/^\d{1,9}(\.\d{1,2})?$/, 'Has to be an amount, or 0 for no limit'),
   'qty.anomaly.multiplier': z.string().regex(/^[1-9]\d*(\.\d+)?$/, 'Has to be a number of at least 1'),
   'cost.stale.days': z.string().regex(/^\d+$/, 'Has to be a whole number of days'),
@@ -118,7 +120,7 @@ export class SettingsController {
         where: { tenant_id: session.tenantId },
         data: {
           ...(body.verticalPack !== undefined ? { vertical_pack: body.verticalPack } : {}),
-          ...(body.regionPack !== undefined ? { region_pack: body.regionPack } : {}),
+          ...(body.regionPack !== undefined ? { region_pack: body.regionPack, currency: getRegionPack(body.regionPack).currency } : {}),
           ...(body.branding !== undefined ? { branding: body.branding as object } : {}),
           ...(body.quoteValidityDays !== undefined ? { quote_validity_days: body.quoteValidityDays } : {}),
           ...(body.defaultFreight !== undefined ? { default_freight: body.defaultFreight as object } : {}),

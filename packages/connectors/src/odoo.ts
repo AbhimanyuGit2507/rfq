@@ -16,6 +16,7 @@ import {
 import { applyPercent, trimZeros } from './exact-decimal.js';
 import { FREE_MAIL } from './free-mail.js';
 import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
+import { compareSaved } from './compare-saved.js';
 import { few, OdooClient, OdooDomain, OdooOptions } from './odoo-client.js';
 import { readOdooDocuments } from './odoo-documents.js';
 import { idempotencyGuid } from './reference.js';
@@ -394,9 +395,9 @@ export class OdooConnector implements ErpConnector {
    */
   async write(ctx: ConnCtx, doc: DraftErpDocument, idempotencyKey: string): Promise<ErpWriteResult> {
     const odoo = this.client(ctx);
-    const done = (o: Order): ErpWriteResult => ({ erpExternalId: String(o.id), erpReference: o.name, mode: 'erp' });
+    const done = async (o: Order): Promise<ErpWriteResult> => ({ erpExternalId: String(o.id), erpReference: o.name, mode: 'erp', differences: await this.differences(odoo, o.id, doc) });
     let draft = await this.findOrder(odoo, doc.reference, idempotencyKey);
-    if (draft && (isConfirmed(draft) || (draft.state === 'cancel' && draft.order_line.length > 0))) return done(draft);
+    if (draft && (isConfirmed(draft) || (draft.state === 'cancel' && draft.order_line.length > 0))) return await done(draft);
     const id = draft?.id ?? (await this.makeOrder(odoo, doc, idempotencyKey));
     if (draft?.order_line.length === 0) draft = undefined;
     try {
@@ -408,9 +409,31 @@ export class OdooConnector implements ErpConnector {
       [draft] = await odoo.search<Order>('sale.order', [['id', '=', id]], ['name', 'state', 'order_line']);
       if (!draft) throw new ErpConnectorError('RETRYABLE', 'ODOO_BAD_REPLY', 'Odoo did not return the saved order');
       if (doc.docType === 'SALES_ORDER') await odoo.call('sale.order', 'action_confirm', [[id]], {}, true);
-      return done(draft);
+      return await done(draft);
     } catch (err) {
       throw unfinished(err, `Odoo saved this as draft ${draft?.name ?? ''} but did not confirm it`);
+    }
+  }
+
+  /** Reads the saved order back. The order is there either way, so a failure to read it is said, not thrown. */
+  private async differences(odoo: OdooClient, id: number, doc: DraftErpDocument): Promise<string[]> {
+    try {
+      const [[order], rows] = await Promise.all([
+        odoo.search<{ partner_id: [number, string] | false }>('sale.order', [['id', '=', id]], ['partner_id']),
+        odoo.search<{ product_uom_qty: number; price_unit: number; display_type: string | false }>(
+          'sale.order.line',
+          [['order_id', '=', id]],
+          ['product_uom_qty', 'price_unit', 'display_type'],
+          { order: 'sequence, id' },
+        ),
+      ]);
+      return compareSaved(
+        [...doc.lines.map((l) => ({ qty: l.qty, money: l.unitPrice })), ...(doc.freight ? [{ qty: '1', money: doc.freight.amount }] : [])],
+        rows.filter((r) => !r.display_type).map((r) => ({ qty: r.product_uom_qty, money: r.price_unit })),
+        { sameCustomer: Boolean(order?.partner_id) && (order!.partner_id as [number, string])[0] === odoo.recordId(doc.erpCustomerId), moneyIs: 'has a price of', within: 0.0000005 },
+      );
+    } catch {
+      return ['Odoo saved it but could not be asked for it afterwards, so it was not compared'];
     }
   }
 

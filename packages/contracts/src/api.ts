@@ -57,6 +57,12 @@ export const QuoteHeaderPatchSchema = z.object({
   shipTo: z.string().nullable().optional(),
   requestedDate: z.string().nullable().optional(),
   validityDays: z.number().int().min(1).max(365).optional(),
+  /** The last day the buyer can accept. */
+  validUntil: z
+    .string()
+    .date('Has to be a date')
+    .refine((d) => d >= new Date().toISOString().slice(0, 10), 'The date has to be today or later')
+    .optional(),
   terms: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
   freight: FreightSchema.extend({ value: NonNegativeDecimalSchema }).nullable().optional(),
@@ -70,6 +76,7 @@ export const QuoteLinePatchSchema = z.object({
   unitPrice: PositiveDecimalSchema.nullable().optional(),
   manualPriceReason: z.string().optional(),
   note: z.string().nullable().optional(),
+  leadTimeDays: z.number().int().min(0).max(3650).nullable().optional(),
 });
 
 export const QuoteLineCreateSchema = z.object({

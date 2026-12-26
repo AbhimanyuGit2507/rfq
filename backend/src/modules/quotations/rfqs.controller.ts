@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { page, pageLimit } from '../../common/page-limit.js';
 import { BLOCKING_CODES } from '@cd/pricing';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
@@ -30,10 +31,10 @@ export class RfqsController {
     @CurrentSession() session: AuthenticatedSession,
     @Query('tab') tab = 'to_review',
     @Query('search') search = '',
-    @Query('limit') limitRaw = '50',
+    @Query('limit') limitRaw?: string,
     @Query('mine') mine = '',
   ) {
-    const limit = Math.min(100, Math.max(1, Number(limitRaw) || 50));
+    const limit = pageLimit(limitRaw, 50);
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const repRestricted = await isLimitedToOwn(tx, session);
 
@@ -60,10 +61,11 @@ export class RfqsController {
             ELSE true
           END
         ORDER BY r.received_at DESC
-        LIMIT ${limit}
+        LIMIT ${limit + 1}
       `;
+      const { items: shown, hasMore } = page(found, limit);
       const rfqs = await tx.rfq.findMany({
-        where: { id: { in: found.map((f) => f.id) } },
+        where: { id: { in: shown.map((f) => f.id) } },
         include: {
           message: {
             select: {
@@ -150,7 +152,7 @@ export class RfqsController {
           };
         });
 
-      return { items: enriched };
+      return { items: enriched, hasMore };
     });
   }
 
@@ -297,6 +299,12 @@ export class RfqsController {
     });
     await this.requeue.replay(session, id, 'understand.extract');
     return { ok: true };
+  }
+
+  @Post(':id/clarify/sent')
+  @RequirePermission('quote:edit')
+  async clarifySent(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    return this.quotes.clarificationSent(session.tenantId, id, session.userId);
   }
 
   @Post(':id/clarify')

@@ -23,9 +23,13 @@ export class NotificationsController {
         tx.notification.findMany({ where: mine, orderBy: { created_at: 'desc' }, take: 30 }),
         tx.notification.count({ where: { ...mine, read_at: null } }),
       ]);
+      // One notice a week says that there are exceptions. How many are open changes in between, so it is counted again.
+      const found = items.filter((n) => n.kind === 'money.found');
+      const count = found.length > 0 ? await tx.moneyFinding.count({ where: { status: 'open' } }) : 0;
+      const gone = found.filter((n, i) => i > 0 || count === 0);
       return {
-        unread,
-        items: items.map((n) => ({ id: n.id, kind: n.kind, payload: n.payload, readAt: n.read_at, createdAt: n.created_at })),
+        unread: unread - gone.filter((n) => !n.read_at).length,
+        items: items.filter((n) => !gone.includes(n)).map((n) => ({ id: n.id, kind: n.kind, payload: n.kind === 'money.found' ? { ...(n.payload as object), count } : n.payload, readAt: n.read_at, createdAt: n.created_at })),
       };
     });
   }

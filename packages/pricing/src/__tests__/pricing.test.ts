@@ -580,7 +580,7 @@ describe('packages/pricing — additional branch coverage & edge cases', () => {
       margin: null,
       isFreight: false,
     };
-    const l2: PricedLine = { ...l1, lineNo: 2, catalogItemId: null, requestedQty: '1' };
+    const l2: PricedLine = { ...l1, lineNo: 2, catalogItemId: null, requestedQty: '1', unitPrice: '0' };
     const l3: PricedLine = { ...l1, lineNo: 3, requestedQty: '1' };
     const freightLine: PricedLine = { ...l1, lineNo: 4, isFreight: true };
 

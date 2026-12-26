@@ -6,6 +6,7 @@ import {
   DEFAULT_QTY_ANOMALY_MULTIPLIER,
   Evidence,
   FreightConfig,
+  inCurrency,
   ItemPricingData,
   LiveCommercialSnapshot,
   MatchDecision,
@@ -13,12 +14,16 @@ import {
   PricedQuote,
   RuleException,
   RuleTypeSchema,
+  unitCode,
   UomConversion,
 } from '@cd/contracts';
 import {
   computeLine,
   computeTotals,
   convertUnits,
+  dec,
+  getUomFactor,
+  requestedUnit,
   CustomerPricingContext,
   evaluateRules,
   LineRuleContext,
@@ -42,6 +47,8 @@ export interface RecomputeLineInput {
     | { source: 'MANUAL'; unitPrice: string }
     | { source: 'VENDOR_QUOTE'; unitPrice: string; unitCost: string | null; costSource: string | null; ref: string | null }
     | null;
+  /** The unit the fixed price is for. It is turned into the line's unit when that is another one. */
+  fixedPriceUom?: string | null;
   matchStage: string | null;
   matchConfidence: number | null;
   matchDecision: MatchDecision | null;
@@ -51,6 +58,27 @@ export interface RecomputeLineInput {
   alternatives?: unknown;
   isFreight?: boolean;
   note?: string | null;
+}
+
+const unitWord = (uom: string) => (unitCode(uom) ?? uom).trim().toUpperCase();
+
+/** A fixed price said for the unit the line is sold in now, or null when the item has no way from one to the other. */
+function inUnit(
+  fixed: RecomputeLineInput['fixedPrice'],
+  item: ItemPricingData,
+  from: string | null | undefined,
+  to: string,
+  synonyms: Record<string, string>,
+): NonNullable<RecomputeLineInput['fixedPrice']> | null {
+  if (!fixed || !from || from.toUpperCase() === to.toUpperCase()) return fixed ?? null;
+  const pricedFor = requestedUnit(item, from, synonyms);
+  if (pricedFor === to.toUpperCase()) return fixed;
+  const [had, has] = [getUomFactor(item, pricedFor), getUomFactor(item, to)];
+  if (!had || !has) return null;
+  const per = (v: string) => dec(v).mul(has).div(had).toFixed(6);
+  return fixed.source === 'MANUAL'
+    ? { ...fixed, unitPrice: per(fixed.unitPrice) }
+    : { ...fixed, unitPrice: per(fixed.unitPrice), unitCost: fixed.unitCost && per(fixed.unitCost) };
 }
 
 @Injectable()
@@ -80,6 +108,7 @@ export class QuotePricingService {
       requireShipTo: settings?.require_ship_to ?? false,
       requireDueDate: settings?.require_due_date ?? false,
       // Zero is how the Settings page says there is no limit.
+      approveUnknownCost: map.get('approval.no_cost') === 'true',
       approvalTotal: Number(map.get('approval.total') ?? 0) > 0 ? map.get('approval.total')! : null,
     };
   }
@@ -172,7 +201,6 @@ export class QuotePricingService {
     const lineContexts: LineRuleContext[] = [];
 
     for (const l of params.lines) {
-      const vendor = l.fixedPrice?.source === 'VENDOR_QUOTE' ? l.fixedPrice : null;
       const match = {
         matchConfidence: l.matchConfidence,
         conflicts: (l.matchEvidence ?? []).filter((e) => e.state === 'conflict'),
@@ -182,9 +210,13 @@ export class QuotePricingService {
       };
       const cat = l.catalogItemId ? itemById.get(l.catalogItemId) : undefined;
       if (!cat) {
+        // A price per piece says nothing about a box of something the catalog does not know.
+        const sameUnit = !l.fixedPriceUom || unitWord(l.fixedPriceUom) === unitWord(l.requestedUom ?? 'EA');
+        const fixed = sameUnit ? (l.fixedPrice ?? null) : null;
+        const vendor = fixed?.source === 'VENDOR_QUOTE' ? fixed : null;
         const qtyStr = l.requestedQty ?? '0';
         const uomStr = l.requestedUom ?? 'EA';
-        const unitPriceStr = l.fixedPrice?.unitPrice ?? '0.000000';
+        const unitPriceStr = fixed?.unitPrice ?? '0.000000';
         const calc = computeLine(qtyStr, unitPriceStr, vendor?.unitCost ?? null);
         const priced: PricedLine = {
           lineId: l.lineId,
@@ -199,7 +231,7 @@ export class QuotePricingService {
           unitPrice: unitPriceStr,
           priceSource: vendor ? 'VENDOR_QUOTE' : 'MANUAL',
           priceSourceRef: vendor?.ref ?? null,
-          priceExplanation: vendor ? 'Vendor quote' : l.fixedPrice ? 'Price entered by rep' : 'No item chosen yet',
+          priceExplanation: vendor ? 'Vendor quote' : fixed ? 'Price entered by rep' : 'No item chosen yet',
           unitCost: vendor?.unitCost ?? null,
           costSource: vendor?.costSource ?? null,
           extendedPrice: calc.extendedPrice,
@@ -257,7 +289,8 @@ export class QuotePricingService {
         { lineId: l.lineId, lineNo: l.lineNo },
       );
 
-      const fixed = l.fixedPrice ?? null;
+      const fixed = inUnit(l.fixedPrice ?? null, itemPricing, l.fixedPriceUom, conv.sellUom, pack.spec.uom_synonyms);
+      const vendor = fixed?.source === 'VENDOR_QUOTE' ? fixed : null;
       const unitPrice = fixed?.unitPrice ?? resolved.unitPrice;
       const priceSource = fixed?.source ?? resolved.priceSource;
       const unitCost = vendor ? vendor.unitCost : resolved.unitCost;
@@ -331,7 +364,7 @@ export class QuotePricingService {
       live: params.live,
       thresholds,
       todayIso,
-    });
+    }).map((e) => (e.code === 'CRITICAL_CREDIT_HOLD' ? { ...e, message: inCurrency(e.message, settings?.currency) } : e));
 
     const allPricesLive =
       Boolean(params.live?.live) &&

@@ -17,6 +17,8 @@ export interface ThresholdConfig {
   volatileCategories: string[];
   requireShipTo: boolean;
   requireDueDate: boolean;
+  /** A line whose cost nobody knows needs a manager, because its margin cannot be checked. */
+  approveUnknownCost?: boolean;
   /** Quotes above this total need a manager. Null when there is no such limit. */
   approvalTotal: string | null;
 }
@@ -164,7 +166,10 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
     const { line, item } = ctx;
     if (line.isFreight) continue;
 
-    out.push(...ctx.unitExceptions, ...ctx.priceExceptions);
+    out.push(
+      ...ctx.unitExceptions,
+      ...ctx.priceExceptions.map((e) => (e.code === 'NO_COST' && thresholds.approveUnknownCost ? { ...e, severity: 'critical' as const } : e)),
+    );
 
     if (ctx.sourceVia === 'scan') {
       out.push({
@@ -214,6 +219,17 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
       // Bought in for this quote: there is no catalog item to choose, but the margin rule still holds.
       if (line.priceSource === 'VENDOR_QUOTE') {
         checkMargin(thresholds.marginFloor);
+        continue;
+      }
+      // Something special a rep put a price on. Nobody told us what it costs.
+      if (dec(line.unitPrice).gt(0)) {
+        out.push({
+          code: 'NO_COST',
+          severity: thresholds.approveUnknownCost ? 'critical' : 'warning',
+          lineId: line.lineId,
+          lineNo: line.lineNo,
+          message: 'Not in your catalog and priced by hand, so the margin is not known',
+        });
         continue;
       }
       out.push({
@@ -355,6 +371,7 @@ const REQUIRES_MANAGER_APPROVAL = new Set([
   'CRITICAL_CREDIT_HOLD',
   'MARGIN_FLOOR_BREACH',
   'OVER_APPROVAL_TOTAL',
+  'NO_COST',
   'LOW_SKU_CONFIDENCE',
 ]);
 

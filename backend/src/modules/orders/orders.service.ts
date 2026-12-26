@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import type { ExtractedHeader, FreightConfig, ItemPricingData, MatchResult, UomConversion } from '@cd/contracts';
+import { type ExtractedHeader, type FreightConfig, inCurrency, type ItemPricingData, type MatchResult, type UomConversion } from '@cd/contracts';
 import { compareOrder, dec, OrderDiffItem, roundHalfUp } from '@cd/pricing';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
@@ -269,6 +269,7 @@ export class OrdersService {
       }
     }
 
+    const currency = quoteHdr.currency ?? (await tx.tenantSettings.findFirst({ select: { currency: true } }))?.currency;
     const all = compareOrder({
       quoteValidUntil: quoteHdr.validUntil ?? null,
       quoteShipTo: quoteHdr.shipTo ?? null,
@@ -297,7 +298,7 @@ export class OrdersService {
           alternatives: match?.alternatives ?? [],
         };
       }),
-    });
+    }).map((d) => ({ ...d, message: inCurrency(d.message, currency) }));
     // Without a quote there is nothing to differ from, but an uncertain item still needs a person
     const wanted = quote ? all : all.filter((d) => d.data?.needsChoice);
     const twice = await this.samePurchaseOrder(tx, order);
@@ -512,7 +513,13 @@ export class OrdersService {
       const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, include: { message: true } });
       const items = await tx.catalogItem.findMany({ where: { erp_item_id: { in: doc.lines.map((l) => l.erpItemId) } }, select: { erp_item_id: true, sku: true } });
       const sku = new Map(items.map((i) => [i.erp_item_id, i.sku]));
-      const money = (v: ReturnType<typeof dec>, places = 2) => `$${v.toNumber().toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: places })}`;
+      const quote = order.quote_id
+        ? await tx.quoteVersion.findFirst({ where: { quotation_id: order.quote_id }, orderBy: { version: 'desc' }, select: { header: true } })
+        : null;
+      const currency =
+        (quote?.header as { currency?: string } | undefined)?.currency ?? (await tx.tenantSettings.findFirst({ select: { currency: true } }))?.currency ?? 'USD';
+      const money = (v: ReturnType<typeof dec>, places = 2) =>
+        v.toNumber().toLocaleString('en-US', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: places });
       let total = dec(doc.freight?.amount ?? 0);
       const lines = doc.lines.map((l) => {
         const extended = dec(roundHalfUp(dec(l.qty).mul(l.unitPrice), 2));

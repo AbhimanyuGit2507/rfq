@@ -394,8 +394,14 @@ export class IntakeService {
 
     const autoSub = String(parsed.headers.get('auto-submitted') ?? '').toLowerCase();
     const xAuto = String(parsed.headers.get('x-autoreply') ?? '').toLowerCase();
+    // "auto-generated" is also what a purchasing system puts on the requests it sends. Only what a mail server
+    // wrote about a message of ours is an answer nobody has to read.
+    const isReport =
+      /^(?:mailer-daemon|postmaster)@/i.test(senderAddress) || /multipart\/report/i.test(String((parsed.headers.get('content-type') as { value?: string } | undefined)?.value ?? ''));
     const isAutoReply =
-      (autoSub !== '' && autoSub !== 'no') ||
+      autoSub.startsWith('auto-replied') ||
+      autoSub.startsWith('auto-notified') ||
+      (autoSub !== '' && autoSub !== 'no' && isReport) ||
       xAuto === 'yes' ||
       parsed.headers.has('x-autorespond') ||
       /^\s*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office)\b/i.test(subject ?? '');

@@ -206,7 +206,7 @@ export class MailService {
           SELECT platform.register_buyer_link(${sha256Hex(link.token)}, ${tenantId}::uuid, ${link.id}::uuid, ${link.expiresAt})`;
         body = body.replaceAll(LINK_PLACEHOLDER, `${getConfig().WEB_BASE_URL.replace(/\/$/, '')}/q/${link.token}`);
       }
-      const pdf = await this.quotes.renderPdf(tenantId, quotationId);
+      const pdf = await this.quotes.renderPdf(tenantId, quotationId, quote.current_version);
       const mime = buildMime({
         to: req.to,
         subject: req.subject,

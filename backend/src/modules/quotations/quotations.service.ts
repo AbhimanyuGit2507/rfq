@@ -91,6 +91,18 @@ function assertStillThere(changes: readonly BuyerChange[], lines: readonly Quote
   return at;
 }
 
+const isoDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
+
+/** The header with a date the buyer can still answer by: the one it has, or a full period from today. */
+async function withOpenDate(tx: TenantTx, header: Prisma.JsonValue, renew: 'when passed' | 'always'): Promise<Record<string, unknown>> {
+  const hdr = { ...((header ?? {}) as Record<string, unknown>) };
+  const settings = await tx.tenantSettings.findFirst({ select: { quote_validity_days: true } });
+  const full = isoDay(settings?.quote_validity_days ?? 30);
+  const has = typeof hdr.validUntil === 'string' ? hdr.validUntil : '';
+  if (has < isoDay() || (renew === 'always' && has < full)) hdr.validUntil = full;
+  return hdr;
+}
+
 /** A line carried into a new version, with everything it was matched and priced on. */
 function copyLine(line: QuoteLine, versionId: string): Prisma.QuoteLineCreateManyInput {
   const { id: _id, created_at: _created, updated_at: _updated, ...rest } = line;
@@ -212,7 +224,7 @@ export class QuotationsService {
     const matchByLine = new Map(pre.matchResults.map((m) => [m.lineNo, m]));
     const headerJson = (pre.rfq.header ?? {}) as Partial<ExtractedHeader> & { fileProblems?: string[]; requirements?: string[] };
     const validityDays = pre.settings?.quote_validity_days ?? 30;
-    const validUntil = new Date(Date.now() + validityDays * 86_400_000).toISOString().slice(0, 10);
+    const validUntil = isoDay(validityDays);
     const defaultFreight = (pre.settings?.default_freight ?? null) as FreightConfig | null;
 
     let quotationId = '';
@@ -506,6 +518,7 @@ export class QuotationsService {
           catalog_item_id: string | null;
           requested_qty: unknown;
           requested_uom: string | null;
+          uom: string;
           unit_price: unknown;
           price_source: string;
           price_source_ref: string | null;
@@ -540,6 +553,7 @@ export class QuotationsService {
       requestedQty: l.requested_qty !== null ? String(l.requested_qty) : null,
       requestedUom: l.requested_uom,
       fixedPrice: fixedPriceOf(l),
+      fixedPriceUom: l.uom,
       matchStage: l.match_stage,
       matchConfidence: l.match_confidence !== null ? Number(l.match_confidence) : null,
       matchDecision: l.match_decision as MatchDecision | null,
@@ -696,6 +710,7 @@ export class QuotationsService {
       shipTo?: string | null;
       requestedDate?: string | null;
       validityDays?: number;
+      validUntil?: string;
       terms?: string | null;
       notes?: string | null;
       freight?: FreightConfig | null;
@@ -736,10 +751,9 @@ export class QuotationsService {
       if (params.patch.terms !== undefined) hdr.terms = params.patch.terms;
       if (params.patch.notes !== undefined) hdr.notes = params.patch.notes;
       if (params.patch.validityDays !== undefined) {
-        hdr.validUntil = new Date(Date.now() + params.patch.validityDays * 86_400_000)
-          .toISOString()
-          .slice(0, 10);
+        hdr.validUntil = isoDay(params.patch.validityDays);
       }
+      if (params.patch.validUntil !== undefined) hdr.validUntil = params.patch.validUntil;
 
       const nextFreight = params.patch.freight !== undefined ? params.patch.freight : version.freight;
       await tx.quoteVersion.update({
@@ -780,6 +794,7 @@ export class QuotationsService {
       unitPrice?: string | null;
       manualPriceReason?: string;
       note?: string | null;
+      leadTimeDays?: number | null;
     };
   }) {
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
@@ -801,11 +816,14 @@ export class QuotationsService {
           ...(typeof params.patch.unitPrice === 'string'
             ? {
                 unit_price: params.patch.unitPrice,
+                // Typed together with a unit, the price is for that unit.
+                ...(params.patch.uom !== undefined ? { uom: params.patch.uom } : {}),
                 price_source: 'MANUAL',
                 price_explanation: params.patch.manualPriceReason ?? 'Manual price override',
               }
             : {}),
           ...(params.patch.note !== undefined ? { note: params.patch.note } : {}),
+          ...(params.patch.leadTimeDays !== undefined ? { lead_time_days: params.patch.leadTimeDays } : {}),
         },
       });
 
@@ -1104,7 +1122,8 @@ export class QuotationsService {
         params.quotationId,
         params.rowVersion,
       );
-      await tx.quoteLine.delete({ where: { id: params.lineId } });
+      const removed = await tx.quoteLine.deleteMany({ where: { id: params.lineId, version_id: version.id } });
+      if (removed.count === 0) throw new AppError('NOT_FOUND', 'Line not found', HttpStatus.NOT_FOUND);
       const refreshedLines = await tx.quoteLine.findMany({
         where: { version_id: version.id },
         orderBy: { line_no: 'asc' },
@@ -1144,6 +1163,8 @@ export class QuotationsService {
         });
       }
 
+      // A quote drafted weeks ago must not go out with a date that has passed.
+      const header = await withOpenDate(tx, version.header, 'when passed');
       const nextStatus: QuoteVersionStatus = gate.requiresManagerApproval ? 'awaiting_approval' : 'approved';
       const now = new Date();
 
@@ -1151,6 +1172,7 @@ export class QuotationsService {
         where: { id: version.id },
         data: {
           status: nextStatus,
+          header: header as object,
           frozen_at: now,
           submitted_by: params.userId,
           ...(nextStatus === 'approved' ? { approved_by: params.userId, approved_at: now } : {}),
@@ -1289,7 +1311,7 @@ export class QuotationsService {
             version: newVerNum,
             status: 'in_review',
             row_version: 1,
-            header: v.header as object,
+            header: (await withOpenDate(tx, v.header, 'when passed')) as object,
             freight: v.freight as object,
             subtotal: v.subtotal,
             freight_amount: v.freight_amount,
@@ -1358,7 +1380,7 @@ export class QuotationsService {
           version: nextVer,
           status: 'draft',
           row_version: 1,
-          header: v.header as object,
+          header: (await withOpenDate(tx, v.header, 'always')) as object,
           freight: v.freight as object,
           subtotal: v.subtotal,
           freight_amount: v.freight_amount,
@@ -1451,7 +1473,7 @@ export class QuotationsService {
     return this.getFullQuote(tenantId, quotationId);
   }
 
-  async renderPdf(tenantId: string, quotationId: string) {
+  async renderPdf(tenantId: string, quotationId: string, wanted?: number) {
     const data = await this.tenancy.withTenant(tenantId, async (tx) => {
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
@@ -1460,7 +1482,7 @@ export class QuotationsService {
           tenant_id_quotation_id_version: {
             tenant_id: tenantId,
             quotation_id: q.id,
-            version: q.current_version,
+            version: wanted ?? q.current_version,
           },
         },
         include: { lines: { orderBy: { line_no: 'asc' } } },
@@ -1519,7 +1541,7 @@ export class QuotationsService {
           uom: l.uom,
           unit_price: printUnitPrice(l.unit_price),
           extended_price: Number(l.extended_price).toFixed(2),
-          note: l.note,
+          note: [l.note, l.lead_time_days ? `Ships in about ${l.lead_time_days} days` : null].filter(Boolean).join('. ') || null,
         })),
         subtotal: Number(data.v.subtotal ?? 0).toFixed(2),
         freightAmount: Number(data.v.freight_amount ?? 0).toFixed(2),
@@ -1549,10 +1571,7 @@ export class QuotationsService {
   async buildReplyText(tenantId: string, quotationId: string) {
     const { quotation, version } = await this.getFullQuote(tenantId, quotationId);
     const hdr = (version.header ?? {}) as Record<string, string | null>;
-    const currency = await this.tenancy.withTenant(tenantId, async (tx) => {
-      const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId }, select: { currency: true } });
-      return settings?.currency ?? 'USD';
-    });
+    const currency = String(hdr.currency ?? 'USD');
     const total = new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(version.total ?? 0));
     const lineCount = version.lines.filter((l) => !l.is_freight).length;
     const notes = version.exceptions
@@ -1616,19 +1635,22 @@ export class QuotationsService {
       { tenantId, rfqId },
     );
 
-    await this.tenancy.withTenant(tenantId, async (tx) => {
-      await tx.rfq.update({ where: { id: rfqId }, data: { status: 'needs_buyer' } });
-      await this.audit.log(tx, {
-        tenantId,
-        actorType: 'user',
-        actorId: userId,
-        action: 'rfq.clarify_drafted',
-        entity: 'rfq',
-        entityId: rfqId,
-      });
-    });
+    await this.tenancy.withTenant(tenantId, (tx) =>
+      this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'rfq.clarify_drafted', entity: 'rfq', entityId: rfqId }),
+    );
 
     return output;
+  }
+
+  /** The question has left. Until then the request stays on the rep's list. */
+  async clarificationSent(tenantId: string, rfqId: string, userId: string) {
+    await this.tenancy.withTenant(tenantId, async (tx) => {
+      const { count } = await tx.rfq.updateMany({ where: { id: rfqId }, data: { status: 'needs_buyer' } });
+      if (count === 0) throw new AppError('NOT_FOUND', 'Request not found', HttpStatus.NOT_FOUND);
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'rfq.clarify_sent', entity: 'rfq', entityId: rfqId });
+    });
+    this.events.emitToTenant(tenantId, 'rfq.updated', { id: rfqId });
+    return { ok: true };
   }
 }
 

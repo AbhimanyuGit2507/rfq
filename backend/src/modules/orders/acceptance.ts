@@ -28,7 +28,7 @@ async function ordersInErp(tx: TenantTx, tenantId: string, orders: InboundOrder[
 }
 
 /** Whether a sales order was made from the quote itself, from any version up to this one. */
-async function quoteWritten(tx: TenantTx, tenantId: string, quotationId: string, version: number): Promise<boolean> {
+export async function quoteWritten(tx: TenantTx, tenantId: string, quotationId: string, version: number): Promise<boolean> {
   const keys = Array.from({ length: version }, (_, i) => sha256Hex(`${tenantId}|${quotationId}|${i + 1}|SALES_ORDER`));
   return (await reachedErp(tx, keys)).size > 0;
 }
