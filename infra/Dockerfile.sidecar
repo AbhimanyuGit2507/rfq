@@ -27,8 +27,10 @@ ADD --checksum=sha256:654827171b89c76d19d663162243f38d63d1ba812ac1ec9c1b36512f1a
 COPY app ./app
 
 # It opens files from strangers, so it gets no rights beyond reading its own code.
-RUN useradd --system --create-home reader
+# The folders above got the files' rights, which do not let anybody but root into them.
+RUN chmod 755 models models/likeness && useradd --system --create-home reader
 USER reader
+RUN test -r models/likeness/model.onnx
 
 EXPOSE 8001
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "2"]

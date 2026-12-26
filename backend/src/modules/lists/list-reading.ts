@@ -88,9 +88,11 @@ interface RecordOf { customers: CustomerRecord; prices: PriceRecord; part_number
 export interface Problem { row: number; message: string }
 
 /** "$1,250.50" is 1250.50. Anything that is not plainly a number is refused, never guessed at. */
-function number(text: string): string | null {
+export function plainNumber(text: string): string | null {
   const plain = text.replace(/^\$\s*|\s*(usd)?$/gi, '');
-  return /^(\d+|\d{1,3}(,\d{3})+)?(\.\d{1,6})?$/.test(plain) && /\d/.test(plain) ? plain.replace(/,/g, '').replace(/^\./, '0.') : null;
+  if (!/^(\d+|\d{1,3}(,\d{3})+)?(\.\d+)?$/.test(plain) || !/\d/.test(plain)) return null;
+  const digits = plain.replace(/,/g, '').replace(/^\./, '0.');
+  return Number(digits) < 1e12 ? digits : null;
 }
 
 function day(text: string): string | null {
@@ -130,7 +132,7 @@ export function readList<K extends ListKind>(
     const need = (key: string): string => get(key) || refuse(`${LIST_FIELDS[kind].find((f) => f.key === key)!.label} is empty`);
     const amount = (key: string): string | null => {
       const text = get(key);
-      return text === '' ? null : (number(text) ?? refuse(`“${text}” is not a number`));
+      return text === '' ? null : (plainNumber(text) ?? refuse(`“${text}” is not a number`));
     };
     const date = (key: string): string | null => {
       const text = get(key);
@@ -181,10 +183,10 @@ export function readList<K extends ListKind>(
           customer: get('customer') || null,
           asked: need('asked'),
           partNumber: get('partNumber') || null,
-          qty: number(get('qty')),
+          qty: plainNumber(get('qty')),
           uom: get('uom') || null,
           item: need('item'),
-          price: number(get('price')),
+          price: plainNumber(get('price')),
         });
       }
     } catch (err) {

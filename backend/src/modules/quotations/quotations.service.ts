@@ -17,6 +17,7 @@ import { Prisma, QuoteLine, Rfq } from '@prisma/client';
 import { evidenceFor, loadDefaultPack, withoutQuantity } from '@cd/vertical-packs';
 import { Decimal } from 'decimal.js';
 import { rememberSentQuote } from '../pricing/price-memory.js';
+import { chunks } from '../../common/chunks.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ErpService } from '../erp/erp.service.js';
@@ -321,9 +322,9 @@ export class QuotationsService {
         },
       });
 
-      for (const det of computed.pricedLineDetails) {
-        await tx.quoteLine.create({
-          data: {
+      for (const some of chunks(computed.pricedLineDetails)) {
+        await tx.quoteLine.createMany({
+          data: some.map((det) => ({
             tenant_id: params.tenantId,
             version_id: versionId,
             line_no: det.priced.lineNo,
@@ -357,7 +358,7 @@ export class QuotationsService {
             source_via: det.input.sourceVia,
             is_freight: det.priced.isFreight,
             note: det.input.note ?? null,
-          },
+          })),
         });
       }
 
@@ -575,44 +576,58 @@ export class QuotationsService {
       lines: lineInputs,
     });
 
-    for (const det of computed.pricedLineDetails) {
-      if (!det.input.lineId) continue;
-      await tx.quoteLine.update({
-        where: { id: det.input.lineId },
-        data: {
-          sku_snapshot: det.skuSnapshot,
-          mpn_snapshot: det.mpnSnapshot,
-          description_snapshot: det.descriptionSnapshot,
-          qty: det.priced.qty,
-          uom: det.priced.uom,
-          conversion_factor: det.priced.conversionFactor,
-          base_qty: det.priced.baseQty,
-          unit_price: det.priced.unitPrice,
-          price_source: det.priced.priceSource,
-          price_source_ref: det.priced.priceSourceRef,
-          price_explanation: det.priced.priceExplanation,
-          unit_cost: det.priced.unitCost,
-          cost_source: det.priced.costSource,
-          extended_price: det.priced.extendedPrice,
-          margin: det.priced.margin,
-          stock_available: det.stockAvailable,
-          updated_at: new Date(),
-        },
-      });
+    // All lines in one statement: one at a time, a list of a thousand lines makes every edit wait.
+    const priced = computed.pricedLineDetails.flatMap((det) =>
+      det.input.lineId
+        ? [{
+            id: det.input.lineId,
+            sku_snapshot: det.skuSnapshot,
+            mpn_snapshot: det.mpnSnapshot,
+            description_snapshot: det.descriptionSnapshot,
+            qty: det.priced.qty,
+            uom: det.priced.uom,
+            conversion_factor: det.priced.conversionFactor,
+            base_qty: det.priced.baseQty,
+            unit_price: det.priced.unitPrice,
+            price_source: det.priced.priceSource,
+            price_source_ref: det.priced.priceSourceRef,
+            price_explanation: det.priced.priceExplanation,
+            unit_cost: det.priced.unitCost,
+            cost_source: det.priced.costSource,
+            extended_price: det.priced.extendedPrice,
+            margin: det.priced.margin,
+            stock_available: det.stockAvailable,
+          }]
+        : [],
+    );
+    for (const some of chunks(priced)) {
+      await tx.$executeRaw`
+        UPDATE public.quote_lines l SET
+          sku_snapshot = r.sku_snapshot, mpn_snapshot = r.mpn_snapshot, description_snapshot = r.description_snapshot,
+          qty = r.qty, uom = r.uom, conversion_factor = r.conversion_factor, base_qty = r.base_qty,
+          unit_price = r.unit_price, price_source = r.price_source, price_source_ref = r.price_source_ref,
+          price_explanation = r.price_explanation, unit_cost = r.unit_cost, cost_source = r.cost_source,
+          extended_price = r.extended_price, margin = r.margin, stock_available = r.stock_available, updated_at = now()
+        FROM jsonb_to_recordset(${JSON.stringify(some)}::jsonb) AS r(
+          id uuid, sku_snapshot text, mpn_snapshot text, description_snapshot text, qty numeric, uom text,
+          conversion_factor numeric, base_qty numeric, unit_price numeric, price_source text, price_source_ref text,
+          price_explanation text, unit_cost numeric, cost_source text, extended_price numeric, margin numeric, stock_available numeric)
+        WHERE l.tenant_id = ${params.tenantId}::uuid AND l.version_id = ${params.version.id}::uuid AND l.id = r.id
+      `;
     }
 
     await tx.quoteException.deleteMany({ where: { version_id: params.version.id } });
-    for (const ex of computed.exceptions) {
-      await tx.quoteException.create({
-        data: {
+    for (const some of chunks(computed.exceptions)) {
+      await tx.quoteException.createMany({
+        data: some.map((ex) => ({
           tenant_id: params.tenantId,
           version_id: params.version.id,
           line_id: ex.lineId ?? null,
           code: ex.code,
           severity: ex.severity,
           message: ex.message,
-          data: (ex.data ?? null) as object,
-        },
+          data: (ex.data ?? undefined) as object | undefined,
+        })),
       });
     }
 
@@ -1329,7 +1344,7 @@ export class QuotationsService {
             live_snapshot: (v.live_snapshot ?? undefined) as object | undefined,
           },
         });
-        await tx.quoteLine.createMany({ data: v.lines.map((line) => copyLine(line, newVerId)) });
+        for (const some of chunks(v.lines)) await tx.quoteLine.createMany({ data: some.map((line) => copyLine(line, newVerId)) });
         await this.recheckInTx(tx, params.tenantId, newVerId);
         await tx.quotation.update({
           where: { id: q.id },
@@ -1398,7 +1413,7 @@ export class QuotationsService {
           live_snapshot: (v.live_snapshot ?? undefined) as object | undefined,
         },
       });
-      await tx.quoteLine.createMany({ data: v.lines.map((line) => copyLine(line, newVerId)) });
+      for (const some of chunks(v.lines)) await tx.quoteLine.createMany({ data: some.map((line) => copyLine(line, newVerId)) });
       await this.recheckInTx(tx, tenantId, newVerId);
       await tx.quotation.update({
         where: { id: q.id },

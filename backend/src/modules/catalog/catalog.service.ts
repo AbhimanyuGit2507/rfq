@@ -1,3 +1,4 @@
+import { parseCsvLines } from './csv.js';
 import { guessColumns } from './guess-columns.js';
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
@@ -6,6 +7,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { sha256Hex } from '../../common/crypto.js';
 import { AtMost, letOthersRun } from '../../common/turns.js';
+import { plainNumber } from '../lists/list-reading.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { EmbeddingService, formatPgVector } from './embedding.service.js';
@@ -47,45 +49,6 @@ const MIN_LIKENESS = 0.3;
 /** The trade the workspace is set to, whose words its catalog is read with. */
 async function tradeOf(tx: TenantTx): Promise<string> {
   return (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? 'fasteners';
-}
-
-export function parseCsvLines(raw: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]!;
-    if (inQuotes) {
-      if (ch === '"' && raw[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        field += ch;
-      }
-    } else if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      row.push(field.trim());
-      field = '';
-    } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && raw[i + 1] === '\n') i++;
-      row.push(field.trim());
-      if (row.some((c) => c.length > 0)) rows.push(row);
-      row = [];
-      field = '';
-    } else {
-      field += ch;
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field.trim());
-    if (row.some((c) => c.length > 0)) rows.push(row);
-  }
-  return rows;
 }
 
 @Injectable()
@@ -194,6 +157,9 @@ export class CatalogService {
 
     const pack = loadDefaultPack(packId);
     const seenSkus = new Set<string>();
+    const seenErpIds = new Set<string>();
+    // Without such a column the item's number stands in for it, and an item that has the ERP's own keeps that.
+    const knowsErpIds = Boolean(params.mapping.erp_item_id) && params.mapping.erp_item_id !== params.mapping.sku;
     const rejects: string[] = ['row,sku,reason'];
     const validRows: Array<{
       erpItemId: string;
@@ -239,11 +205,7 @@ export class CatalogService {
       const stdCostRaw = getCol(row, 'standard_cost');
       const qtyAvailRaw = getCol(row, 'qty_available');
 
-      const parseOptDec = (s: string) => {
-        if (!s) return null;
-        const c = s.replace(/[$,]/g, '');
-        return /^-?\d+(\.\d+)?$/.test(c) ? c : 'INVALID';
-      };
+      const parseOptDec = (s: string) => (s ? (plainNumber(s) ?? 'INVALID') : null);
       const lp = parseOptDec(listPriceRaw);
       const sc = parseOptDec(stdCostRaw);
       if (lp === 'INVALID' || sc === 'INVALID') {
@@ -267,6 +229,11 @@ export class CatalogService {
       const categoryCode = getCol(row, 'category') || null;
       const brand = getCol(row, 'brand') || null;
       const erpItemId = getCol(row, 'erp_item_id') || sku;
+      if (seenErpIds.has(erpItemId)) {
+        rejects.push(`${r + 1},"${sku}","Another row has the same ERP number"`);
+        continue;
+      }
+      seenErpIds.add(erpItemId);
 
       const specs = pack.extract(`${name} ${description ?? ''}`);
       const specSrc: Record<string, string> = {};
@@ -312,19 +279,33 @@ export class CatalogService {
         const embeddings = this.embeddings.embedBatch(rowsNow.map((v) => v.embedText));
         await letOthersRun();
         const batch = rowsNow.map((v, k) => ({ ...v, embedding: formatPgVector(embeddings[k]!) }));
+        const ids = JSON.stringify(rowsNow.map(({ sku, skuNorm, erpItemId }) => ({ sku, skuNorm, erpItemId })));
+        const claimed = Prisma.sql`jsonb_to_recordset(${ids}::jsonb) AS r(sku text, "skuNorm" text, "erpItemId" text)
+          WHERE c.tenant_id = ${params.tenantId}::uuid AND c.erp_item_id = r."erpItemId" AND c.sku <> r.sku`;
         // Apart from the rest, and only where it is another one: saving over it keeps everybody who
         // refers to the item waiting until the whole catalog is in, an approval for example.
-        await tx.$executeRaw`
-          UPDATE public.catalog_items c SET erp_item_id = r."erpItemId"
-          FROM jsonb_to_recordset(${JSON.stringify(rowsNow.map(({ sku, erpItemId }) => ({ sku, erpItemId })))}::jsonb) AS r(sku text, "erpItemId" text)
-          WHERE c.tenant_id = ${params.tenantId}::uuid AND c.sku = r.sku AND c.erp_item_id <> r."erpItemId"
-        `;
+        if (knowsErpIds) {
+          // The ERP's number stays with an item for good, so another SKU under it is the same item renamed.
+          await tx.$executeRaw`
+            UPDATE public.catalog_items c SET sku = r.sku, sku_norm = r."skuNorm" FROM ${claimed}
+            AND NOT EXISTS (SELECT 1 FROM public.catalog_items o WHERE o.tenant_id = ${params.tenantId}::uuid AND o.sku = r.sku)
+          `;
+          await tx.$executeRaw`UPDATE public.catalog_items c SET erp_item_id = 'replaced:' || c.id FROM ${claimed}`;
+          await tx.$executeRaw`
+            UPDATE public.catalog_items c SET erp_item_id = r."erpItemId"
+            FROM jsonb_to_recordset(${ids}::jsonb) AS r(sku text, "erpItemId" text)
+            WHERE c.tenant_id = ${params.tenantId}::uuid AND c.sku = r.sku AND c.erp_item_id <> r."erpItemId"
+          `;
+        }
         await tx.$executeRaw`
           INSERT INTO public.catalog_items
             (tenant_id, erp_item_id, sku, sku_norm, mpn, mpn_norm, upc, name, description, category_code, brand, specs,
              base_uom, uom_conversions, list_price, standard_cost, cost_updated_at, qty_available_cache, is_active,
              text_hash, embedding, embedding_model)
-          SELECT ${params.tenantId}::uuid, r."erpItemId", r.sku, r."skuNorm", r.mpn, r."mpnNorm", r.upc, r.name, r.description,
+          SELECT ${params.tenantId}::uuid,
+                 -- Without a column for it, a SKU can be what another item is called in the ERP.
+                 CASE WHEN EXISTS (SELECT 1 FROM public.catalog_items o WHERE o.tenant_id = ${params.tenantId}::uuid AND o.erp_item_id = r."erpItemId" AND o.sku <> r.sku)
+                      THEN 'file:' || r.sku ELSE r."erpItemId" END, r.sku, r."skuNorm", r.mpn, r."mpnNorm", r.upc, r.name, r.description,
                  r."categoryCode", r.brand, r.specs, r."baseUom", r."uomConversions", r."listPrice", r."standardCost",
                  CASE WHEN r."standardCost" IS NOT NULL THEN now() END, r."qtyAvailable", true,
                  r."textHash", r.embedding::vector, 'local-1024'
@@ -345,7 +326,7 @@ export class CatalogService {
       if (imp.mode === 'full' && validRows.length > 0) {
         await tx.$executeRaw`
           UPDATE public.catalog_items SET is_active = false, updated_at = now()
-          WHERE tenant_id = ${params.tenantId}::uuid AND is_active AND sku <> ALL(${validRows.map((v) => v.sku)}::text[])
+          WHERE tenant_id = ${params.tenantId}::uuid AND is_active AND sku <> ALL(${[...seenSkus]}::text[])
         `;
       }
 

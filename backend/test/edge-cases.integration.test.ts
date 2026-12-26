@@ -18,7 +18,7 @@ const NUT = 'HN-050-13-304';
 const inTenant: TenancyService['withTenant'] = (t, fn) => s.get(TenancyService).withTenant(t, fn);
 
 /** Delivers an email exactly as written, and waits until it is a request that was read. */
-async function read(mime: string | Buffer) {
+async function read(mime: string | Buffer, waitMs = 20_000) {
   const id = `<${crypto.randomUUID()}@test>`;
   const raw = Buffer.concat([Buffer.from(`Message-ID: ${id}\r\n`), Buffer.from(mime)]).toString('base64');
   const recipient = (await inTenant(TENANT, (tx) => tx.mailbox.findFirstOrThrow({ where: { kind: 'redirect' } }))).intake_address;
@@ -27,7 +27,7 @@ async function read(mime: string | Buffer) {
     .set('X-Webhook-Signature', crypto.createHmac('sha256', 'test-webhook-secret').update(`${recipient}|${raw}`).digest('hex'))
     .send({ recipient, rawMimeBase64: raw })
     .expect(200);
-  for (let i = 0; i < 100; i++) {
+  for (const until = Date.now() + waitMs; Date.now() < until; ) {
     const rfq = await inTenant(TENANT, (tx) =>
       tx.rfq.findFirst({
         where: { message: { external_message_id: id }, stage: 'notify.draft' },
@@ -132,6 +132,18 @@ describe('emails nobody planned for', () => {
     expect(r.message.body_text).toContain('sam@inner.test');
   });
 
+  it('drafts a list of 5,000 lines, and takes a change to it without a long wait', async () => {
+    const rows = Array.from({ length: 5000 }, (_, i) => `${i + 1},EA,${i % 2 ? BOLT : NUT}`);
+    const r = await read(withFile(['Content-Type: text/csv; name="a.csv"', 'Content-Disposition: attachment; filename="a.csv"', '', `Qty,UOM,Part\n${rows.join('\n')}`]), 45_000);
+    const { lines, row_version } = r.quote.version;
+    expect(lines).toHaveLength(5000);
+    expect(Number(lines[4999].extended_price)).toBe(5000 * 1.25);
+    const started = Date.now();
+    const edited = await s.api('patch', `/v1/quotes/${r.quote.quotation.id}/lines/${lines[0].id}`, { rowVersion: row_version, qty: '9' }).expect(200);
+    expect(Date.now() - started).toBeLessThan(6_000);
+    expect(Number(edited.body.version.total) - Number(r.quote.version.total)).toBeCloseTo(8 * 0.4, 2);
+  }, 70_000);
+
   it('asks about a quantity that cannot be one, and reads the rest', async () => {
     const r = await read(`${headers()}\r\n\r\nPlease quote\r\n99999999999999999999 ea ${BOLT}\r\n5 ea ${NUT}\r\n`);
     expect(r.lines.map((l) => l.qty === null)).toEqual([true, false]);
@@ -227,5 +239,43 @@ describe('a quote pushed to its limits', () => {
       Promise.all([tx.buyerResponse.count({ where: { quotation_id: d.quote.quotation.id } }), tx.inboundOrder.count({ where: { quote_id: d.quote.quotation.id } })]),
     );
     expect([responses, orders]).toEqual([1, 1]);
+  });
+});
+
+describe('catalog files nobody planned for', () => {
+  const load = async (csvText: string, mode: 'full' | 'delta' = 'delta') => {
+    const imp = (await s.api('post', '/v1/catalog/imports', { csvText, mode }).expect(201)).body;
+    return s.api('post', `/v1/catalog/imports/${imp.importId}/confirm-mapping`, { mapping: imp.proposedMapping });
+  };
+  const item = (sku: string) => inTenant(TENANT, (tx) => tx.catalogItem.findFirst({ where: { sku } }));
+
+  it('leaves out the rows it cannot read, and keeps the rest', async () => {
+    const res = await load(
+      ['sku,name,uom,list_price', 'CF-1,PIPE 1/2" X 10,FT,1', 'CF-2,NUT 1/2",EA,"12,50"', 'CF-3,NUT,EA,99999999999999999999', 'CF-4,NUT,EA,-5', 'CF-5,NUT 3/4",EA,"1,250.50"'].join('\n'),
+    );
+    expect(res.body).toMatchObject({ validRows: 2, rejectedRows: 3 });
+    expect((await item('CF-1'))?.name).toBe('PIPE 1/2" X 10');
+    expect(Number((await item('CF-5'))?.list_price)).toBe(1250.5);
+  });
+
+  it('keeps the link to the ERP, and follows an item that got another number', async () => {
+    expect((await load('erp_item_id,sku,name\nE-7,CF-OLD,NUT\nE-8,CF-8,PIN')).status).toBe(201);
+    const before = await item('CF-OLD');
+    // A price file knows nothing of the numbers inside the ERP.
+    await load('sku,name,list_price\nCF-8,PIN,2').then((r) => expect(r.status).toBe(201));
+    expect(await item('CF-8')).toMatchObject({ erp_item_id: 'E-8' });
+    expect((await load('erp_item_id,sku,name\nE-7,CF-NEW,NUT')).status).toBe(201);
+    expect((await item('CF-NEW'))?.id).toBe(before?.id);
+    // The two numbers changed places, and one stands in the file twice.
+    const res = await load('erp_item_id,sku,name\nE-8,CF-NEW,NUT\nE-7,CF-8,PIN\nE-7,CF-9,CLIP');
+    expect(res.body).toMatchObject({ validRows: 2, rejectedRows: 1 });
+    expect([(await item('CF-NEW'))?.erp_item_id, (await item('CF-8'))?.erp_item_id]).toEqual(['E-8', 'E-7']);
+  });
+
+  it('does not switch an item off because its price could not be read', async () => {
+    expect((await load(`${CATALOG}\nI5,CF-20,PIN,EA,3,1`, 'full')).status).toBe(201);
+    expect((await load(`${CATALOG}\nI5,CF-20,PIN,EA,call us,1`, 'full')).status).toBe(201);
+    expect((await item('CF-20'))?.is_active).toBe(true);
+    expect((await item('CF-1'))?.is_active).toBe(false);
   });
 });

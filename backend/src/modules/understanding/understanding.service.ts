@@ -26,6 +26,7 @@ import { newText } from './message-text.js';
 import { QUEUES } from './pipeline.constants.js';
 import { inTurn } from './turns.js';
 import { FinalError } from './final-error.js';
+import { chunks } from '../../common/chunks.js';
 import { readQuantity, sureQuantity } from './quantity.js';
 import { SidecarClient } from './sidecar.client.js';
 import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
@@ -699,9 +700,9 @@ export class UnderstandingService {
 
     const fileProblems = state.parsedDocs.flatMap((d) => d.warnings);
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
-      for (const l of extractedLines) {
-        await tx.rfqLine.create({
-          data: {
+      for (const some of chunks(extractedLines)) {
+        await tx.rfqLine.createMany({
+          data: some.map((l) => ({
             tenant_id: params.tenantId,
             rfq_id: params.rfqId,
             line_no: l.lineNo,
@@ -712,7 +713,7 @@ export class UnderstandingService {
             description_raw: l.descriptionRaw,
             attributes: l.attributes as object,
             source: l.source as object,
-          },
+          })),
         });
       }
 
