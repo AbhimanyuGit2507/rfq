@@ -19,6 +19,7 @@ interface Person {
   two_step: boolean;
   invite_expires_at: string | null;
   open_requests: number;
+  exceptions: number;
   customers: number;
 }
 interface PasswordLink {
@@ -37,7 +38,7 @@ interface Invited {
 const ROLES = Object.entries(ROLE_WORDS) as Array<[UserRole, (typeof ROLE_WORDS)[UserRole]]>;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const workOf = (p: Person) =>
-  [p.open_requests && plural(p.open_requests, 'open request'), p.customers && plural(p.customers, 'customer')].filter(Boolean).join(' and ');
+  [p.open_requests && plural(p.open_requests, 'open request'), p.customers && plural(p.customers, 'customer'), p.exceptions && plural(p.exceptions, 'exception')].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1');
 
 /** Runs one change, says how it went, and reads the list again. */
 function useChange() {
@@ -239,7 +240,7 @@ function EditPerson({ person, everyone, isMe, onDone }: { person: Person; everyo
       return void finish(run(() => send(`${path}/two-step/reset`, 'POST', { password }), `${person.name} can sign in with the password alone`));
     if (doing === 'hand-over')
       return void finish(
-        run(() => send<{ requests: number; customers: number }>(`${path}/hand-over`, 'POST', { to: heir }), (r) => `Moved ${plural(r.requests, 'request')} and ${plural(r.customers, 'customer')}`),
+        run(() => send(`${path}/hand-over`, 'POST', { to: heir }), `Moved ${work}`),
       );
     void finish(run(() => send(path, 'PATCH', { status: 'disabled', handOverTo: heir }), `${person.name} can no longer sign in`));
   };
@@ -407,7 +408,7 @@ function Rules() {
       key: 'weeklyEmail',
       on: settings.weekly_email,
       title: 'Weekly summary email',
-      text: 'Sent to managers and admins every Monday: requests, quotes sent, quotes won and open work.',
+      text: 'Sent to managers and admins every Monday: requests, quotes sent, quotes won, open work and open exceptions.',
     },
   ];
   return (

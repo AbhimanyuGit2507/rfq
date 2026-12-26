@@ -112,6 +112,16 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
     staleTime: 15_000,
   });
 
+  const { data: exceptions } = useQuery({
+    queryKey: ['money', 'overview'],
+    queryFn: () => apiFetch<{ checks: Array<Record<'mine' | 'done' | 'dismissed', { count: number }>> }>('/v1/money'),
+    enabled: can('money:assigned'),
+    staleTime: 60_000,
+  });
+  const mine = exceptions?.checks.reduce((n, c) => n + c.mine.count, 0);
+  // Somebody who sees only their own has no use for the page before the first one.
+  const hasOwn = exceptions?.checks.some((c) => c.mine.count + c.done.count + c.dismissed.count > 0) ?? false;
+
   const groups: NavGroup[] = [
     {
       items: [
@@ -147,7 +157,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
     {
       title: 'Company',
       items: [
-        { to: '/exceptions', label: 'Exceptions', icon: FileWarning, show: can('money:view') },
+        { to: '/exceptions', label: 'Exceptions', icon: FileWarning, show: can('money:view') || hasOwn, count: mine },
         { to: '/reports', label: 'Reports', icon: ChartColumn, show: can('audit:view') },
         { to: '/onboarding', label: 'Setup', icon: ListChecks, show: can('admin:users') },
         { to: '/team', label: 'Team', icon: Users, show: can('admin:users') },

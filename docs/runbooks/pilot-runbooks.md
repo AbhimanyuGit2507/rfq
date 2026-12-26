@@ -56,3 +56,25 @@
 - Set `GOOGLE_OAUTH_CLIENT_ID` and `_SECRET`, or the `MICROSOFT_` pair, and restart. Each rep then connects under "Your email".
 - "The email was not sent": `sent_emails.error` has the provider's answer. "Connect again" means the provider ended the
   connection, for example after a password change.
+
+## 12. Switching On Sign-in With Google or Microsoft
+- Same client as in section 11. Add a second redirect address: `<WEB_BASE_URL>/sign-in/callback`. The buttons appear by themselves after a restart.
+- Google: the scopes are `openid`, `email` and `profile`. If the consent screen is in testing, only listed test users get in.
+- Microsoft Entra: accounts in any organizational directory and personal accounts. Under Token configuration add the optional claims `email` and `xms_edov` to the
+  ID token. Without `xms_edov`, everybody signs in with the password once and connects the account under Your account.
+- "Not connected to anyone here yet": the provider does not answer for the address. Sign in with the password, then connect it.
+- Somebody left the company: block them under Team. Closing their Google or Microsoft account alone does not end an open session here.
+
+## 13. The First Real QuickBooks Company File
+Nothing here has been tried with a real QuickBooks yet, only with a stand-in that keeps to Conductor's published rules. Do it with a sample file first.
+
+1. **A Windows computer that stays on**, with QuickBooks Desktop. Conductor describes a rented Windows server and Intuit's 30-day trial, which has
+   a sample company with items and customers in it: <https://docs.conductor.is/qbd/test-instance.md>. Do not register the trial, it can lock you out.
+2. **Connect** the file in the Conductor dashboard, with the Web Connector on that computer: <https://docs.conductor.is/quickstart.md>.
+3. **In the app**, as an admin: Settings, ERP. Enter the secret key and the end-user ID. Items, customers and prices arrive by themselves.
+4. **Turn on exception reports** under Exceptions. Two years of invoices take a while. QuickBooks answers one question at a time.
+5. **Run the connection check** under Settings, ERP. Compare the counts with the Item List and the Customer Center (active only), and the monthly totals with a Custom
+   Transaction Detail report, filtered by transaction type Invoice and then Bill, totaled by month. Write down every month that differs, and one document in it.
+6. **Write one estimate:** a request with two items for a test customer, approve, write to the ERP. Compare quantity, unit, price and total in QuickBooks, then delete the estimate there.
+7. **Look at ten exceptions** of different reports together with somebody who knows the company. For each wrong one note the document numbers.
+8. Send the connection check (Download CSV) with the notes. It has no names in it. The notes may.

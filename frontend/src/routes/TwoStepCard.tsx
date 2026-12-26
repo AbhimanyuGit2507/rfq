@@ -60,7 +60,7 @@ export function TwoStepCard() {
   );
 
   return (
-    <SectionCard title="Two-factor authentication" subtitle={on ? 'On. You sign in with your password and a code from your authenticator app.' : 'Off. You sign in with your password only.'}>
+    <SectionCard title="Two-factor authentication" subtitle={on ? 'On. You sign in with your password and a code from your authenticator app.' : 'Off. Signing in does not ask for a code.'}>
       {!setup ? (
         <button type="button" className={`btn ${on ? '' : 'btn-primary'}`} disabled={busy} onClick={() => void start()}>
           {on ? 'Use another phone' : 'Turn on two-factor authentication'}

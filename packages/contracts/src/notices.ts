@@ -8,11 +8,14 @@ export interface NoticePayload {
   reason?: string;
   /** Who did it. */
   by?: string;
+  /** What it is about, when it is one thing. */
+  about?: string;
   /** Whose work it was. */
   from?: string;
   count?: number;
   requests?: number;
   customers?: number;
+  exceptions?: number;
   /** News about the plan of the workspace. */
   plan?: string;
   pilot?: boolean;
@@ -48,7 +51,7 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
     case 'work.handed_over':
       return {
         title: `Work reassigned to you from ${p.from}`,
-        detail: `${count(p.requests ?? 0, 'open request')} and ${count(p.customers ?? 0, 'customer')}`,
+        detail: [count(p.requests ?? 0, 'open request'), count(p.customers ?? 0, 'customer'), ...(p.exceptions ? [count(p.exceptions, 'exception')] : [])].join(', '),
         to: '/inbox',
       };
     case 'approval.needed':
@@ -59,6 +62,10 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
       return { title: `${p.by} sent ${p.quoteNumber} back to you`, detail: p.note ?? undefined, to: request };
     case 'money.found':
       return { title: `${count(p.count ?? 0, 'open exception')} in your ERP records`, detail: 'Bills, invoices, orders and stock to review.', to: '/exceptions' };
+    case 'money.assigned':
+      return (p.count ?? 1) > 1
+        ? { title: `${p.by} assigned you ${p.count} exceptions`, detail: p.about, to: '/exceptions?show=mine' }
+        : { title: `${p.by} assigned you an exception`, detail: p.about, to: '/exceptions?show=mine' };
     case 'plan.ending':
       return { title: `Your ${p.pilot ? 'pilot' : `${p.plan} plan`} ends on ${day(p.endsAt)}`, detail: 'Tell us how you want to go on, so your quotes do not stop.', to: '/plan' };
     case 'plan.overdue':

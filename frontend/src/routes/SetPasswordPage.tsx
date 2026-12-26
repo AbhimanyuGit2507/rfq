@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import { ROLE_WORDS, type UserRole } from '@cd/contracts';
 import { apiFetch, ApiError, setCsrfToken } from '../api/client';
+import { goToProvider, ProviderButtons, type ProviderName } from '../components/ProviderButtons';
 import { Brand } from '../components/PublicPage';
 
 const MIN_LENGTH = 10;
@@ -61,6 +62,18 @@ export function SetPasswordPage() {
       // Someone else can be signed in on this computer; the sign-in page has to find out.
       await qc.invalidateQueries({ queryKey: ['auth', 'me'] });
       navigate('/login', { replace: true, state: { email, passwordSet: true } });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection and try again.');
+      setSaving(false);
+    }
+  };
+
+  /** Joins without a password. The invitation goes along, and is used up only when the account fits it. */
+  const joinWith = async (id: ProviderName) => {
+    setError(null);
+    setSaving(true);
+    try {
+      await goToProvider(id, 'start', { invitation: token, name: (name ?? link!.name).trim() || undefined });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection and try again.');
       setSaving(false);
@@ -151,6 +164,7 @@ export function SetPasswordPage() {
                 {saving ? 'Saving…' : link.invited ? 'Join' : 'Save password'}
               </button>
             </form>
+            {link.invited && <ProviderButtons verb="Join" disabled={saving} choose={(_, id) => void joinWith(id)} />}
           </>
         ) : (
           <p className="text-sm text-slate-600">Checking your link…</p>

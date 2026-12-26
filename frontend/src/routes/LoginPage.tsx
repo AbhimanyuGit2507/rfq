@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, useLocation } from 'react-router-dom';
 import { apiFetch, ApiError, setCsrfToken } from '../api/client';
 import { HexMark } from '../components/HexMark';
+import { goToProvider, ProviderButtons } from '../components/ProviderButtons';
 import { Brand } from '../components/PublicPage';
 import { useAuth } from '../lib/auth';
 
@@ -16,18 +18,20 @@ const DEMO_USERS = import.meta.env.DEV
 const DEMO_PASSWORD = 'Counterdesk123!';
 
 export function LoginPage() {
+  const qc = useQueryClient();
   const { session, refetch } = useAuth();
-  const from = useLocation().state as { email?: string; passwordSet?: boolean } | null;
+  const from = useLocation().state as { email?: string; passwordSet?: boolean; pendingToken?: string } | null;
   const [email, setEmail] = useState(from?.email ?? '');
   const [password, setPassword] = useState('');
-  const [pendingToken, setPendingToken] = useState<string | null>(null);
+  const [pendingToken, setPendingToken] = useState<string | null>(from?.pendingToken ?? null);
   const [mfaCode, setMfaCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // Leaving only once the session has loaded: going earlier bounced people straight back here.
-  if (session) return <Navigate to="/today" replace />;
+  // Whoever still owes a code came back from Google or Microsoft, and is not the one signed in here.
+  if (session && !pendingToken) return <Navigate to="/today" replace />;
 
   const run = async (e: React.FormEvent, fn: () => Promise<void>) => {
     e.preventDefault();
@@ -81,7 +85,10 @@ export function LoginPage() {
         body: JSON.stringify({ pendingToken, code: mfaCode }),
       });
       setCsrfToken(res.csrfToken);
+      // Nothing of whoever was signed in here before may be shown.
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth' });
       await refetch();
+      setPendingToken(null);
     });
 
   return (
@@ -165,6 +172,7 @@ export function LoginPage() {
               <button type="button" className="link" disabled={submitting} onClick={(e) => void forgot(e)}>
                 Forgot password?
               </button>
+              <ProviderButtons verb="Sign in" disabled={submitting} choose={(e, id) => void run(e, () => goToProvider(id, 'start'))} />
             </form>
           )}
 

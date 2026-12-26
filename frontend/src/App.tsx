@@ -41,6 +41,7 @@ const BuyerQuoteLinkPage = page(() => import('./routes/BuyerPage'), 'BuyerQuoteL
 const SourcingPage = page(phase3, 'SourcingPage');
 const ApprovalsPage = page(() => import('./routes/ApprovalsPage'), 'ApprovalsPage');
 const SetPasswordPage = page(() => import('./routes/SetPasswordPage'), 'SetPasswordPage');
+const SignInCallbackPage = page(() => import('./routes/SignInCallbackPage'), 'SignInCallbackPage');
 const QuotePreviewPage = page(() => import('./routes/QuotePreviewPage'), 'QuotePreviewPage');
 
 const queryClient = new QueryClient({
@@ -148,6 +149,7 @@ function CustomerApp() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/set-password" element={<SetPasswordPage />} />
+        <Route path="/sign-in/callback" element={<SignInCallbackPage />} />
         <Route path="/q/:token" element={<BuyerQuoteLinkPage />} />
         <Route
           path="/"
@@ -165,7 +167,7 @@ function CustomerApp() {
           <Route path="followups" element={<FollowupsPage />} />
           <Route path="sourcing" element={<SourcingPage />} />
           <Route path="reports" element={<For any={['audit:view']}><ReportsPage /></For>} />
-          <Route path="exceptions" element={<For any={['money:view']}><ExceptionsPage /></For>} />
+          <Route path="exceptions" element={<For any={['money:assigned']}><ExceptionsPage /></For>} />
           <Route path="money" element={<Navigate to="/exceptions" replace />} />
           <Route path="rfq/:id" element={<WorkbenchPage />} />
           <Route path="quote/:id/preview" element={<QuotePreviewPage />} />

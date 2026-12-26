@@ -18,7 +18,7 @@ export function PrivacyPage() {
         </p>
       </Part>
       <Part title="When you sign in">
-        <p>People who use Counterdesk at work get one cookie, which keeps them signed in. What the product does with your company’s data is on the{' '}
+        <p>People who use Counterdesk at work get one cookie, which keeps them signed in. If you choose to sign in with Google or Microsoft, a second one is kept for up to ten minutes until you are back, and we store your address there and the number of your account so that we know you the next time. What the product does with your company’s data is on the{' '}
           <a href="/security" className="link underline">
             security page
           </a>

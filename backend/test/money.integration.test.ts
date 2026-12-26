@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { type Distributor, dummyDistributor, type TradingHistory, tradingHistory } from '@cd/eval';
+import { limitsOf } from '@cd/contracts';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuthService } from '../src/modules/auth/auth.service.js';
@@ -75,6 +76,17 @@ describe.each(all)('exceptions in $name', (books) => {
     return tenancy.withTenant(TENANT, (tx) => tx.moneyFinding.findMany({ where: { status } }));
   };
 
+  const as = async (role: string, name = role) => {
+    const { tenancy } = await services();
+    const [id, email] = [crypto.randomUUID(), `${name.toLowerCase()}-money@acme.test`];
+    await tenancy.withTenant(TENANT, (tx) => tx.user.create({ data: { id, tenant_id: TENANT, name, email, role } }));
+    await stack.get(PlatformService).createIdentity(id, TENANT, email, await stack.get(AuthService).hashPassword('A-long-password-1'));
+    const res = await request(stack.app.getHttpServer()).post('/v1/auth/login').send({ email, password: 'A-long-password-1' }).expect(200);
+    const call = (method: 'get' | 'post', url: string, body?: object) =>
+      request(stack.app.getHttpServer())[method](url).set('Cookie', res.headers['set-cookie'] as unknown as string[]).set('X-CSRF-Token', res.body.csrfToken).send(body);
+    return Object.assign(call, { id });
+  };
+
   beforeAll(async () => {
     books.setUp?.();
     stack = await startStack({ ERP_ALLOW_PRIVATE_HOSTS: 'true' });
@@ -136,6 +148,66 @@ describe.each(all)('exceptions in $name', (books) => {
     console.log(JSON.stringify({ documents: books.h.documents.length, wrong: wrong.length, first: wrong.slice(0, 5) }));
     expect(wrong).toEqual([]);
   }, 240_000);
+
+  it('checks the connection: what it holds, month by month, to compare with the ERP’s own reports', async () => {
+    const { tenancy, erp } = await services();
+    const asked = 'server' in books ? (books.server as PretendQuickBooks).log.length : 0;
+    expect((await stack.api('get', '/v1/erp/check').expect(200)).body).toEqual({ report: null });
+    const { report } = (await stack.api('post', '/v1/erp/check').expect(200)).body as { report: any };
+    const row = (area: string, name: string) => report.rows.find((r: any) => r.area === area && r.name === name);
+
+    expect(report.provider).toBe(books.provider);
+    expect(row('Connection', 'Answers')).toMatchObject({ state: 'ok', value: expect.stringMatching(/seconds?$/) });
+    expect(row('Connection', 'Live price and stock')).toMatchObject({ state: 'ok' });
+    const kept = await tenancy.withTenant(TENANT, async (tx) => ({ items: await tx.catalogItem.count({ where: { is_active: true } }), customers: await tx.customer.count({ where: { is_active: true } }) }));
+    expect(row('Items', 'Read').value).toBe(kept.items.toLocaleString('en-US'));
+    expect(row('Customers', 'Read').value).toBe(kept.customers.toLocaleString('en-US'));
+    // Nobody has chosen one yet, and without it such a quote cannot be written.
+    expect(row('Quotes and orders', 'Item for freight')).toMatchObject({ state: 'look', value: 'Not chosen' });
+    // In Odoo an order that was billed in part has a real invoice of its own, which the history only notes on the order.
+    const billed = books.provider !== 'ODOO' ? [] : books.h.documents.filter((x) => x.kind === 'SALES_ORDER' && x.lines.some((l) => l.billed))
+      .map((x) => ({ kind: 'INVOICE', date: x.date, lines: x.lines.map((l) => ({ amount: Math.round((l.billed ?? 0) * l.price * 100) / 100 })) }));
+    const held = [...books.h.documents, ...billed];
+    const count = (kind: string) => held.filter((x) => x.kind === kind).length.toLocaleString('en-US');
+    expect(row('Records', 'Invoices')).toMatchObject({ state: 'ok', value: count('INVOICE') });
+    expect(row('Records', 'Supplier bills')).toMatchObject({ state: 'ok', value: count('BILL') });
+
+    // Twelve whole months and this one so far, newest first.
+    expect(report.months).toHaveLength(13);
+    expect(report.months[0].month).toBe(dayOf(new Date()).slice(0, 7));
+    const unlike = report.months.flatMap((m: any) =>
+      (['INVOICE', 'BILL'] as const).flatMap((kind) => {
+        const docs = held.filter((x) => x.kind === kind && x.date.startsWith(m.month));
+        const total = docs.reduce((sum, x) => sum + x.lines.reduce((s, l) => s + l.amount, 0), 0);
+        const got = kind === 'INVOICE' ? m.invoices : m.bills;
+        return got.count === docs.length && Math.abs(Number(got.total) - total) <= 0.01 * docs.length + 0.01 ? [] : [[m.month, kind, docs.length, total, got]];
+      }),
+    );
+    expect(unlike).toEqual([]);
+
+    // It can be shown to anybody who helps with the set-up: nobody's name is in it, and it changed nothing in the ERP.
+    const names = await tenancy.withTenant(TENANT, (tx) => tx.customer.findMany({ select: { name: true } }));
+    expect(names.filter((n) => JSON.stringify(report).includes(n.name))).toEqual([]);
+    if ('server' in books) expect((books.server as PretendQuickBooks).log.slice(asked).filter((r) => r.method !== 'GET')).toEqual([]);
+
+    expect((await stack.api('get', '/v1/erp/check').expect(200)).body.report).toEqual(report);
+    const csv = (await stack.api('get', '/v1/erp/check.csv').expect(200)).text;
+    expect(csv).toContain('Area,What,Value,Result,Note');
+    expect(csv).toContain(`Invoices in ${report.months[1].month}`);
+    await (await as('manager', 'checks'))('post', '/v1/erp/check').expect(403);
+
+    // An ERP that is switched off is said, and the rest is still told.
+    const health = erp.checkHealth;
+    try {
+      erp.checkHealth = async () => ({ provider: books.provider, ok: false, status: 'offline' as const, message: 'QuickBooks is closed', checkedAt: '' }) as never;
+      const off = (await stack.api('post', '/v1/erp/check').expect(200)).body.report;
+      expect(off.rows[0]).toMatchObject({ area: 'Connection', name: 'Answers', state: 'stop', hint: 'QuickBooks is closed' });
+      expect(off.rows.find((r: any) => r.name === 'Live price and stock')).toBeUndefined();
+      expect(off.months).toHaveLength(13);
+    } finally {
+      erp.checkHealth = health;
+    }
+  }, 60_000);
 
   it('finds every planted mistake with the right amount, and nothing else', async () => {
     const { money, tenancy } = await services();
@@ -200,13 +272,13 @@ describe.each(all)('exceptions in $name', (books) => {
     const { text, headers } = await stack.api('get', '/v1/money/findings.csv?kind=DEAD_STOCK').expect(200);
     expect(headers['content-disposition']).toContain('exceptions.csv');
     const lines = text.split('\n');
-    expect(lines[0]).toBe('Report,Exception,Details,Date,Amount,Note,Reviewed by,Reviewed on');
+    expect(lines[0]).toBe('Report,Exception,Details,Date,Amount,Assigned to,Note,Reviewed by,Reviewed on');
     expect(lines).toHaveLength(body.total + 1);
     expect(text).toContain(Number(body.items[0].amount).toFixed(2));
     await stack.api('get', '/v1/money/findings.csv?kind=NOPE').expect(400);
   });
 
-  it('tells managers once, and reps never see it', async () => {
+  it('tells managers once', async () => {
     const { tenancy } = await services();
     const told = await tenancy.withTenant(TENANT, (tx) => tx.notification.findMany({ where: { kind: 'money.found' } }));
     const people = await tenancy.withTenant(TENANT, (tx) => tx.user.findMany({ where: { id: { in: told.map((t) => t.user_id!) } }, select: { role: true } }));
@@ -214,22 +286,162 @@ describe.each(all)('exceptions in $name', (books) => {
     // The checks ran three times by now.
     expect(new Set(told.map((t) => t.user_id)).size).toBe(told.length);
     expect(people.every((r) => r.role === 'manager' || r.role === 'admin')).toBe(true);
-
-    const as = async (role: string) => {
-      const [id, email] = [crypto.randomUUID(), `${role}-money@acme.test`];
-      await tenancy.withTenant(TENANT, (tx) => tx.user.create({ data: { id, tenant_id: TENANT, name: role, email, role } }));
-      await stack.get(PlatformService).createIdentity(id, TENANT, email, await stack.get(AuthService).hashPassword('A-long-password-1'));
-      const res = await request(stack.app.getHttpServer()).post('/v1/auth/login').send({ email, password: 'A-long-password-1' }).expect(200);
-      return (method: 'get' | 'post', url: string, body?: object) =>
-        request(stack.app.getHttpServer())[method](url).set('Cookie', res.headers['set-cookie'] as unknown as string[]).set('X-CSRF-Token', res.body.csrfToken).send(body);
-    };
-    const [rep, manager] = [await as('rep'), await as('manager')];
-    await rep('get', '/v1/money').expect(403);
-    await rep('get', '/v1/money/findings').expect(403);
-    await rep('get', '/v1/money/findings.csv?kind=DEAD_STOCK').expect(403);
-    await manager('get', '/v1/money').expect(200);
-    await manager('post', '/v1/money/records', { on: false }).expect(403);
   });
+
+  it('works with the limits a manager sets, from the moment they are saved', async () => {
+    const { money, tenancy } = await services();
+    const dead = async (more = '') => (await stack.api('get', `/v1/money/findings?kind=DEAD_STOCK&limit=200${more}`).expect(200)).body;
+    const check = async (kind: string) => (await stack.api('get', '/v1/money').expect(200)).body.checks.find((c: any) => c.kind === kind);
+    const standard = await dead();
+    expect((await check('DEAD_STOCK')).limits).toEqual({ on: true, amount: 100, value: 12 });
+    // Between two of them, so that some stay and some go.
+    const at = Math.ceil(Number(standard.items[Math.floor(standard.items.length / 2)].amount));
+    const big = standard.items.filter((f: any) => Number(f.amount) >= at).map((f: any) => f.id);
+    expect(big.length).toBeGreaterThan(0);
+    expect(big.length).toBeLessThan(standard.total);
+    const save = (body: object) => stack.api('post', '/v1/money/limits', body);
+    await save({ kind: 'DEAD_STOCK', on: true, amount: at, value: 12 }).expect(200);
+    expect((await dead()).items.map((f: any) => f.id)).toEqual(big);
+    expect((await check('DEAD_STOCK')).limits.amount).toBe(at);
+    // Two at once: whichever ends last has read the limits that hold.
+    await Promise.all([money.check(TENANT, now), save({ kind: 'DEAD_STOCK', on: true, amount: at + 1_000_000, value: 12 }).expect(200)]);
+    expect((await dead()).total).toBe(0);
+
+    await save({ kind: 'DEAD_STOCK', on: false, amount: 100, value: 12 }).expect(200);
+    await money.check(TENANT, now);
+    expect(await check('DEAD_STOCK')).toMatchObject({ limits: { on: false }, open: { count: 0 } });
+    expect((await check('BILL_TWICE')).open.count).toBeGreaterThan(0);
+
+    await save({ kind: 'DEAD_STOCK', on: true, amount: 100, value: 12 }).expect(200);
+    expect((await dead()).items.map((f: any) => f.id)).toEqual(standard.items.map((f: any) => f.id));
+
+    const due = (await stack.api('get', '/v1/money/findings?kind=OVERDUE&limit=200').expect(200)).body.items;
+    const late = Math.max(...due.flatMap((f: any) => f.proof.rows.map((r: any) => r[3])));
+    await save({ kind: 'OVERDUE', on: true, amount: 1, value: late - 1 }).expect(200);
+    const left = (await stack.api('get', '/v1/money/findings?kind=OVERDUE&limit=200').expect(200)).body.items;
+    expect(left.length).toBeGreaterThan(0);
+    expect(left.flatMap((f: any) => f.proof.rows.map((r: any) => r[3])).every((d: number) => d === late)).toBe(true);
+    await save({ kind: 'OVERDUE', on: true, amount: 1, value: 0 }).expect(200);
+
+    // Standard limits are not kept, so that a better standard reaches everyone who never chose.
+    const kept = await tenancy.withTenant(TENANT, async (tx) => ({
+      limits: (await tx.tenantSettings.findFirst())!.exception_limits,
+      log: await tx.auditEvent.count({ where: { action: 'money.limits' } }),
+    }));
+    expect(kept).toEqual({ limits: {}, log: 6 });
+    const refused = await save({ kind: 'DEAD_STOCK', on: true, amount: 100, value: 99 }).expect(400);
+    expect(JSON.stringify(refused.body)).toContain('Months without sales has to be a whole number from 3 to 24.');
+    await save({ kind: 'NOPE', on: true, amount: 1, value: null }).expect(400);
+  }, 60_000);
+
+  it('lets a manager assign exceptions, and shows a rep only the ones that are theirs', async () => {
+    const { tenancy } = await services();
+    const [rep, manager, looker] = [await as('rep', 'Robin'), await as('manager', 'Marlo'), await as('readonly', 'Lee')];
+    const seen = async (who: typeof rep) => (await who('get', '/v1/money/findings?limit=200').expect(200)).body;
+    const { items } = (await manager('get', '/v1/money/findings?kind=OVERDUE&limit=200').expect(200)).body;
+    const [mine, other] = items;
+
+    // Nothing of the company's records before there is a reason to.
+    expect((await rep('get', '/v1/money').expect(200)).body).toMatchObject({ coverage: { on: true, provider: null, kinds: [] } });
+    expect(await seen(rep)).toEqual({ items: [], total: 0 });
+    await looker('get', '/v1/money').expect(403);
+
+    await rep('post', '/v1/money/assign', { id: mine.id, to: rep.id }).expect(403);
+    await rep('post', '/v1/money/limits', { kind: 'OVERDUE', on: false, amount: 1, value: 0 }).expect(403);
+    await manager('post', '/v1/money/assign', { id: mine.id, to: looker.id }).expect(400);
+    await manager('post', '/v1/money/assign', { id: mine.id, to: rep.id }).expect(200);
+    expect((await manager('get', '/v1/money/findings?kind=OVERDUE').expect(200)).body.items[0].assignedTo).toEqual({ id: rep.id, name: 'Robin' });
+    const told = await tenancy.withTenant(TENANT, (tx) => tx.notification.findMany({ where: { kind: 'money.assigned' } }));
+    expect(told).toMatchObject([{ user_id: rep.id, payload: { by: 'Marlo', count: 1, about: mine.proof.title } }]);
+
+    expect((await seen(rep)).items.map((f: any) => f.id)).toEqual([mine.id]);
+    const overview = (await rep('get', '/v1/money').expect(200)).body;
+    expect(overview.checks.filter((c: any) => c.open.count > 0)).toMatchObject([{ kind: 'OVERDUE', open: { count: 1 }, mine: { count: 1 } }]);
+    const csv = (await rep('get', '/v1/money/findings.csv?kind=OVERDUE').expect(200)).text.split('\n');
+    expect(csv).toHaveLength(2);
+    expect(csv[1]).toContain('Robin');
+    await rep('post', `/v1/money/findings/${other.id}`, { status: 'done' }).expect(404);
+    await rep('post', `/v1/money/findings/${mine.id}`, { status: 'done', note: 'Paid today' }).expect(200);
+    expect((await manager('get', '/v1/money/findings?kind=OVERDUE&status=done').expect(200)).body.items[0]).toMatchObject({ id: mine.id, note: 'Paid today', settledBy: 'Robin' });
+    await manager('post', `/v1/money/findings/${mine.id}`, { status: 'open' }).expect(200);
+
+    // A whole report at once, with one notice for all of it.
+    await manager('post', '/v1/money/assign', { kind: 'BILL_TWICE', to: rep.id }).expect(200);
+    const twice = (await manager('get', '/v1/money/findings?kind=BILL_TWICE').expect(200)).body;
+    expect(twice.items.every((f: any) => f.assignedTo.id === rep.id)).toBe(true);
+    expect((await manager('get', '/v1/money/findings?mine=true').expect(200)).body.total).toBe(0);
+    expect(await tenancy.withTenant(TENANT, (tx) => tx.notification.count({ where: { kind: 'money.assigned' } }))).toBe(2);
+    // Taking one back says nothing to anybody.
+    await manager('post', '/v1/money/assign', { id: twice.items[0].id, to: null }).expect(200);
+    expect((await seen(rep)).total).toBe(twice.total);
+    expect(await tenancy.withTenant(TENANT, (tx) => tx.notification.count({ where: { kind: 'money.assigned' } }))).toBe(2);
+    expect(await tenancy.withTenant(TENANT, (tx) => tx.auditEvent.count({ where: { action: 'money.assigned' } }))).toBe(3);
+
+    // Whoever leaves hands them on with the rest of their work.
+    await stack.api('patch', `/v1/users/${rep.id}`, { status: 'disabled', handOverTo: manager.id }).expect(200);
+    expect((await manager('get', '/v1/money/findings?mine=true&limit=200').expect(200)).body.total).toBe(twice.total);
+    await stack.api('patch', `/v1/users/${manager.id}`, { status: 'disabled' }).expect(200);
+    expect(await tenancy.withTenant(TENANT, (tx) => tx.moneyFinding.count({ where: { assigned_to: { not: null } } }))).toBe(0);
+  });
+
+  it('gives nothing that comes back to someone who has left, and assigns a very long report', async () => {
+    const { tenancy } = await services();
+    const kim = await as('rep', 'Kim');
+    const save = (body: object) => stack.api('post', '/v1/money/limits', body).expect(200);
+    const inTenant = <T>(fn: Parameters<typeof tenancy.withTenant<T>>[1]) => tenancy.withTenant(TENANT, fn);
+    const held = () => inTenant((tx) => tx.moneyFinding.count({ where: { assigned_to: kim.id, status: 'open' } }));
+
+    await stack.api('post', '/v1/money/assign', { kind: 'DEAD_STOCK', to: kim.id }).expect(200);
+    const [due] = (await stack.api('get', '/v1/money/findings?kind=OVERDUE').expect(200)).body.items;
+    await stack.api('post', '/v1/money/assign', { id: due.id, to: kim.id }).expect(200);
+    await stack.api('post', `/v1/money/findings/${due.id}`, { status: 'done' }).expect(200);
+    expect(await held()).toBeGreaterThan(0);
+    await save({ kind: 'DEAD_STOCK', on: false, amount: 100, value: 12 });
+    await save({ kind: 'DEAD_STOCK', on: true, amount: 100, value: 12 });
+    // Turning a report off and on takes nothing away from somebody who is still here.
+    expect(await held()).toBeGreaterThan(0);
+
+    await save({ kind: 'DEAD_STOCK', on: false, amount: 100, value: 12 });
+    await stack.api('patch', `/v1/users/${kim.id}`, { status: 'disabled' }).expect(200);
+    await save({ kind: 'DEAD_STOCK', on: true, amount: 100, value: 12 });
+    await stack.api('post', `/v1/money/findings/${due.id}`, { status: 'open' }).expect(200);
+    expect(await inTenant((tx) => tx.moneyFinding.count({ where: { kind: 'DEAD_STOCK', status: 'open' } }))).toBeGreaterThan(0);
+    expect(await held()).toBe(0);
+
+    const sam = await as('rep', 'Sam');
+    const many = 40_000;
+    try {
+      await inTenant((tx) => tx.$executeRaw`
+        INSERT INTO public.money_findings (tenant_id, kind, fingerprint, amount, happened_on, proof)
+        SELECT ${TENANT}::uuid, 'LATE_ORDER', 'many-' || n, 1, now(), '{"title": "Many"}' FROM generate_series(1, ${many}::int) n`);
+      await stack.api('post', '/v1/money/assign', { kind: 'LATE_ORDER', to: sam.id }).expect(200);
+      expect(await inTenant((tx) => tx.moneyFinding.count({ where: { assigned_to: sam.id } }))).toBeGreaterThanOrEqual(many);
+    } finally {
+      await inTenant((tx) => tx.$executeRaw`DELETE FROM public.money_findings WHERE fingerprint LIKE 'many-%'`);
+      await stack.api('post', '/v1/money/assign', { kind: 'LATE_ORDER', to: null }).expect(200);
+    }
+  }, 60_000);
+
+  it('empties a report that is turned off, also while it cannot run', async () => {
+    const { documents } = await services();
+    const open = async () => (await stack.api('get', '/v1/money').expect(200)).body.checks.find((c: any) => c.kind === 'BILL_TWICE').open.count;
+    const [coverage, before] = [documents.coverage, await open()];
+    expect(before).toBeGreaterThan(0);
+    try {
+      documents.coverage = async (...a) => {
+        const c = await coverage.apply(documents, a);
+        return { ...c, kinds: c.kinds.map((k) => (k.kind === 'BILL' ? { ...k, unavailable: 'This user cannot see supplier bills' } : k)) };
+      };
+      await stack.api('post', '/v1/money/limits', { kind: 'BILL_TWICE', on: true, amount: 5, value: null }).expect(200);
+      expect(await open()).toBe(before);
+      await stack.api('post', '/v1/money/limits', { kind: 'BILL_TWICE', on: false, amount: 0, value: null }).expect(200);
+      expect(await open()).toBe(0);
+    } finally {
+      documents.coverage = coverage;
+    }
+    await stack.api('post', '/v1/money/limits', { kind: 'BILL_TWICE', on: true, amount: 0, value: null }).expect(200);
+    expect(await open()).toBe(before);
+  }, 60_000);
 
   it('drops a finding once it is put right in the ERP, by a change or by a deletion', async () => {
     const { documents, money } = await services();
@@ -285,10 +497,10 @@ describe.each(all)('exceptions in $name', (books) => {
       // The cost goes from 10 to 10.50 and then to 12. A customer pays 15 all along.
       for (const [ago, cost] of [[200, 10], [120, 10.5], [20, 12]] as const) await add('BILL', ago, 100, cost);
       for (const [ago, qty] of [[150, 5], [60, 1000], [5, 10]] as const) await add('INVOICE', ago, qty, 15);
-      up = await CHECKS.COST_UP(tx, dayOf(now));
+      up = await CHECKS.COST_UP(tx, dayOf(now), limitsOf('COST_UP', {}));
       const order = await add('PURCHASE_ORDER', 12, 100, 11);
       await add('BILL', 10, 100, 12, { links: [`PURCHASE_ORDER:${order.erp_document_id}`] });
-      const over = async () => (await CHECKS.BILL_OVER_PRICE(tx, dayOf(now))).map((f) => f.amount);
+      const over = async () => (await CHECKS.BILL_OVER_PRICE(tx, dayOf(now), limitsOf('BILL_OVER_PRICE', {}))).map((f) => f.amount);
       before = await over();
       const credit = await add('VENDOR_CREDIT', 3, 1, 60, { links: [`BILL:t${n}`] });
       linked = await over();
@@ -345,9 +557,40 @@ describe.each(all)('exceptions in $name', (books) => {
     }
   }, 60_000);
 
+  it('keeps what another reading has finished meanwhile', async () => {
+    const { documents, erp } = await services();
+    const [soon, reader] = [erp.syncSoon, erp.documentReader];
+    erp.syncSoon = async () => undefined as never;
+    const complete = async () => (await documents.coverage(TENANT, now)).kinds.filter((k) => k.isComplete).length;
+    try {
+      await stack.api('post', '/v1/money/records', { on: false }).expect(200);
+      await stack.api('post', '/v1/money/records', { on: true }).expect(200);
+      let wasOvertaken = false;
+      erp.documentReader = (...a) => {
+        const ask = reader.apply(erp, a);
+        return async (q) => {
+          if (!wasOvertaken) {
+            wasOvertaken = true;
+            await documents.refresh(TENANT, { now });
+            expect(await complete()).toBe(6);
+          }
+          return ask(q);
+        };
+      };
+      await documents.refresh(TENANT, { now, budgetMs: 500 });
+      expect(wasOvertaken).toBe(true);
+      expect(await complete()).toBe(6);
+    } finally {
+      Object.assign(erp, { syncSoon: soon, documentReader: reader });
+    }
+  }, 60_000);
+
   it('deletes the copy and the findings when an admin turns it off', async () => {
     const { tenancy, documents } = await services();
+    await stack.api('post', '/v1/erp/check').expect(200);
     await stack.api('post', '/v1/money/records', { on: false }).expect(200);
+    // The connection check has monthly totals of the copy in it.
+    expect((await stack.api('get', '/v1/erp/check').expect(200)).body.report).toBeNull();
     const left = await tenancy.withTenant(TENANT, async (tx) => [await tx.erpDocument.count(), await tx.erpDocumentLine.count(), await tx.moneyFinding.count(), await tx.syncCursor.count({ where: { entity: 'documents' } })]);
     expect(left).toEqual([0, 0, 0, 0]);
     expect(await documents.refresh(TENANT, { now })).toBe(false);

@@ -18,6 +18,8 @@ export interface AuthMeResponse {
     role: UserRole;
     permissions: Permission[];
     twoStep: boolean;
+    /** The ways this person can sign in. */
+    signIn: { password: boolean; accounts: Array<{ provider: 'google' | 'microsoft'; email: string }> };
     /** The workspace asks everyone for sign-in codes and this person has none yet. */
     mustAddTwoStep: boolean;
     emailAlerts: boolean;
