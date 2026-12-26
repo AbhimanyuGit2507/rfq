@@ -110,7 +110,7 @@ export class SettingsController {
         throw new AppError('FORBIDDEN', 'Only an admin can change this', HttpStatus.FORBIDDEN);
       }
       if (body.requireTwoStep && !(await this.platform.lookupLogin(session.email))?.mfa_enabled) {
-        throw new AppError('VALIDATION_FAILED', 'Turn on sign-in codes for yourself first, under Your account', HttpStatus.BAD_REQUEST);
+        throw new AppError('VALIDATION_FAILED', 'Turn on two-factor authentication for yourself first, under Your account', HttpStatus.BAD_REQUEST);
       }
     }
     return this.tenancy.withTenant(session.tenantId, async (tx) => {

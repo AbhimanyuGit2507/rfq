@@ -23,7 +23,7 @@ async function toLogo(file: File): Promise<string> {
 const FIELDS = [
   ['companyName', 'Company name'],
   ['phone', 'Phone'],
-  ['email', 'Email buyers can write to'],
+  ['email', 'Contact email'],
 ] as const;
 
 export function CompanyDetails() {
@@ -62,7 +62,7 @@ export function CompanyDetails() {
   };
 
   return (
-    <SectionCard title="Your company" subtitle="Shown to buyers on quotes, the PDF and the page they accept from.">
+    <SectionCard title="Your company" subtitle="Shown to buyers on quotes, PDFs and the online acceptance page.">
       <form onSubmit={save} className="grid gap-3 text-sm md:grid-cols-2 [&>*]:min-w-0">
         {FIELDS.map(([key, label]) => (
           <label key={key}>
@@ -75,11 +75,11 @@ export function CompanyDetails() {
           <textarea className="field w-full" rows={3} value={form.address ?? ''} onChange={(e) => set('address', e.target.value)} />
         </label>
         <label className="md:col-span-2">
-          <span className="label">Terms printed on every quote</span>
+          <span className="label">Terms and conditions</span>
           <textarea className="field w-full" rows={3} value={form.termsText ?? ''} onChange={(e) => set('termsText', e.target.value)} />
         </label>
         <label className="md:col-span-2">
-          <span className="label">Line at the bottom of the quote</span>
+          <span className="label">Quote footer</span>
           <input className="field w-full" value={form.footerNote ?? ''} onChange={(e) => set('footerNote', e.target.value)} />
         </label>
         <div className="md:col-span-2">

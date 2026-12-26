@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MONEY_WORDS, type MoneyColumn, type MoneyKind, type MoneyProof } from '@cd/contracts';
-import { CircleCheck, CircleDollarSign } from 'lucide-react';
+import { MONEY_GROUPS, MONEY_WORDS, type MoneyColumn, type MoneyKind, type MoneyProof } from '@cd/contracts';
+import { ChevronDown, CircleCheck, Download, FileWarning } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
 import { EmptyState, Loading, PageHeader, Tabs, useToast } from '../components/ui';
@@ -52,7 +52,7 @@ function Proof({ proof }: { proof: MoneyProof }) {
   if (proof.rows.length === 0) return null;
   return (
     <div className="mt-3 overflow-x-auto">
-      <table className="w-full text-sm" aria-label={`What this rests on: ${proof.title}`}>
+      <table className="w-full text-sm" aria-label={`Records behind ${proof.title}`}>
         <thead>
           <tr className="border-b border-slate-200 text-slate-600">
             {proof.columns.map((c) => (
@@ -96,7 +96,7 @@ function FindingRow({ finding, settle, busy }: { finding: Finding; busy: boolean
       <p className="text-slate-600">{proof.detail}</p>
       {finding.status !== 'open' && (
         <p className="mt-1 text-sm text-slate-600">
-          {finding.settledBy ?? 'Someone'} marked this {finding.status === 'done' ? 'done' : 'as no problem'}
+          {finding.status === 'done' ? 'Resolved' : 'Dismissed'} by {finding.settledBy ?? 'a former user'}
           {finding.settledAt ? ` on ${formatDate(finding.settledAt)}` : ''}
           {finding.note ? `: ${finding.note}` : ''}
         </p>
@@ -109,15 +109,15 @@ function FindingRow({ finding, settle, busy }: { finding: Finding; busy: boolean
               <>
                 <input aria-label={`Note on ${proof.title}`} placeholder="Note (optional)" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className="field max-w-sm flex-1 py-1.5" />
                 <button type="button" disabled={busy} onClick={() => void settle(finding.id, 'done', note)} className="btn btn-primary">
-                  Done
+                  Mark resolved
                 </button>
                 <button type="button" disabled={busy} onClick={() => void settle(finding.id, 'dismissed', note)} className="btn">
-                  Not a problem
+                  Dismiss
                 </button>
               </>
             ) : (
               <button type="button" disabled={busy} onClick={() => void settle(finding.id, 'open')} className="btn">
-                Put it back on the list
+                Reopen
               </button>
             )}
           </div>
@@ -141,7 +141,7 @@ function Check({ kind, status }: { kind: MoneyKind; status: Status }) {
     setBusy(true);
     try {
       await apiFetch(`/v1/money/findings/${id}`, { method: 'POST', body: JSON.stringify({ status: to, note: note?.trim() || null }) });
-      notify('success', to === 'open' ? 'Back on the list' : to === 'done' ? 'Marked as done' : 'Marked as no problem');
+      notify('success', to === 'open' ? 'Exception reopened' : to === 'done' ? 'Marked as resolved' : 'Exception dismissed');
     } catch (err) {
       notify('error', err instanceof ApiError ? err.message : 'This was not saved. Try again.');
     } finally {
@@ -152,9 +152,14 @@ function Check({ kind, status }: { kind: MoneyKind; status: Status }) {
   const words = MONEY_WORDS[kind];
   return (
     <div className="border-t border-slate-200">
-      <div className="px-4 py-3 text-sm text-slate-600 sm:px-5">
-        <p>{words.how}</p>
-        {status === 'open' && <p className="mt-1">{words.next}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 bg-slate-50 px-4 py-3 text-sm text-slate-600 sm:px-5">
+        <div className="max-w-prose">
+          <p>{words.how}</p>
+          {status === 'open' && <p className="mt-1">{words.next}</p>}
+        </div>
+        <a href={`/v1/money/findings.csv?kind=${kind}&status=${status}`} className="btn">
+          <Download className="h-3.5 w-3.5" /> Download CSV
+        </a>
       </div>
       {!data ? (
         <div className="px-5 pb-4">
@@ -187,18 +192,18 @@ function TurnOn({ provider, busy, turn }: { provider: string | null; busy: boole
   if (!provider) {
     return (
       <EmptyState
-        icon={CircleDollarSign}
-        title="This needs your ERP"
-        description="The checks compare invoices, bills and orders in QuickBooks Desktop or Odoo. A catalog from a file is not enough for that."
+        icon={FileWarning}
+        title="Connect your ERP to use exception reports"
+        description="They compare the invoices, bills and orders in QuickBooks Desktop or Odoo. Imported files do not hold those."
         action={isAdmin ? <Link to="/settings" className="btn btn-primary">Connect your ERP</Link> : undefined}
       />
     );
   }
   return (
     <section className="sheet max-w-3xl px-5 py-5">
-      <h2 className="text-base font-semibold">Look for lost money in your own records</h2>
+      <h2 className="text-base font-semibold">Turn on exception reports</h2>
       <p className="mt-2 text-slate-600">
-        Counterdesk can read two years of invoices, supplier bills, credits and orders from your ERP and compare them. It only reads. Nothing in your ERP is changed, and no AI company sees these records for the checks.
+        Counterdesk imports two years of invoices, supplier bills, credits and orders from your ERP and compares them after every update. Access is read-only, and the reports use fixed rules, not AI.
       </p>
       <ul className="mt-4 grid gap-x-8 gap-y-1.5 sm:grid-cols-2">
         {Object.values(MONEY_WORDS).map((w) => (
@@ -209,21 +214,21 @@ function TurnOn({ provider, busy, turn }: { provider: string | null; busy: boole
         ))}
       </ul>
       <p className="mt-4 text-slate-600">
-        A copy is kept here so that the comparison is quick. Managers and admins see what was found. Turning it off deletes the copy and everything found in it.
+        Managers and admins can see the reports. Turning them off deletes the imported records and all exceptions.
       </p>
       {isAdmin ? (
         <button type="button" disabled={busy} onClick={() => turn(true)} className="btn btn-primary mt-5">
-          Start reading
+          Turn on exception reports
         </button>
       ) : (
-        <p className="mt-5 font-semibold">An admin has to turn this on.</p>
+        <p className="mt-5 font-semibold">An admin can turn this on.</p>
       )}
     </section>
   );
 }
 
-/** Where the ERP's own records say that money is lost, with the records it rests on. */
-export function MoneyPage() {
+/** The exception reports: what in the ERP's records needs a second look, with the documents behind it. */
+export function ExceptionsPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
   const { can } = useAuth();
@@ -237,11 +242,11 @@ export function MoneyPage() {
   });
 
   const turn = async (on: boolean) => {
-    if (!on && !window.confirm('Delete the copy of your records and everything found in it? Your ERP is not touched.')) return;
+    if (!on && !window.confirm('Turn off exception reports? This deletes the imported records and all exceptions, including your notes. Your ERP is not changed.')) return;
     setBusy(true);
     try {
       await apiFetch('/v1/money/records', { method: 'POST', body: JSON.stringify({ on }) });
-      notify('success', on ? 'Reading has started' : 'The copy was deleted');
+      notify('success', on ? 'Import started' : 'Exception reports turned off and records deleted');
     } catch (err) {
       notify('error', err instanceof ApiError ? err.message : 'This was not saved. Try again.');
     } finally {
@@ -259,12 +264,12 @@ export function MoneyPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Money" subtitle="Where your own invoices, bills and orders say that money is being lost." />
+      <PageHeader title="Exceptions" subtitle="Bills, invoices, orders and stock in your ERP that need review." />
       <div className="page space-y-6">
         {isLoading ? (
-          <Loading what="the checks" />
+          <Loading what="the reports" />
         ) : isError || !data ? (
-          <EmptyState icon={CircleDollarSign} title="The checks could not be loaded" description="Reload the page to try again." />
+          <EmptyState icon={FileWarning} title="The reports could not be loaded" description="Reload the page to try again." />
         ) : !data.coverage.on ? (
           <TurnOn provider={data.coverage.provider} busy={busy} turn={(on) => void turn(on)} />
         ) : (
@@ -272,9 +277,9 @@ export function MoneyPage() {
             <Tabs
               label="What to show"
               items={[
-                { id: 'open', label: tab('To look at', count('open')) },
-                { id: 'done', label: tab('Done', count('done')) },
-                { id: 'dismissed', label: tab('No problem', count('dismissed')) },
+                { id: 'open', label: tab('Open', count('open')) },
+                { id: 'done', label: tab('Resolved', count('done')) },
+                { id: 'dismissed', label: tab('Dismissed', count('dismissed')) },
               ]}
               value={status}
               onChange={(s) => {
@@ -285,44 +290,56 @@ export function MoneyPage() {
             {shown.length === 0 ? (
               <EmptyState
                 icon={CircleCheck}
-                title={status !== 'open' ? 'Nothing here yet' : reading ? 'Reading your records' : 'Nothing to look at'}
-                description={status !== 'open' ? 'What you mark as done or as no problem is kept here.' : reading ? 'What is found appears here once your records have been read. That can take from a few minutes to an hour.' : 'The checks run again after every update from your ERP.'}
+                title={status !== 'open' ? `No ${status === 'done' ? 'resolved' : 'dismissed'} exceptions` : reading ? 'Importing your records' : 'No open exceptions'}
+                description={status !== 'open' ? 'Exceptions you resolve or dismiss are kept here.' : reading ? 'Exceptions appear here as your records are imported. This can take from a few minutes to an hour.' : 'The reports run again after every update from your ERP.'}
               />
             ) : (
-              <ul className="space-y-3">
-                {shown.map((c) => {
-                  const words = MONEY_WORDS[c.kind];
-                  const isOpen = opened === c.kind;
+              <div className="space-y-6">
+                {MONEY_GROUPS.map((group) => {
+                  const reports = shown.filter((c) => MONEY_WORDS[c.kind].group === group);
+                  if (reports.length === 0) return null;
                   return (
-                    <li key={c.kind} className="sheet overflow-hidden">
-                      <h2>
-                        <button
-                          type="button"
-                          aria-expanded={isOpen}
-                          onClick={() => setOpened(isOpen ? null : c.kind)}
-                          className="flex w-full flex-wrap items-baseline justify-between gap-x-6 px-4 py-3.5 text-left -outline-offset-2 hover:bg-blue-50 sm:px-5"
-                        >
-                          <span>
-                            <span className="text-base font-semibold">{words.name}</span>
-                            <span className="ml-2 text-slate-600 tabular-nums">{c[status].count.toLocaleString('en-US')}</span>
-                          </span>
-                          <span className="text-slate-600">
-                            <span className="text-base font-semibold text-slate-900 tabular-nums">{formatMoney(c[status].amount)}</span> {words.amount}
-                          </span>
-                        </button>
-                      </h2>
-                      {isOpen && <Check kind={c.kind} status={status} />}
-                    </li>
+                    <section key={group}>
+                      <h2 className="mb-2 font-semibold">{group}</h2>
+                      <ul className="sheet divide-y divide-slate-200 overflow-hidden">
+                        {reports.map((c) => {
+                          const words = MONEY_WORDS[c.kind];
+                          const isOpen = opened === c.kind;
+                          return (
+                            <li key={c.kind}>
+                              <h3>
+                                <button
+                                  type="button"
+                                  aria-expanded={isOpen}
+                                  onClick={() => setOpened(isOpen ? null : c.kind)}
+                                  className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3 text-left -outline-offset-2 hover:bg-blue-50 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_1rem] sm:px-5"
+                                >
+                                  <span>
+                                    <span className="font-semibold">{words.name}</span>
+                                    <span className="ml-2 text-slate-600 tabular-nums">{c[status].count.toLocaleString('en-US')}</span>
+                                  </span>
+                                  <span className="text-slate-600 max-sm:col-start-1 sm:text-right">
+                                    <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(c[status].amount)}</span> {words.amount}
+                                  </span>
+                                  <ChevronDown aria-hidden className={`h-4 w-4 text-slate-500 max-sm:col-start-2 max-sm:row-start-1 ${isOpen ? 'rotate-180' : ''}`} />
+                                </button>
+                              </h3>
+                              {isOpen && <Check kind={c.kind} status={status} />}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
                   );
                 })}
-              </ul>
+              </div>
             )}
 
             {status === 'open' && (clear.length > 0 || silent.length > 0) && (
               <section className="grid gap-6 sm:grid-cols-2">
                 {clear.length > 0 && (
                   <div>
-                    <h2 className="mb-2 font-semibold">Checked, nothing found</h2>
+                    <h2 className="mb-2 font-semibold">No exceptions</h2>
                     <ul className="space-y-1.5 text-slate-600">
                       {clear.map((c) => (
                         <li key={c.kind}>{MONEY_WORDS[c.kind].name}</li>
@@ -332,7 +349,7 @@ export function MoneyPage() {
                 )}
                 {silent.length > 0 && (
                   <div>
-                    <h2 className="mb-2 font-semibold">Cannot be checked</h2>
+                    <h2 className="mb-2 font-semibold">Not available</h2>
                     <ul className="space-y-1.5">
                       {silent.map((c) => (
                         <li key={c.kind}>
@@ -347,22 +364,22 @@ export function MoneyPage() {
             )}
 
             <section>
-              <h2 className="mb-2 font-semibold">What has been read</h2>
+              <h2 className="mb-2 font-semibold">Imported records</h2>
               <ul className="sheet divide-y divide-slate-200 text-sm">
                 {data.coverage.kinds.map((k) => (
                   <li key={k.kind} className="flex flex-wrap justify-between gap-x-6 px-4 py-2 sm:px-5">
                     <span>{NAMES[k.kind]}</span>
                     <span className="text-slate-600">
-                      {k.unavailable ?? (k.readBackTo ? `${k.count.toLocaleString('en-US')} since ${formatDate(k.readBackTo)}${k.isComplete ? '' : ', still reading'}` : 'Not read yet')}
+                      {k.unavailable ?? (k.readBackTo ? `${k.count.toLocaleString('en-US')} since ${formatDate(k.readBackTo)}${k.isComplete ? '' : ', still importing'}` : 'Not imported yet')}
                     </span>
                   </li>
                 ))}
               </ul>
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
-                <span>{data.coverage.readAt ? `Last read ${formatDateTime(data.coverage.readAt)}. Read again every hour.` : 'The first reading starts within a few minutes.'}</span>
+                <span>{data.coverage.readAt ? `Last updated ${formatDateTime(data.coverage.readAt)}. Updated every hour.` : 'The first import starts within a few minutes.'}</span>
                 {can('admin:connectors') && (
                   <button type="button" disabled={busy} onClick={() => void turn(false)} className="btn">
-                    Turn off and delete the copy
+                    Turn off exception reports
                   </button>
                 )}
               </div>

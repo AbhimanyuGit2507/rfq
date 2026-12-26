@@ -45,13 +45,13 @@ export function CatalogPage() {
     <div className="min-h-full">
       <PageHeader
         title="Catalog"
-        subtitle="The items quotes are drawn from, and what was read from each name."
+        subtitle="Your items, with the attributes read from each description."
         actions={
           <>
             <SearchField label="Search the catalog" placeholder="SKU, part number or size" value={q} onChange={setQ} />
             {can('admin:users') && (
               <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-                Add items from a file
+                Import items
               </button>
             )}
           </>
@@ -73,7 +73,7 @@ export function CatalogPage() {
                   <th className="num hidden sm:table-cell">In stock</th>
                   <th className="num">List price</th>
                   <th className="num hidden sm:table-cell">Cost</th>
-                  <th className="hidden lg:table-cell">Read from the name</th>
+                  <th className="hidden lg:table-cell">Attributes</th>
                 </tr>
               </thead>
               <tbody>
@@ -114,7 +114,7 @@ export function CatalogPage() {
       <Modal
         open={adding}
         onClose={() => setAdding(false)}
-        title="Add items from a file"
+        title="Import items"
         subtitle="An item whose SKU is already here is updated. Items not in the file stay as they are."
         maxWidthClass="max-w-3xl"
       >
@@ -163,14 +163,14 @@ export function CustomersPage() {
     <div className="min-h-full">
       <PageHeader
         title="Customers"
-        subtitle="A buyer is recognized by their email domain."
+        subtitle="Buyers are identified by their email domain."
         actions={
           <>
             <SearchField label="Search customers" placeholder="Name, number or email domain" value={search} onChange={setSearch} />
             {can('rules:manage') && (
               <>
                 <button type="button" className="btn" onClick={() => setOpen('file')}>
-                  Add from a file
+                  Import
                 </button>
                 <button type="button" className="btn btn-primary" onClick={() => setOpen('one')}>
                   Add a customer
@@ -211,7 +211,7 @@ export function CustomersPage() {
                       </Link>
                       <span className="block text-xs text-slate-600">{customerNumber(c.erp_customer_id)}</span>
                     </td>
-                    <td className="hidden break-all md:table-cell">{c.email_domains.join(', ') || <span className="text-slate-600">None, so not recognized</span>}</td>
+                    <td className="hidden break-all md:table-cell">{c.email_domains.join(', ') || <span className="text-slate-600">None, not identified</span>}</td>
                     <td className="hidden sm:table-cell">{c.owner_name}</td>
                     <td className="hidden lg:table-cell">{c.terms}</td>
                     <td className="num">{c.quote_count.toLocaleString()}</td>
@@ -237,7 +237,7 @@ export function CustomersPage() {
           }}
         />
       </Modal>
-      <Modal open={open === 'file'} onClose={() => setOpen(null)} title="Add from a file" maxWidthClass="max-w-3xl">
+      <Modal open={open === 'file'} onClose={() => setOpen(null)} title="Import customers" maxWidthClass="max-w-3xl">
         <div className="space-y-6">
           <section>
             <h2 className="font-semibold">Customers</h2>
@@ -245,7 +245,7 @@ export function CustomersPage() {
             <ListImport kind="customers" what={['customer', 'customers']} onDone={added} />
           </section>
           <section className="border-t border-slate-200 pt-5">
-            <h2 className="font-semibold">Their own part numbers</h2>
+            <h2 className="font-semibold">Customer part numbers</h2>
             <p className="mb-3 text-slate-600">
               When a buyer writes their number for an item, it is found at once. New ones are also remembered from quotes you approve.
             </p>
@@ -330,7 +330,7 @@ export function AliasesPage() {
   const setStatus = async (id: string, status: 'active' | 'retired') => {
     try {
       await apiFetch(`/v1/aliases/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
-      notify('success', status === 'retired' ? 'Wording retired' : 'Wording approved');
+      notify('success', status === 'retired' ? 'Cross-reference deactivated' : 'Cross-reference activated');
       void qc.invalidateQueries({ queryKey: ['aliases'] });
     } catch (err) {
       notify('error', err instanceof ApiError ? err.message : 'The change was not saved. Try again.');
@@ -339,17 +339,17 @@ export function AliasesPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Remembered wording" subtitle={`What buyers call an item, learned from quotes you approved. ${canManage ? 'Retire anything that is wrong.' : 'If one is wrong, tell a manager.'}`} />
+      <PageHeader title="Cross-references" subtitle={`Buyer descriptions and part numbers matched to your items, learned from approved quotes. ${canManage ? 'Deactivate any that are wrong.' : 'If one is wrong, tell a manager.'}`} />
       <div className="page">
         {!data?.items.length ? (
-          <EmptyState icon={Tags} title="Nothing remembered yet" description="Approve a quote and its wording is remembered for that customer." />
+          <EmptyState icon={Tags} title="No cross-references yet" description="When a quote is approved, the buyer’s descriptions and part numbers are saved for that customer." />
         ) : (
-          <DataTable label="Wording">
+          <DataTable label="Cross-references">
               <thead>
                 <tr>
-                  <th>Buyer writes</th>
-                  <th>Means</th>
-                  <th className="hidden md:table-cell">How it was learned</th>
+                  <th>Buyer description</th>
+                  <th>Your item</th>
+                  <th className="hidden md:table-cell">Source</th>
                   <th className="num hidden sm:table-cell">Times confirmed</th>
                   <th className="hidden sm:table-cell">Status</th>
                   <th>
@@ -381,7 +381,7 @@ export function AliasesPage() {
                       )}
                       {canManage && a.status !== 'retired' && (
                         <button type="button" onClick={() => void setStatus(a.id, 'retired')} className="btn ml-2">
-                          Retire
+                          Deactivate
                         </button>
                       )}
                     </td>
@@ -441,11 +441,11 @@ export function PriceRulesPage() {
     <div className="min-h-full">
       <PageHeader
         title="Price rules"
-        subtitle="Used when your ERP has no price of its own for the customer."
+        subtitle="Used when your ERP has no contract price for the customer."
         actions={
           <>
             <button type="button" className="btn" onClick={() => setOpen('file')}>
-              Add agreed prices from a file
+              Import contract prices
             </button>
             <button type="button" className="btn btn-primary" onClick={() => setOpen('discount')}>
               Add a discount
@@ -463,14 +463,14 @@ export function PriceRulesPage() {
             <thead>
               <tr>
                 <th>Rule</th>
-                <th>What it does</th>
-                <th className="hidden sm:table-cell">Who gets it</th>
+                <th>Effect</th>
+                <th className="hidden sm:table-cell">Applies to</th>
               </tr>
             </thead>
             <tbody>
               {fromFile > 0 && (
                 <tr>
-                  <td className="font-semibold">Prices agreed with customers</td>
+                  <td className="font-semibold">Contract prices</td>
                   <td>{fromFile === 1 ? 'One price from a file' : `${fromFile.toLocaleString()} prices from files`}</td>
                   <td className="hidden sm:table-cell">The customer in the file, or everyone</td>
                 </tr>
@@ -520,7 +520,7 @@ export function PriceRulesPage() {
       <Modal
         open={open === 'file'}
         onClose={() => setOpen(null)}
-        title="Prices agreed with customers"
+        title="Contract prices"
         subtitle="One row for each customer and item. Leave the customer empty for a price everyone gets. A price already here is replaced."
         maxWidthClass="max-w-3xl"
       >

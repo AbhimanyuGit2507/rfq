@@ -12,35 +12,35 @@ interface Step {
 
 const STEPS: Record<string, Step> = {
   company: {
-    title: 'Your company details',
+    title: 'Company details',
     why: 'Your name, address, terms and logo go on every quote.',
     takes: '3 minutes',
     to: '/settings',
     action: 'Add your details',
   },
   catalog: {
-    title: 'Your items and prices',
+    title: 'Items and prices',
     why: 'An export from your ERP or a price list in a spreadsheet is enough to start. Columns are found by their names, and you check them before anything is saved.',
     takes: '10 minutes',
     to: '/catalog',
     action: 'Add your items',
   },
   request: {
-    title: 'Try an email from last week',
+    title: 'Test with a past request',
     why: 'Paste one a buyer sent you and compare the draft with the quote you made. Nothing goes to the buyer.',
     takes: '2 minutes',
     to: '/inbox?add',
     action: 'Paste an email',
   },
   customers: {
-    title: 'Your customers and their reps',
+    title: 'Customers and sales reps',
     why: 'A buyer is recognized by their email domain and gets their own prices. With a sales rep in the list, each request goes to the right person at once.',
     takes: '10 minutes',
     to: '/customers',
     action: 'Add your customers',
   },
   margin: {
-    title: 'When a manager has to approve',
+    title: 'Approval rules',
     why: 'Choose the lowest margin a rep may give, and a total above which every quote gets a second look. Until you choose, the lowest margin is 22 percent.',
     takes: '1 minute',
     to: '/settings',
@@ -54,9 +54,9 @@ const STEPS: Record<string, Step> = {
     action: 'Invite people',
   },
   email: {
-    title: 'Send buyer emails here',
+    title: 'Email intake',
     why: 'From then on requests arrive by themselves, each with a quote already drafted. This is marked done when the first email has come in.',
-    takes: '10 minutes, by whoever looks after your email',
+    takes: '10 minutes, by your email administrator',
     to: '/settings',
     action: 'Use another address',
   },

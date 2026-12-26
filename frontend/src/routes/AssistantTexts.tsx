@@ -37,7 +37,7 @@ export function AssistantTexts() {
     }
   };
   return (
-    <SectionCard title="Texts for the assistant" subtitle="Your freight, returns or payment rules. The assistant answers your team from them. Buyers never see them.">
+    <SectionCard title="Assistant knowledge" subtitle="Policies such as freight, returns or payment terms. The assistant uses them to answer your team. Buyers never see them.">
       {Boolean(data?.items.length) && (
         <ul className="mb-4 divide-y divide-slate-200">
           {data!.items.map((d) => (

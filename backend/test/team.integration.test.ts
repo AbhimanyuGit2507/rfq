@@ -247,7 +247,7 @@ describe('alerts by email', () => {
     const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
     await Promise.all([alerts.runFor(TENANT, later(11)), alerts.runFor(TENANT, later(11))]);
     const mail = await smtp.mailTo('sam@acme.test');
-    expect(mail).toMatch(/Admin gave you 2 requests/);
+    expect(mail).toMatch(/Admin assigned you 2 requests/);
     // One piece of news opens what it is about.
     expect(mail).toMatch(/\/inbox/);
     await alerts.runFor(TENANT, later(30));
@@ -258,11 +258,11 @@ describe('alerts by email', () => {
     await alerts.runFor(TENANT, later(40));
     expect(smtp.mails.filter((m) => m.includes('To: sam@'))).toHaveLength(0);
     await alerts.runFor(TENANT, later(75));
-    expect(await smtp.mailTo('sam@acme.test')).toMatch(/Admin gave you a request/);
+    expect(await smtp.mailTo('sam@acme.test')).toMatch(/Admin assigned you a request/);
   });
 });
 
-describe('sign-in codes for everyone', () => {
+describe('two-factor authentication for everyone', () => {
   it('leave someone without them only the way to set them up', async () => {
     const rep = await join('codes@acme.test');
     await s.api('patch', '/v1/settings', { requireTwoStep: true }).expect(400);
@@ -275,7 +275,7 @@ describe('sign-in codes for everyone', () => {
     await s.api('patch', '/v1/settings', { requireTwoStep: true }).expect(200);
     expect((await rep.api('get', '/v1/auth/me').expect(200)).body.user.mustAddTwoStep).toBe(true);
     const refused = await rep.api('get', '/v1/rfqs').expect(403);
-    expect(refused.body.error.message).toMatch(/sign-in codes/i);
+    expect(refused.body.error.message).toMatch(/two-factor authentication/i);
     await addCodes(rep.api);
     await rep.api('get', '/v1/rfqs').expect(200);
     expect(await person('codes@acme.test')).toMatchObject({ two_step: true });

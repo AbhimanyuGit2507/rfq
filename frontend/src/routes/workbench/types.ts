@@ -157,11 +157,11 @@ export const priceSource = (code: string) => PRICE_SOURCE[code] ?? code.toLowerC
 export const EVIDENCE_WORD: Record<Evidence['state'], string> = {
   match: 'Agrees',
   conflict: 'Different',
-  missing_on_item: 'Catalog does not say',
+  missing_on_item: 'Not in catalog data',
   item_less_specific: 'Catalog is less exact',
   buyer_less_specific: 'Buyer was less exact',
   buyer_ambiguous: 'Buyer gave two values',
-  not_stated: 'Buyer did not say',
+  not_stated: 'Not specified by buyer',
   buyer_adds: 'Not on the item',
   item_adds: 'Only on the item',
 };

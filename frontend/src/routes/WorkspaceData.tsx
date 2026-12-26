@@ -57,12 +57,12 @@ export function WorkspaceData() {
     <>
       {can('admin:export') && (
         <SectionCard
-          title="Your data"
+          title="Data export"
           subtitle="Every record as a CSV file, with the original emails, attachments and quote PDFs, in one ZIP file."
         >
           <div className="flex flex-wrap items-center gap-4 text-sm" aria-live="polite">
             <button type="button" disabled={working} onClick={() => start.mutate()} className="btn btn-primary">
-              {working ? 'Collecting your data…' : 'Prepare a download'}
+              {working ? 'Collecting your data…' : 'Prepare export'}
             </button>
             {working && <span className="text-slate-600">This can take a few minutes. It goes on if you leave this page.</span>}
             {exported?.status === 'completed' && exported.downloadUrl && (

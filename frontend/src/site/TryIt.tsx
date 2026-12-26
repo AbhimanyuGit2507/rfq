@@ -140,7 +140,7 @@ export function TryIt() {
             {rows.length === 0 && <li className="px-5 py-6 text-slate-700">Type a line such as “40 ea 1/2-13 hex nut”.</li>}
           </ul>
           <p aria-live="polite" className="flex flex-wrap items-baseline justify-between gap-x-6 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
-            <span className="text-sm text-slate-700">{open === 0 ? (rows.length > 0 ? 'Ready for you to approve' : 'Nothing to quote yet') : open === 1 ? '1 line needs you' : `${open} lines need you`}</span>
+            <span className="text-sm text-slate-700">{open === 0 ? (rows.length > 0 ? 'Ready for you to approve' : 'Nothing to quote yet') : open === 1 ? '1 line needs review' : `${open} lines need review`}</span>
             <span>
               <span className="text-xl font-semibold tabular-nums">{dollars(total)}</span> <span className="text-sm text-slate-700">{open > 0 && 'so far'}</span>
             </span>

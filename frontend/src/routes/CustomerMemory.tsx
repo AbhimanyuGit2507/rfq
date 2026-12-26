@@ -57,15 +57,15 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
     .filter(Boolean)
     .join(' and ');
   const forget = (kind: 'wordings' | 'numbers', r: Remembered) =>
-    change.mutate({ url: `${path}/${kind}/${r.id}`, init: { method: 'DELETE' }, done: `“${r.text}” is forgotten` });
+    change.mutate({ url: `${path}/${kind}/${r.id}`, init: { method: 'DELETE' }, done: `“${r.text}” deleted` });
   const forgetButton = (kind: 'wordings' | 'numbers', r: Remembered) =>
     manage && (
       <button
         type="button"
         disabled={change.isPending}
         onClick={() => forget(kind, r)}
-        aria-label={`Forget “${r.text}”`}
-        title="Forget this"
+        aria-label={`Delete “${r.text}”`}
+        title="Delete"
         className="-mr-1.5 shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-red-700"
       >
         <X size={16} aria-hidden />
@@ -73,7 +73,7 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
     );
 
   return (
-    <SectionCard title="What we remember" subtitle="Learned from quotes you approved for them. Wording that two customers share is used for everyone.">
+    <SectionCard title="Learned cross-references" subtitle="Learned from quotes you approved for them. Wording that two customers share is used for everyone.">
       {error ? (
         <p className="text-sm text-slate-600">This could not be loaded. Refresh the page to try again.</p>
       ) : !data ? (
@@ -106,7 +106,7 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
           </label>
 
           {total === 0 ? (
-            <p className="text-slate-600">Nothing remembered yet.</p>
+            <p className="text-slate-600">Nothing learned yet.</p>
           ) : (
             <ul className="divide-y divide-slate-100">
               {data.wordings.map((w) => (
@@ -135,18 +135,18 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
             </ul>
           )}
           {total > data.wordings.length + data.numbers.length && (
-            <p className="text-xs text-slate-600">The latest are shown. {total} are remembered in all.</p>
+            <p className="text-xs text-slate-600">The latest are shown. {total} in total.</p>
           )}
 
           {manage && total > 0 && (
             <button type="button" onClick={() => setAsking(true)} className="btn border-red-300 text-red-700 hover:border-red-500">
-              Forget everything…
+              Delete all…
             </button>
           )}
         </div>
       )}
 
-      <Modal open={asking} onClose={() => setAsking(false)} title={`Forget what we learned from ${customerName}?`}>
+      <Modal open={asking} onClose={() => setAsking(false)} title={`Delete all cross-references learned from ${customerName}?`}>
         <div className="space-y-4 text-sm text-slate-700">
           <p>
             This removes {learned} learned from their quotes. It cannot be undone.
@@ -157,15 +157,15 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
           </p>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAsking(false)} className="btn">
-              Keep
+              Cancel
             </button>
             <button
               type="button"
               disabled={change.isPending}
-              onClick={() => change.mutate({ url: path, init: { method: 'DELETE' }, done: `Everything learned from ${customerName} is forgotten` })}
+              onClick={() => change.mutate({ url: path, init: { method: 'DELETE' }, done: `Cross-references learned from ${customerName} deleted` })}
               className="btn border-red-700 bg-red-700 font-semibold text-white hover:border-red-800 hover:bg-red-800"
             >
-              Forget everything
+              Delete all
             </button>
           </div>
         </div>

@@ -16,14 +16,14 @@ export function PricingPage() {
       <div className="site pb-16 pt-14 lg:pt-20">
         <div className="grid gap-x-20 gap-y-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-end">
           <div>
-            <h1 className="site-h1">Pay for requests, not for people</h1>
+            <h1 className="site-h1">Priced by request, not by user</h1>
             <p className="mt-5 max-w-prose text-lg leading-relaxed text-slate-700">
-              Every plan has everything in it, for your whole team. They differ only in how many requests for a quote they hold.
+              Every plan includes every feature and unlimited users. Plans differ only in the number of quote requests per month.
             </p>
           </div>
           <div className="rounded-xl bg-blue-50 p-6">
             <label htmlFor="requests" className="block font-semibold">
-              How many requests do you get in a month?
+              How many quote requests do you get per month?
             </label>
             <input
               id="requests"
@@ -56,10 +56,10 @@ export function PricingPage() {
             <thead className="text-sm text-slate-600">
               <tr className="border-b border-slate-300">
                 <th className="py-3 pl-3 pr-6 font-medium">Plan</th>
-                <th className="hidden py-3 pr-6 text-right font-medium md:table-cell">Requests a month</th>
-                <th className="py-3 pr-3 text-right font-medium md:pr-6">Price a month</th>
-                <th className="hidden py-3 pr-6 text-right font-medium md:table-cell">Each request above</th>
-                <th className="hidden py-3 pr-3 text-right font-medium md:table-cell">Paid by the year</th>
+                <th className="hidden py-3 pr-6 text-right font-medium md:table-cell">Requests per month</th>
+                <th className="py-3 pr-3 text-right font-medium md:pr-6">Price per month</th>
+                <th className="hidden py-3 pr-6 text-right font-medium md:table-cell">Each additional request</th>
+                <th className="hidden py-3 pr-3 text-right font-medium md:table-cell">Billed annually</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-lg">
@@ -78,8 +78,8 @@ export function PricingPage() {
                         </span>
                       )}
                     </th>
-                    <td className="hidden py-5 pr-6 text-right md:table-cell">{p.requests === null ? 'Agreed with you' : p.requests.toLocaleString('en-US')}</td>
-                    <td className="py-5 pr-3 text-right align-top font-semibold md:pr-6 md:align-middle">{p.monthly === null ? 'Agreed with you' : dollars(p.monthly)}</td>
+                    <td className="hidden py-5 pr-6 text-right md:table-cell">{p.requests === null ? 'Contact us' : p.requests.toLocaleString('en-US')}</td>
+                    <td className="py-5 pr-3 text-right align-top font-semibold md:pr-6 md:align-middle">{p.monthly === null ? 'Contact us' : dollars(p.monthly)}</td>
                     <td className="hidden py-5 pr-6 text-right md:table-cell">{p.monthly === null ? '' : dollars(p.extra)}</td>
                     <td className="hidden py-5 pr-3 text-right md:table-cell">{p.monthly === null ? '' : dollars(p.monthly * YEARLY_MONTHS_PAID)}</td>
                   </tr>
@@ -101,7 +101,7 @@ export function PricingPage() {
             </p>
           </div>
           <a href="/#pilot" className="site-btn site-btn-white justify-self-start lg:justify-self-end">
-            Ask for a pilot
+            Request a pilot
           </a>
         </div>
       </section>
@@ -115,7 +115,7 @@ export function PricingPage() {
           </Rule>
           <Rule name="What if we go above the plan?">Nothing stops. The extra requests go on your next bill, at the price in the list.</Rule>
           <Rule name="What is in every plan?">
-            As many people as you like, the connection to your ERP, quotes and order pages for your buyers, supplier quotes, approvals, reports, the money checks and the assistant.
+            As many people as you like, the connection to your ERP, quotes and order pages for your buyers, supplier quotes, approvals, reporting, exception reports and the assistant.
           </Rule>
           <Rule name="What happens when we stop?">
             Everything works for {PLAN_GRACE_DAYS} days after a pilot ends or a payment fails. After that you can still sign in, look at all of it and download it. An admin can

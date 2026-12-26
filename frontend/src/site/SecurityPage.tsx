@@ -8,26 +8,26 @@ export function SecurityPage() {
       title="Your prices and customers stay yours"
       intro="Counterdesk holds what a distributor guards most: costs, margins and who buys what. This is how it is kept, what leaves it, and what we do not have yet."
     >
-      <Part title="Your company’s data is kept apart">
+      <Part title="Your data is isolated from other customers">
         <p>The database itself checks which company a record belongs to, every time one is read or written. A check forgotten somewhere in our program does not open your records to another company.</p>
         <p>What Counterdesk learns from your quotes stays in your company. It is not used for anybody else, and you can switch it off or have it forgotten for each customer.</p>
       </Part>
-      <Part title="Who can do what">
+      <Part title="Roles and permissions">
         <p>Reps, managers and admins each see and change what their work needs. Managers approve quotes below the margin you set, or above the total you set. A fourth role can look and change nothing.</p>
         <p>An admin invites people, takes an invitation back, and blocks somebody who leaves. A block ends their open sign-ins at once, and their work goes to a colleague first.</p>
-        <p>Everyone can turn on sign-in codes from an authenticator app, and an admin can ask them of the whole company. Signing in through Microsoft or Google is not there yet. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
+        <p>Everyone can turn on two-factor authentication with an authenticator app, and an admin can require it for the whole company. Single sign-on through Microsoft or Google is not available yet. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
       </Part>
       <Part title="What we can see of your company">
         <p>To run the service, the people at Counterdesk see your company’s name, plan, how many requests came in, what failed, when it was last used, and the names and work emails of your team. The panel they use has no requests, quotes, customers or prices in it. Reading those would take access to the database, which only whoever looks after the servers has.</p>
-        <p>They can send somebody a link to choose a new password, which only goes to that person’s own email, and turn off sign-in codes after a lost phone. That person is told, and your own log shows it. They always sign in with a code themselves, and what they do is written to a log they cannot change.</p>
+        <p>They can send somebody a link to choose a new password, which only goes to that person’s own email, and reset two-factor authentication after a lost phone. That person is told, and your own log shows it. They always sign in with two-factor authentication themselves, and what they do is written to a log they cannot change.</p>
       </Part>
       <Part title="Your invoices, bills and orders">
-        <p>Counterdesk reads these from your ERP only after you turn it on, to look for lost money. Managers and admins see what it finds, reps do not. Fixed rules do the comparing, without AI. When you turn it off, the copy and the findings are deleted.</p>
+        <p>Counterdesk reads these from your ERP only after an admin turns on exception reports. Managers and admins see the reports, reps do not. Fixed rules do the comparing, without AI. When you turn the reports off, the copy and the exceptions are deleted.</p>
       </Part>
-      <Part title="Passwords and keys">
+      <Part title="Passwords and encryption">
         <p>Passwords are stored as Argon2id hashes, so nobody can read them, including us. The keys to your mailbox and your ERP are encrypted with AES-256.</p>
       </Part>
-      <Part title="What an AI provider gets">
+      <Part title="What is shared with AI providers">
         <p>
           To read a request, Counterdesk sends the email and its attachments to an AI provider, with the catalog items that a line may mean. The same goes for suppliers’ answers. When you ask the built-in assistant something, or let it draft a message, it also sends the records needed for that. It looks up only what your own role can see.
         </p>
@@ -37,7 +37,7 @@ export function SecurityPage() {
       <Part title="What your buyers can open">
         <p>A quote link opens that one quote and nothing else. It stops working after its end date, and search engines are told to leave it out.</p>
       </Part>
-      <Part title="Taking your data out, or having it deleted">
+      <Part title="Data export and deletion">
         <p>An admin can download everything as spreadsheets, together with the original files.</p>
         <p>An admin can also delete the whole workspace. Everyone in it sees a notice for seven days and any admin can stop it. After that it is removed. Backups hold it until they expire.</p>
       </Part>

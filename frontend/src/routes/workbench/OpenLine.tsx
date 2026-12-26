@@ -111,7 +111,7 @@ export function OpenLine({
                 Search the catalog
               </button>
               <button type="button" className="btn btn-quiet" onClick={() => actions.sendToSuppliers(line.id)}>
-                Ask a supplier
+                Request supplier price
               </button>
               <button type="button" className="btn btn-quiet" onClick={() => actions.remove(line.id)}>
                 Remove line

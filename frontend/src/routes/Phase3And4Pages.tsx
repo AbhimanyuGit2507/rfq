@@ -106,7 +106,7 @@ export function SourcingPage() {
     <div className="min-h-full">
       <PageHeader
         title="Supplier quotes"
-        subtitle="Ask suppliers for a price, paste in their reply, and use the cost in your quote."
+        subtitle="Request supplier pricing, paste in the reply and use the cost in your quote."
         actions={
           can('rules:manage') && (
             <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
@@ -123,7 +123,7 @@ export function SourcingPage() {
           <EmptyState
             icon={Truck}
             title="No supplier requests yet"
-            description="Open a request and choose “Ask a supplier” on a line. The email is written for you."
+            description="Open a request and choose “Request supplier price” on a line. The email is written for you."
           />
         ) : (
           <ul className="space-y-5">
@@ -224,7 +224,7 @@ export function SourcingPage() {
           </ul>
         )}
 
-        <SectionCard title="Your suppliers">
+        <SectionCard title="Suppliers">
           {!vendors?.items.length ? (
             <p className="text-slate-600">None yet. Add one to ask it for a price.</p>
           ) : (

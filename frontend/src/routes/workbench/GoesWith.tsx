@@ -32,7 +32,7 @@ export function GoesWith({
   return (
     <section aria-labelledby="goes-with-heading" className="mt-5">
       <h2 id="goes-with-heading" className="px-1 pb-2 text-sm font-semibold">
-        Often quoted with these items
+        Frequently quoted together
       </h2>
       <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white">
         {data.items.map((i) => (

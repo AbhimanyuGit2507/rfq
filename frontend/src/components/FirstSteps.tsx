@@ -21,13 +21,13 @@ export function FirstSteps() {
 
   const canConnect = can('quote:send') && mail?.providers.some((p) => p.configured);
   const steps = [
-    ...(canConnect ? [{ done: mail!.account?.status === 'connected', title: 'Connect your mailbox', text: 'Quotes then go out from your own address.' }] : []),
-    { done: me.twoStep, title: 'Turn on sign-in codes', text: 'So that a stolen password is not enough to get in.' },
+    ...(canConnect ? [{ done: mail!.account?.status === 'connected', title: 'Connect your mailbox', text: 'Send quotes from your own address.' }] : []),
+    { done: me.twoStep, title: 'Turn on two-factor authentication', text: 'Protects your account if your password is stolen.' },
   ];
   const how =
     me.role === 'readonly'
       ? 'You can open every request, quote and order. Nothing you do here changes them.'
-      : 'A buyer’s email arrives under Requests with its quote already drafted. The yellow lines need you. Check those, then send.';
+      : 'A buyer’s email arrives under Requests with its quote already drafted. Lines marked in yellow need review. Resolve those, then send.';
 
   return (
     <>
@@ -40,7 +40,7 @@ export function FirstSteps() {
             Next: {next.title.charAt(0).toLowerCase() + next.title.slice(1)}.
           </span>
           <Link to="/onboarding" className="btn">
-            Go on with the setup
+            Continue setup
           </Link>
         </p>
       )}
@@ -49,7 +49,7 @@ export function FirstSteps() {
           <div className="flex items-start justify-between gap-3">
             <h2 className="font-semibold">New here?</h2>
             <button type="button" className="btn" onClick={() => void hide()}>
-              Put away
+              Dismiss
             </button>
           </div>
           <p className="mt-1 max-w-prose text-slate-700">{how}</p>

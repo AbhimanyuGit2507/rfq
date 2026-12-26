@@ -44,10 +44,10 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
     case 'intake.failed':
       return { title: 'An email could not be read', detail: p.reason, to: '/inbox' };
     case 'rfq.assigned':
-      return (p.count ?? 1) > 1 ? { title: `${p.by} gave you ${p.count} requests`, to: '/inbox' } : { title: `${p.by} gave you a request`, to: request };
+      return (p.count ?? 1) > 1 ? { title: `${p.by} assigned you ${p.count} requests`, to: '/inbox' } : { title: `${p.by} assigned you a request`, to: request };
     case 'work.handed_over':
       return {
-        title: `You took over from ${p.from}`,
+        title: `Work reassigned to you from ${p.from}`,
         detail: `${count(p.requests ?? 0, 'open request')} and ${count(p.customers ?? 0, 'customer')}`,
         to: '/inbox',
       };
@@ -58,7 +58,7 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
     case 'quote.sent_back':
       return { title: `${p.by} sent ${p.quoteNumber} back to you`, detail: p.note ?? undefined, to: request };
     case 'money.found':
-      return { title: `${count(p.count ?? 0, 'place')} where money may be lost`, detail: 'Found in your invoices, bills and orders.', to: '/money' };
+      return { title: `${count(p.count ?? 0, 'open exception')} in your ERP records`, detail: 'Bills, invoices, orders and stock to review.', to: '/exceptions' };
     case 'plan.ending':
       return { title: `Your ${p.pilot ? 'pilot' : `${p.plan} plan`} ends on ${day(p.endsAt)}`, detail: 'Tell us how you want to go on, so your quotes do not stop.', to: '/plan' };
     case 'plan.overdue':

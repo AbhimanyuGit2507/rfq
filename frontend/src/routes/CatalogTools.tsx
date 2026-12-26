@@ -125,7 +125,7 @@ export function CatalogCheck() {
   if (!data?.items) return null;
   const found = data.checks.filter((c) => c.count > 0);
   return (
-    <SectionCard title="Worth fixing in your item list" subtitle={`Checked across ${data.items.toLocaleString()} active items.`}>
+    <SectionCard title="Catalog data issues" subtitle={`Checked across ${data.items.toLocaleString()} active items.`}>
       {found.length === 0 ? (
         <p className="text-sm text-slate-600">Nothing found. Every item has a price, a cost and its own part number and name.</p>
       ) : (

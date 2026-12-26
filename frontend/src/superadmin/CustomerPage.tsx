@@ -110,7 +110,7 @@ export function CustomerPage() {
               ))}
             </ul>
           </SectionCard>
-          <SectionCard title="What we did">
+          <SectionCard title="Activity">
             {w.activity.length === 0 ? (
               <p className="text-slate-600">Nothing yet.</p>
             ) : (
@@ -283,7 +283,7 @@ function HelpSignIn({ workspaceId, person }: { workspaceId: string; person: Pers
     (r) => (r.emailed ? `The link went to ${person.email}` : 'The link is ready'),
     (r) => setLink(r.link ?? null),
   );
-  const codesOff = useAct(() => call(`/workspaces/${workspaceId}/codes-off`, 'POST', { userId: person.id }), 'The sign-in codes are off');
+  const codesOff = useAct(() => call(`/workspaces/${workspaceId}/codes-off`, 'POST', { userId: person.id }), 'Two-factor authentication is off');
   return (
     <div className="space-y-5 text-sm">
       <div>
@@ -303,9 +303,9 @@ function HelpSignIn({ workspaceId, person }: { workspaceId: string; person: Pers
       </div>
       {person.status === 'active' && (
         <div className="border-t border-slate-200 pt-4">
-          <p className="mb-2">They lost the phone with their sign-in codes. Make sure it is really them, for example by calling the company on a number you already have. They are told about it by email.</p>
+          <p className="mb-2">They lost the phone they use for two-factor authentication. Make sure it is really them, for example by calling the company on a number you already have. They are told about it by email.</p>
           <button type="button" className="btn" disabled={codesOff.isPending} onClick={() => codesOff.mutate()}>
-            Turn their codes off
+            Reset two-factor authentication
           </button>
         </div>
       )}
@@ -514,10 +514,10 @@ function PlanForm({ w, onDone }: { w: WorkspaceDetail; onDone: () => void }) {
             ))}
           </select>
         </Field>
-        <Field label="Dollars a month" hint={monthly ? `Paid by the year: ${Math.round((monthly * YEARLY_MONTHS_PAID) / 12).toLocaleString()} a month` : undefined}>
+        <Field label="Dollars a month" hint={monthly ? `Billed annually: ${Math.round((monthly * YEARLY_MONTHS_PAID) / 12).toLocaleString()} a month` : undefined}>
           <input {...set('monthlyPrice')} type="number" min={0} step="0.01" disabled={form.plan === 'pilot'} />
         </Field>
-        <Field label={form.plan === 'pilot' ? 'Requests in all' : 'Requests a month'}>
+        <Field label={form.plan === 'pilot' ? 'Requests in all' : 'Requests per month'}>
           <input {...set('included')} type="number" min={1} required />
         </Field>
         <Field label="Last day" hint="Empty means no end.">
@@ -540,7 +540,7 @@ function PlanForm({ w, onDone }: { w: WorkspaceDetail; onDone: () => void }) {
       </div>
       <label className="flex items-start gap-2">
         <input type="checkbox" className="mt-1" checked={form.cancelled} onChange={(e) => setForm({ ...form, cancelled: e.target.checked })} />
-        <span>They leave: stop on the last day without extra time</span>
+        <span>Cancel at the end of the paid period, without a grace period</span>
       </label>
       <div className="flex justify-end gap-2">
         <button type="button" className="btn" onClick={onDone}>

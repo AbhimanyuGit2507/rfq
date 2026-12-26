@@ -245,11 +245,11 @@ export class AssistantChanges {
     },
     {
       name: 'propose_finding_settled', needs: 'money:view',
-      about: 'Mark one finding of the money checks as dealt with, or as not a problem.',
+      about: 'Mark one exception from the exception reports as resolved, or dismiss it.',
       args: { id: 'its id from money_findings', as: 'done or not_a_problem', note: 'a short note, or empty' },
       prepare: async (tx, _who, a) => {
         const f = /^[0-9a-f-]{36}$/i.test(a.id ?? '') ? await tx.moneyFinding.findUnique({ where: { id: a.id } }) : null;
-        if (!f) throw new CannotPropose('No finding has that id. Look it up with money_findings first.');
+        if (!f) throw new CannotPropose('No exception has that id. Look it up with money_findings first.');
         if (f.status !== 'open') throw new CannotPropose('It is not open any more.');
         if (a.as !== 'done' && a.as !== 'not_a_problem') throw new CannotPropose('It has to be done or not_a_problem.');
         const note = (a.note ?? '').trim().slice(0, 500);
@@ -258,7 +258,7 @@ export class AssistantChanges {
           preview: {
             title: `${MONEY_WORDS[f.kind as MoneyKind].name}: ${(f.proof as unknown as MoneyProof).title}`,
             changes: [{ what: 'Status', from: 'Open', to: a.as === 'done' ? 'Dealt with' : 'Not a problem' }, ...(note ? [{ what: 'Note', from: 'None', to: note }] : [])],
-            link: '/money',
+            link: '/exceptions',
           },
         };
       },

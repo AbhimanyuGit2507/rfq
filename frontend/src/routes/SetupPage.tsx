@@ -61,7 +61,7 @@ function MailInstructions() {
       </label>
       <p className="mt-3 whitespace-pre-line break-words">{text}</p>
       <button type="button" className="btn mt-3" onClick={() => void copy()}>
-        <Copy className="h-3.5 w-3.5" /> Copy for whoever looks after your email
+        <Copy className="h-3.5 w-3.5" /> Copy for your email administrator
       </button>
     </div>
   );
@@ -77,7 +77,7 @@ export function SetupPage() {
 
   return (
     <div className="min-h-full">
-      <PageHeader title="Setup" subtitle="In this order you see your first quote soonest. Buyers notice nothing until you send one." />
+      <PageHeader title="Setup" subtitle="Work through these steps in order. Nothing goes to a buyer until you send a quote." />
       <div className="page">
         {!steps.length ? (
           <Loading what="steps" />

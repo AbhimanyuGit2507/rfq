@@ -54,7 +54,7 @@ const quoteLink = (q: { rfq_id: string | null; id: string }) => (q.rfq_id ? `/rf
 
 /**
  * What the assistant can look up. Everything goes through the same limits as the pages: a rep who sees only their own
- * requests gets only those here, and the money checks are for managers. Nothing in here changes anything.
+ * requests gets only those here, and the exception reports are for managers. Nothing in here changes anything.
  */
 @Injectable()
 export class AssistantTools {
@@ -259,7 +259,7 @@ export class AssistantTools {
       args: { by: 'customer, item, month or total', from: 'YYYY-MM-DD', to: 'YYYY-MM-DD', customer: 'part of the customer’s name', item: 'part of the item number', order: 'most or least' },
       run: (who, a) => this.in(who, async (tx) => {
         const copy = await this.copyOf(who.tenantId, ['INVOICE', 'CREDIT_MEMO'], a.from);
-        if ('unavailable' in copy) return { data: copy, sources: [{ label: 'Money', to: '/money' }] };
+        if ('unavailable' in copy) return { data: copy, sources: [{ label: 'Exceptions', to: '/exceptions' }] };
         const by = { customer: has`d.party_name`, item: has`coalesce(c.sku, l.description)`, month: has`to_char(d.doc_date, 'YYYY-MM')` }[a.by ?? ''] ?? has`'all'`;
         const rows = await tx.$queryRaw<any[]>`
           SELECT ${by} AS name, sum(CASE WHEN d.kind = 'INVOICE' THEN l.amount ELSE -l.amount END)::numeric(18,2)::text AS sales, count(DISTINCT d.id) FILTER (WHERE d.kind = 'INVOICE')::int AS invoices,
@@ -269,7 +269,7 @@ export class AssistantTools {
             ${isDay(a.from) ? has`AND d.doc_date >= ${a.from}::date` : none} ${isDay(a.to) ? has`AND d.doc_date <= ${a.to}::date` : none}
             ${a.customer ? has`AND d.party_name ILIKE ${like(a.customer)}` : none} ${a.item ? has`AND (c.sku ILIKE ${like(a.item)} OR l.description ILIKE ${like(a.item)})` : none}
           GROUP BY 1 ORDER BY ${a.by === 'month' ? has`1` : a.order === 'least' ? has`sum(CASE WHEN d.kind = 'INVOICE' THEN l.amount ELSE -l.amount END) ASC` : has`sum(CASE WHEN d.kind = 'INVOICE' THEN l.amount ELSE -l.amount END) DESC`} LIMIT 30`;
-        return { data: { ...copy, groups: rows[0]?.n ?? 0, note: 'Before tax. qty adds up only for one item.', rows: rows.map(({ n: _, last_sale, ...r }) => ({ ...r, last_sale: day(last_sale) })) }, sources: [{ label: 'Money', to: '/money' }] };
+        return { data: { ...copy, groups: rows[0]?.n ?? 0, note: 'Before tax. qty adds up only for one item.', rows: rows.map(({ n: _, last_sale, ...r }) => ({ ...r, last_sale: day(last_sale) })) }, sources: [{ label: 'Exceptions', to: '/exceptions' }] };
       }),
     },
     {
@@ -282,7 +282,7 @@ export class AssistantTools {
       run: (who, a) => this.in(who, async (tx) => {
         const kind = ERP_DOCUMENT_KINDS.find((k) => k === a.kind) ?? 'INVOICE';
         const copy = await this.copyOf(who.tenantId, [kind], a.from);
-        if ('unavailable' in copy) return { data: copy, sources: [{ label: 'Money', to: '/money' }] };
+        if ('unavailable' in copy) return { data: copy, sources: [{ label: 'Exceptions', to: '/exceptions' }] };
         const rows = await tx.$queryRaw<any[]>`
           SELECT d.id, d.party_name AS party, d.number, d.their_number, d.doc_date AS date, d.due_date AS due, d.expected_date AS expected, d.total::numeric(18,2)::text AS total,
                  d.open_amount::numeric(18,2)::text AS open, d.is_open, d.foreign_currency, count(*) OVER ()::int AS n, count(d.foreign_currency) OVER ()::int AS foreign_n,
@@ -304,17 +304,17 @@ export class AssistantTools {
               ...r, date: day(date), due: day(due), expected: day(expected), lines: lines.filter((l) => l.document_id === id).map(({ document_id: _, ...l }) => l),
             })),
           },
-          sources: [{ label: 'Money', to: '/money' }],
+          sources: [{ label: 'Exceptions', to: '/exceptions' }],
         };
       }),
     },
     {
-      name: 'money_findings', said: 'the money checks', needs: 'money:view',
-      about: `Places where the ERP’s records say money is lost. Without kind: how many of each and their amount. With kind: the largest 15 and their proof. The amounts of different kinds must not be added up. Kinds: ${MONEY_KINDS.map((k) => `${k} (${MONEY_WORDS[k].name})`).join(', ')}.`,
+      name: 'money_findings', said: 'your exception reports', needs: 'money:view',
+      about: `The exception reports: duplicate or overbilled supplier bills, shipments not invoiced, past-due invoices, sales below cost, cost increases not passed on, overdue purchase orders, dead stock and inactive customers. Without kind: how many of each and their amount. With kind: the largest 15 and their proof. The amounts of different kinds must not be added up. Kinds: ${MONEY_KINDS.map((k) => `${k} (${MONEY_WORDS[k].name})`).join(', ')}.`,
       args: { kind: 'one of the kinds' },
       run: async (who, a) => {
         const kind = MONEY_KINDS.find((k) => k === a.kind);
-        const sources = [{ label: 'Money', to: '/money' }];
+        const sources = [{ label: 'Exceptions', to: '/exceptions' }];
         if (kind) {
           const { items, total } = await this.money.list(who.tenantId, { kind, status: 'open', limit: 15 });
           return {
@@ -360,7 +360,7 @@ export class AssistantTools {
   }
 }
 
-const OFF = 'The app does not read invoices, bills and orders from the ERP. An admin can turn that on under Money.';
+const OFF = 'The app does not read invoices, bills and orders from the ERP. An admin can turn that on under Exceptions.';
 const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const str = (d: { toString(): string } | null) => (d === null ? null : d.toString());
 const dollars = (d: { toFixed(n: number): string } | null) => (d === null ? null : d.toFixed(2));

@@ -1,8 +1,8 @@
 import type { ErpDocumentKind } from './erp.js';
 
-/** Places where a distributor loses money without noticing. Each is worked out from the ERP's own records (ADR-039). */
+/** The exception reports: what in the ERP's own records does not add up or needs following up (ADR-039). */
 export const MONEY_KINDS = [
-  'BILL_OVER_PRICE', 'BILL_OVER_QTY', 'BILL_TWICE', 'DELIVERED_NOT_BILLED', 'SOLD_BELOW_COST', 'COST_UP', 'OVERDUE', 'CUSTOMER_QUIET', 'LATE_ORDER', 'DEAD_STOCK',
+  'BILL_TWICE', 'BILL_OVER_PRICE', 'BILL_OVER_QTY', 'DELIVERED_NOT_BILLED', 'OVERDUE', 'SOLD_BELOW_COST', 'COST_UP', 'LATE_ORDER', 'DEAD_STOCK', 'CUSTOMER_QUIET',
 ] as const;
 export type MoneyKind = (typeof MONEY_KINDS)[number];
 
@@ -19,7 +19,11 @@ export interface MoneyProof {
   rows: Array<Array<string | number | null>>;
 }
 
+/** By the person who looks into them. Errors in documents come before what is only worth following up. */
+export const MONEY_GROUPS = ['Payables', 'Receivables', 'Pricing and margin', 'Purchasing and inventory', 'Customers'] as const;
+
 export interface MoneyKindWords {
+  group: (typeof MONEY_GROUPS)[number];
   name: string;
   /** What was compared with what, so that the reader can judge it. */
   how: string;
@@ -32,78 +36,88 @@ export interface MoneyKindWords {
 }
 
 export const MONEY_WORDS: Record<MoneyKind, MoneyKindWords> = {
+  BILL_TWICE: {
+    group: 'Payables',
+    name: 'Possible duplicate bills',
+    how: 'Bills from the same supplier with the same amount and the same bill number, including numbers typed differently.',
+    amount: 'in possible duplicates',
+    next: 'Compare the two bills. Void the duplicate, or request a refund if both were paid.',
+    needs: ['BILL'],
+  },
   BILL_OVER_PRICE: {
-    name: 'Billed above the agreed price',
-    how: 'The price on a supplier’s bill against the price on your purchase order.',
-    amount: 'billed too much',
-    next: 'Ask the supplier for a credit, or correct the purchase order.',
+    group: 'Payables',
+    name: 'Bill price above PO price',
+    how: 'Compares the unit price on each supplier bill with the price on its purchase order.',
+    amount: 'billed above PO price',
+    next: 'Request a credit from the supplier, or correct the purchase order.',
     needs: ['BILL', 'PURCHASE_ORDER'],
   },
   BILL_OVER_QTY: {
-    name: 'Billed for more than you got',
-    how: 'The quantity on a supplier’s bills against what you ordered and what came in.',
-    amount: 'billed too much',
-    next: 'Count what came in, and ask the supplier for a credit.',
+    group: 'Payables',
+    name: 'Billed quantity above received',
+    how: 'Three-way match of ordered, received and billed quantities on each purchase order.',
+    amount: 'billed but not received',
+    next: 'Confirm the receipt, then request a credit from the supplier.',
     needs: ['BILL', 'PURCHASE_ORDER'],
   },
-  BILL_TWICE: {
-    name: 'Bill entered twice',
-    how: 'Bills from one supplier with the same amount and the same number, also when it was typed differently.',
-    amount: 'at risk of being paid twice',
-    next: 'Look at both bills. Void one, or ask for the money back.',
-    needs: ['BILL'],
-  },
   DELIVERED_NOT_BILLED: {
-    name: 'Delivered but not invoiced',
-    how: 'What was delivered on a sales order against what was invoiced, a week after the order.',
+    group: 'Receivables',
+    name: 'Shipped, not invoiced',
+    how: 'Compares shipped with invoiced quantities on sales orders older than a week.',
     amount: 'not invoiced',
-    next: 'Invoice what was delivered.',
+    next: 'Invoice the shipped quantity.',
     needs: ['SALES_ORDER'],
   },
+  OVERDUE: {
+    group: 'Receivables',
+    name: 'Past-due invoices',
+    how: 'Open invoices past their due date, by customer.',
+    amount: 'past due',
+    next: 'Follow up with the customer.',
+    needs: ['INVOICE'],
+  },
   SOLD_BELOW_COST: {
-    name: 'Sold below cost',
-    how: 'The price on your invoices of the last 90 days against what you last paid for the item before that day.',
-    amount: 'lost',
-    next: 'Correct the customer’s price, or mark it as intended.',
+    group: 'Pricing and margin',
+    name: 'Sales below cost',
+    how: 'Compares the price on invoices from the last 90 days with the item’s last purchase cost at the time of the sale.',
+    amount: 'below cost',
+    next: 'Correct the customer’s price, or dismiss it if it was intended.',
     needs: ['INVOICE', 'BILL'],
     needsAll: true,
   },
   COST_UP: {
-    name: 'Cost went up, price did not',
-    how: 'Items whose purchase price rose by 3% or more in the last 180 days, and customers who still pay what they paid before.',
-    amount: 'less earned since the increase',
-    next: 'Raise the price for these customers.',
+    group: 'Pricing and margin',
+    name: 'Cost increases not passed on',
+    how: 'Items whose purchase cost rose 3% or more in the last 180 days, and the customers whose price has not changed since.',
+    amount: 'lower margin since the increase',
+    next: 'Review the price for these customers.',
     needs: ['INVOICE', 'BILL'],
     needsAll: true,
   },
-  OVERDUE: {
-    name: 'Invoices past due',
-    how: 'What is still open on invoices whose due date has passed, for each customer.',
-    amount: 'past due',
-    next: 'Call the customer.',
-    needs: ['INVOICE'],
-  },
-  CUSTOMER_QUIET: {
-    name: 'Regular customers who stopped buying',
-    how: 'Customers who bought on at least five days, and have now been away for much longer than they ever were.',
-    amount: 'bought in the year before they stopped',
-    next: 'Call them and ask why.',
-    needs: ['INVOICE'],
-    needsAll: true,
-  },
   LATE_ORDER: {
-    name: 'Late from the supplier',
-    how: 'Purchase orders whose expected date passed more than three days ago and that have not come whole.',
-    amount: 'still to come',
+    group: 'Purchasing and inventory',
+    name: 'Overdue purchase orders',
+    how: 'Purchase orders more than three days past their expected date and not fully received.',
+    amount: 'not received',
     next: 'Ask the supplier for a new date, or close the order.',
     needs: ['PURCHASE_ORDER'],
   },
   DEAD_STOCK: {
-    name: 'Stock nobody buys',
-    how: 'Items in stock that were not sold for a year and not bought in for 90 days, worth $100 or more at cost.',
+    group: 'Purchasing and inventory',
+    name: 'Dead stock',
+    how: 'Items on hand worth $100 or more at cost, with no sales in 12 months and no purchases in 90 days.',
     amount: 'at cost',
-    next: 'Offer it to the customers named here, or send it back to the supplier.',
+    next: 'Offer it to the customers listed, or ask the supplier about a return.',
     needs: ['INVOICE', 'BILL'],
+    needsAll: true,
+  },
+  CUSTOMER_QUIET: {
+    group: 'Customers',
+    name: 'Inactive customers',
+    how: 'Customers with orders on five or more days who have been inactive far longer than their usual gap between orders.',
+    amount: 'in sales in the year before they stopped',
+    next: 'Contact the customer.',
+    needs: ['INVOICE'],
     needsAll: true,
   },
 };

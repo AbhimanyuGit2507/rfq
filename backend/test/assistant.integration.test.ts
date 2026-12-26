@@ -220,7 +220,7 @@ describe('what can be looked up', () => {
       expect(await look(rep, tool)).toBe('There is no such tool.');
       expect(seen[0]!.tools.map((t) => t.name)).not.toContain(tool);
     }
-    expect(seen[0]!.not_for_this_role).toEqual(['the reports', 'the invoices', 'the ERP’s invoices, bills and orders', 'the money checks']);
+    expect(seen[0]!.not_for_this_role).toEqual(['the reports', 'the invoices', 'the ERP’s invoices, bills and orders', 'the exception reports']);
   });
 
   it('adds up what was invoiced, less the credits', async () => {
@@ -453,7 +453,7 @@ describe('changes', () => {
     await s.api('post', `/v1/money/findings/${f.id}`, { status: 'open' }).expect(200);
   });
 
-  it('settle a finding of the money checks', async () => {
+  it('settle a finding of the exception reports', async () => {
     const f = (await manager('get', '/v1/money/findings').expect(200)).body.items[0];
     const a = await propose(manager, 'propose_finding_settled', { id: f.id, as: 'not_a_problem', note: 'Agreed by phone' });
     const now = () => inTenant((tx) => tx.moneyFinding.findUnique({ where: { id: f.id } })) as Promise<any>;

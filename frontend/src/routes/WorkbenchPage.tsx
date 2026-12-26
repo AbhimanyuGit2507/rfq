@@ -386,7 +386,7 @@ export function WorkbenchPage() {
                 {blockers > 0 && (
                   <section aria-labelledby="open-heading" className="mb-5 rounded-2xl bg-amber-200 p-2">
                     <h2 id="open-heading" className="px-2 pb-2 pt-1 text-lg font-semibold">
-                      {canEdit ? (blockers === 1 ? 'One thing needs you' : `${blockers} things need you`) : blockers === 1 ? 'One thing is open' : `${blockers} things are open`}
+                      {canEdit ? (blockers === 1 ? '1 item needs review' : `${blockers} items need review`) : blockers === 1 ? '1 open item' : `${blockers} open items`}
                     </h2>
                     <ul className="space-y-2">
                       {customerUnknown && (
@@ -423,7 +423,7 @@ export function WorkbenchPage() {
                 <section aria-labelledby="settled-heading">
                   <div className="flex items-end justify-between px-1 pb-2">
                     <h2 id="settled-heading" className="text-lg font-semibold">
-                      {settled.length === 0 ? 'No lines settled yet' : `${plural(settled.length, 'line')} ready`}
+                      {settled.length === 0 ? 'No lines resolved yet' : `${plural(settled.length, 'line')} ready`}
                     </h2>
                     {!frozen && (
                       <button type="button" className="btn btn-quiet" onClick={() => setDialog({ kind: 'search', lineId: null })}>
@@ -465,7 +465,7 @@ export function WorkbenchPage() {
                 <div className="text-xs text-slate-600 tabular-nums">
                   {open.length > 0 && 'so far, '}
                   {Number(version.freight_amount) > 0 && `with ${formatMoney(version.freight_amount)} freight, `}
-                  {version.blended_margin == null ? 'margin not known' : `${formatPct(version.blended_margin)} margin`}
+                  {version.blended_margin == null ? 'margin unknown' : `${formatPct(version.blended_margin)} margin`}
                 </div>
               </div>
               <div className="text-xs text-slate-600">
@@ -495,7 +495,7 @@ export function WorkbenchPage() {
                   disabled={busy || blockers > 0 || version.lines.length === 0}
                   className="btn btn-primary ml-auto px-5 py-2.5 text-sm"
                 >
-                  {blockers > 0 ? `Settle ${blockers} to approve` : needsManager ? 'Send to a manager' : 'Approve quote'}
+                  {blockers > 0 ? `Resolve ${blockers} to approve` : needsManager ? 'Send to a manager' : 'Approve quote'}
                 </button>
               )}
             </footer>

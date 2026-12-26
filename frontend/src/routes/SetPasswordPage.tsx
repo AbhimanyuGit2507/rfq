@@ -113,7 +113,7 @@ export function SetPasswordPage() {
               {link.invited && (
                 <div>
                   <label className="label" htmlFor="join-name">
-                    Your name, as buyers and colleagues see it
+                    Display name
                   </label>
                   <input
                     id="join-name"

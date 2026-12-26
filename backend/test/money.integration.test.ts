@@ -15,12 +15,15 @@ import { PretendQuickBooks } from './quickbooks-server.js';
  * http://127.0.0.1:18069/trade18=/path/made.json, where the file says which record each document became, as
  * OdooServer.trade gives it back.
  */
-const TODAY = '2026-12-26';
+/** The app reads by itself as well, by the real clock. So the stand-in's history ends today. The Odoo servers were filled on this day. */
+const ODOO_FILLED = '2026-12-26';
+const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 
 interface Books {
   name: string;
   d: Distributor;
   h: TradingHistory;
+  now: Date;
   provider: string;
   credentials: object;
   setUp?(): void;
@@ -31,11 +34,12 @@ interface Books {
 
 function quickbooks(): Books & { server: PretendQuickBooks } {
   const d = dummyDistributor({ items: 600, customers: 60, requests: 0 });
-  const h = tradingHistory(d, { today: TODAY });
+  const now = new Date();
+  const h = tradingHistory(d, { today: dayOf(now) });
   const server = new PretendQuickBooks(d);
   server.trade(d, h);
   return {
-    name: 'QuickBooks', d, h, server, provider: 'QBD_CONDUCTOR', credentials: { conductorApiKey: 'sk_made_up', endUserId: 'end_usr_made_up' },
+    name: 'QuickBooks', d, h, now, server, provider: 'QBD_CONDUCTOR', credentials: { conductorApiKey: 'sk_made_up', endUserId: 'end_usr_made_up' },
     setUp: () => server.install(), tearDown: () => server.uninstall(), document: (id) => id,
   };
 }
@@ -46,7 +50,7 @@ function odoo(at: string): Books {
   const d = dummyDistributor({ items: 600, customers: 40, requests: 0 });
   const back = new Map((JSON.parse(fs.readFileSync(file, 'utf8')) as Array<[string, number]>).map(([id, n]) => [`${id.split('-')[0]}:${n}`, id]));
   return {
-    name: `Odoo at ${address}`, d, h: tradingHistory(d, { today: TODAY, days: 420, everyDays: 45 }), provider: 'ODOO',
+    name: `Odoo at ${address}`, d, h: tradingHistory(d, { today: ODOO_FILLED, days: 420, everyDays: 45 }), now: new Date(`${ODOO_FILLED}T12:00:00Z`), provider: 'ODOO',
     credentials: { url: url.origin, database: url.pathname.slice(1), login: 'counterdesk', apiKey: 'made-up-key' },
     document: (id) => {
       const n = id.split(':').at(-1);
@@ -57,9 +61,9 @@ function odoo(at: string): Books {
 
 const all = [quickbooks(), ...(process.env.ODOO_TRADE ?? '').split(',').filter(Boolean).map(odoo)];
 
-describe.each(all)('money lost in $name', (books) => {
+describe.each(all)('exceptions in $name', (books) => {
   let stack: Stack;
-  const now = new Date(`${TODAY}T12:00:00Z`);
+  const { now } = books;
   const services = async () => {
     const [{ ErpDocumentsService }, { MoneyService }, { ErpService }, { TenancyService }] = await Promise.all([
       import('../src/modules/erp/erp-documents.service.js'), import('../src/modules/money/money.service.js'), import('../src/modules/erp/erp.service.js'), import('../src/modules/tenancy/tenancy.service.js'),
@@ -191,6 +195,17 @@ describe.each(all)('money lost in $name', (books) => {
     expect((await stack.api('get', '/v1/money/findings?kind=BILL_TWICE').expect(200)).body.total).toBe(3);
   });
 
+  it('gives one report as a spreadsheet, with every exception in it', async () => {
+    const { body } = await stack.api('get', '/v1/money/findings?kind=DEAD_STOCK').expect(200);
+    const { text, headers } = await stack.api('get', '/v1/money/findings.csv?kind=DEAD_STOCK').expect(200);
+    expect(headers['content-disposition']).toContain('exceptions.csv');
+    const lines = text.split('\n');
+    expect(lines[0]).toBe('Report,Exception,Details,Date,Amount,Note,Reviewed by,Reviewed on');
+    expect(lines).toHaveLength(body.total + 1);
+    expect(text).toContain(Number(body.items[0].amount).toFixed(2));
+    await stack.api('get', '/v1/money/findings.csv?kind=NOPE').expect(400);
+  });
+
   it('tells managers once, and reps never see it', async () => {
     const { tenancy } = await services();
     const told = await tenancy.withTenant(TENANT, (tx) => tx.notification.findMany({ where: { kind: 'money.found' } }));
@@ -211,6 +226,7 @@ describe.each(all)('money lost in $name', (books) => {
     const [rep, manager] = [await as('rep'), await as('manager')];
     await rep('get', '/v1/money').expect(403);
     await rep('get', '/v1/money/findings').expect(403);
+    await rep('get', '/v1/money/findings.csv?kind=DEAD_STOCK').expect(403);
     await manager('get', '/v1/money').expect(200);
     await manager('post', '/v1/money/records', { on: false }).expect(403);
   });
@@ -269,10 +285,10 @@ describe.each(all)('money lost in $name', (books) => {
       // The cost goes from 10 to 10.50 and then to 12. A customer pays 15 all along.
       for (const [ago, cost] of [[200, 10], [120, 10.5], [20, 12]] as const) await add('BILL', ago, 100, cost);
       for (const [ago, qty] of [[150, 5], [60, 1000], [5, 10]] as const) await add('INVOICE', ago, qty, 15);
-      up = await CHECKS.COST_UP(tx, TODAY);
+      up = await CHECKS.COST_UP(tx, dayOf(now));
       const order = await add('PURCHASE_ORDER', 12, 100, 11);
       await add('BILL', 10, 100, 12, { links: [`PURCHASE_ORDER:${order.erp_document_id}`] });
-      const over = async () => (await CHECKS.BILL_OVER_PRICE(tx, TODAY)).map((f) => f.amount);
+      const over = async () => (await CHECKS.BILL_OVER_PRICE(tx, dayOf(now))).map((f) => f.amount);
       before = await over();
       const credit = await add('VENDOR_CREDIT', 3, 1, 60, { links: [`BILL:t${n}`] });
       linked = await over();

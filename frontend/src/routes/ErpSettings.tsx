@@ -6,7 +6,7 @@ import { SectionCard, StatusBadge, useToast } from '../components/ui';
 
 type Entity = 'catalog' | 'customers' | 'price_rules';
 const NAMES: Record<Entity, string> = { catalog: 'items', customers: 'customers', price_rules: 'prices' };
-/** Read by itself for the money checks, so there is nothing to press. */
+/** Read by itself for the exception reports, so there is nothing to press. */
 const nameOf = (entity: string) => (entity === 'documents' ? 'invoices, bills and orders' : (NAMES[entity as Entity] ?? entity));
 
 interface ChargeMapping {
@@ -27,7 +27,7 @@ const ERPS: Record<Provider, { name: string; note: string; fields: Array<{ key: 
   },
   ODOO: {
     name: 'Odoo',
-    note: 'Versions 17 to 19. Make an Odoo user for this app with the Sales role, and an API key under that user’s Preferences, Account Security. Quotes are written as quotations and orders as confirmed sales orders. For the money checks the user also has to see purchase orders, bills and invoices.',
+    note: 'Versions 17 to 19. Make an Odoo user for this app with the Sales role, and an API key under that user’s Preferences, Account Security. Quotes are written as quotations and orders as confirmed sales orders. For exception reports the user also has to see purchase orders, bills and invoices.',
     fields: [
       { key: 'url', label: 'Odoo address', hint: 'https://yourcompany.odoo.com' },
       { key: 'database', label: 'Database', hint: 'yourcompany' },

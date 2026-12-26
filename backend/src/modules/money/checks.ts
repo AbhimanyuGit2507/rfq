@@ -68,9 +68,9 @@ export const CHECKS: Record<MoneyKind, Check> = {
              c.credit::float8 AS credit
       FROM bills b LEFT JOIN credited c USING (erp_document_id)
       WHERE b.over - coalesce(c.credit, 0) >= 1`;
-    return found(rows, [col('Item'), col('Quantity', 'number'), col('Price on the order', 'price'), col('Price on the bill', 'price'), col('Too much', 'money')], (r) => ({
+    return found(rows, [col('Item'), col('Quantity', 'number'), col('PO price', 'price'), col('Billed price', 'price'), col('Difference', 'money')], (r) => ({
       title: `${r.party}, bill${nr(r.number)}`,
-      detail: `Purchase order ${r.orders ?? 'without a number'} says less for ${r.rows.length === 1 ? 'this item' : plural(r.rows.length, 'item')}.${r.credit ? ` $${price(r.credit)} of it was credited.` : ''}`,
+      detail: `${plural(r.rows.length, 'item')} billed above purchase order ${r.orders ?? 'without a number'}.${r.credit ? ` $${price(r.credit)} has been credited.` : ''}`,
     }));
   },
 
@@ -112,9 +112,9 @@ export const CHECKS: Record<MoneyKind, Check> = {
              jsonb_agg(jsonb_build_array(item, qty, received, billed, ((billed - due_for) * price)::numeric(18,2)) ORDER BY (billed - due_for) * price DESC) AS rows
       FROM compared WHERE billed > due_for * 1.01 AND (billed - due_for) * price >= 1
       GROUP BY erp_document_id`;
-    return found(rows, [col('Item'), col('Ordered', 'number'), col('Came in', 'number'), col('Billed', 'number'), col('Too much', 'money')], (r) => ({
+    return found(rows, [col('Item'), col('Ordered', 'number'), col('Received', 'number'), col('Billed', 'number'), col('Difference', 'money')], (r) => ({
       title: `${r.party}, purchase order${nr(r.number)}`,
-      detail: r.not_here ? 'Billed two weeks ago or longer, and not all of it has come in.' : 'The bills for this order are for more than was ordered.',
+      detail: r.not_here ? 'Billed at least two weeks ago and not fully received.' : 'Billed quantity is above the ordered quantity.',
     }));
   },
 
@@ -136,9 +136,9 @@ export const CHECKS: Record<MoneyKind, Check> = {
       WHERE NOT EXISTS (
         SELECT 1 FROM public.erp_documents c WHERE c.kind = 'VENDOR_CREDIT' AND c.party_id = b.party_id AND c.total = b.total AND c.doc_date >= b.doc_date)
       ORDER BY b.id, a.doc_date`;
-    return found(rows, [col('Number'), col('Date', 'day'), col('Amount', 'money'), col('State')], (r) => ({
+    return found(rows, [col('Number'), col('Date', 'day'), col('Amount', 'money'), col('Status')], (r) => ({
       title: `${r.party}, bill${nr(r.number)}`,
-      detail: r.both_paid ? 'Both are paid.' : 'One of them is not paid yet.',
+      detail: r.both_paid ? 'Both are paid.' : 'At least one is still unpaid.',
     }));
   },
 
@@ -152,7 +152,7 @@ export const CHECKS: Record<MoneyKind, Check> = {
       LEFT JOIN public.catalog_items c ON c.erp_item_id = l.erp_item_id
       WHERE d.kind = 'SALES_ORDER' AND d.foreign_currency IS NULL AND d.doc_date < ${today}::date - 7 AND l.qty_delivered > l.qty_billed AND l.unit_price > 0
       GROUP BY d.id HAVING sum((l.qty_delivered - l.qty_billed) * l.unit_price) >= 1`;
-    return found(rows, [col('Item'), col('Delivered', 'number'), col('Invoiced', 'number'), col('Price', 'price'), col('Not invoiced', 'money')], (r) => ({
+    return found(rows, [col('Item'), col('Shipped', 'number'), col('Invoiced', 'number'), col('Price', 'price'), col('Not invoiced', 'money')], (r) => ({
       title: `${r.party}, sales order${nr(r.number)}`,
       detail: `Ordered on ${day(r.happened_on)}.`,
     }));
@@ -185,9 +185,9 @@ export const CHECKS: Record<MoneyKind, Check> = {
              jsonb_agg(jsonb_build_array(number, doc_date, qty, price::numeric(18,4), cost::numeric(18,4), ((cost - price) * qty)::numeric(18,2)) ORDER BY doc_date DESC) AS rows
       FROM sold WHERE price < cost * 0.995 AND party_id IS NOT NULL
       GROUP BY party_id, erp_item_id HAVING sum((cost - price) * qty) >= 1`;
-    return found(rows, [col('Invoice'), col('Date', 'day'), col('Quantity', 'number'), col('Sold for', 'price'), col('Paid for it', 'price'), col('Lost', 'money')], (r) => ({
+    return found(rows, [col('Invoice'), col('Date', 'day'), col('Quantity', 'number'), col('Unit price', 'price'), col('Unit cost', 'price'), col('Below cost', 'money')], (r) => ({
       title: `${r.item} to ${r.party}`,
-      detail: `${plural(r.rows.length, 'invoice')} below what you paid.`,
+      detail: `${plural(r.rows.length, 'invoice')} below the last purchase cost.`,
     }));
   },
 
@@ -229,9 +229,9 @@ export const CHECKS: Record<MoneyKind, Check> = {
       FROM rises r JOIN customers c USING (erp_item_id) JOIN public.catalog_items i USING (erp_item_id)
       WHERE c.is_now <= c.was * 1.005
       GROUP BY r.erp_item_id, r.since, r.before, r.now HAVING sum(c.less) >= 10`;
-    return found(rows, [col('Customer'), col('Price they pay', 'price'), col('Sold since', 'number'), col('Less earned', 'money')], (r) => ({
+    return found(rows, [col('Customer'), col('Current price', 'price'), col('Quantity since', 'number'), col('Lower margin', 'money')], (r) => ({
       title: r.item,
-      detail: `You paid $${price(r.old_cost)} and now pay $${price(r.new_cost)}, ${((r.new_cost / r.old_cost - 1) * 100).toFixed(1)}% more.`,
+      detail: `Unit cost rose from $${price(r.old_cost)} to $${price(r.new_cost)}, up ${((r.new_cost / r.old_cost - 1) * 100).toFixed(1)}%.`,
     }));
   },
 
@@ -244,9 +244,9 @@ export const CHECKS: Record<MoneyKind, Check> = {
       FROM public.erp_documents d
       WHERE d.kind = 'INVOICE' AND d.is_open AND d.open_amount > 0 AND d.due_date < ${today}::date AND d.foreign_currency IS NULL AND d.party_id IS NOT NULL
       GROUP BY d.party_id HAVING sum(d.open_amount) >= 1`;
-    return found(rows, [col('Invoice'), col('Date', 'day'), col('Due', 'day'), col('Days late', 'number'), col('Open', 'money')], (r) => ({
+    return found(rows, [col('Invoice'), col('Date', 'day'), col('Due', 'day'), col('Days past due', 'number'), col('Open balance', 'money')], (r) => ({
       title: r.party,
-      detail: `${plural(r.n, 'invoice')}, the oldest due on ${day(r.oldest)}.${Number(r.credit ?? 0) > 0 ? ` There is also $${Number(r.credit).toFixed(2)} in credit not used yet.` : ''}`,
+      detail: `${plural(r.n, 'invoice')}, the oldest due on ${day(r.oldest)}.${Number(r.credit ?? 0) > 0 ? ` Unapplied credits: $${Number(r.credit).toFixed(2)}.` : ''}`,
     }));
   },
 
@@ -266,9 +266,9 @@ export const CHECKS: Record<MoneyKind, Check> = {
       -- Someone away for more than a year is not news.
       WHERE h.n >= 5 AND h.last_day >= ${today}::date - 365 AND ${today}::date - h.last_day > greatest(h.usual * 2.5, 45, h.longest)
         AND NOT EXISTS (SELECT 1 FROM public.customers c WHERE c.erp_customer_id = h.party_id AND NOT c.is_active)`;
-    return found(rows, [col('Bought on', 'day'), col('For', 'money')], (r) => ({
+    return found(rows, [col('Order date', 'day'), col('Amount', 'money')], (r) => ({
       title: r.party,
-      detail: `Used to buy about every ${plural(Math.round(r.usual), 'day')}. The last time was ${r.away} days ago.`,
+      detail: `Usually ordered every ${plural(Math.round(r.usual), 'day')}. Last order ${r.away} days ago.`,
     }));
   },
 
@@ -282,7 +282,7 @@ export const CHECKS: Record<MoneyKind, Check> = {
       LEFT JOIN public.catalog_items c ON c.erp_item_id = l.erp_item_id
       WHERE d.kind = 'PURCHASE_ORDER' AND d.is_open AND d.foreign_currency IS NULL AND d.expected_date < ${today}::date - 3 AND l.qty > l.qty_received AND l.unit_price > 0
       GROUP BY d.id HAVING sum((l.qty - l.qty_received) * l.unit_price) >= 1`;
-    return found(rows, [col('Item'), col('Ordered', 'number'), col('Came in', 'number'), col('Still to come', 'money')], (r) => ({
+    return found(rows, [col('Item'), col('Ordered', 'number'), col('Received', 'number'), col('Open amount', 'money')], (r) => ({
       title: `${r.party}, purchase order${nr(r.number)}`,
       detail: `Expected on ${day(r.happened_on)}, ${plural(r.late, 'day')} ago.`,
     }));
@@ -318,10 +318,10 @@ export const CHECKS: Record<MoneyKind, Check> = {
                          FROM (SELECT * FROM earlier e WHERE e.erp_item_id = x.erp_item_id ORDER BY bought DESC LIMIT 3) y) e ON true
       LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_array(y.party, y.last_day, y.bought::numeric(18,2)) ORDER BY y.bought DESC) AS rows
                          FROM kindred y WHERE y.category_code = x.category_code AND y.n <= 3) k ON true`;
-    return found(rows, [col('Who may want it'), col('Last bought', 'day'), col('For', 'money')], (r) => ({
+    return found(rows, [col('Potential buyer'), col('Last order', 'day'), col('Amount', 'money')], (r) => ({
       title: `${r.item}, ${r.name}`,
-      detail: `${r.qty.toLocaleString('en-US')} in stock at $${price(r.cost)}. ${r.last_sale ? `Last sold on ${day(r.last_sale)}.` : 'Not sold in the two years on record.'} ${
-        r.rows.length === 0 ? '' : r.knew ? 'These customers bought it before.' : 'These customers buy the most of the same kind.'}`.trim(),
+      detail: `${r.qty.toLocaleString('en-US')} on hand at $${price(r.cost)}. ${r.last_sale ? `Last sold on ${day(r.last_sale)}.` : 'No sales in the two years on record.'} ${
+        r.rows.length === 0 ? '' : r.knew ? 'Previous buyers are listed.' : 'Top buyers of similar items are listed.'}`.trim(),
     }));
   },
 };

@@ -41,7 +41,7 @@ export function PilotForm() {
 
   return (
     <form onSubmit={(e) => void send(e)} className="self-start rounded-xl bg-white p-6 text-slate-900 sm:p-8">
-      <h3 className="text-xl font-semibold">Ask for a pilot</h3>
+      <h3 className="text-xl font-semibold">Request a pilot</h3>
       <div className="mt-5 grid gap-5 sm:grid-cols-2">
         <Field label="Your name" name="name" autoComplete="name" maxLength={100} />
         <Field label="Company" name="company" autoComplete="organization" maxLength={150} />

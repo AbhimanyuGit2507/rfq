@@ -60,7 +60,7 @@ export function LoginPage() {
   const forgot = (e: React.FormEvent) =>
     run(e, async () => {
       if (!email.includes('@')) {
-        setError('Type your work email first, then press “I forgot my password”.');
+        setError('Type your work email first, then press “Forgot password?”.');
         return;
       }
       const { emailed } = await apiFetch<{ emailed: boolean }>('/v1/auth/password-link/request', {
@@ -127,7 +127,7 @@ export function LoginPage() {
               <button type="submit" disabled={submitting} className="btn btn-primary w-full py-2.5 text-sm">
                 {submitting ? 'Checking…' : 'Continue'}
               </button>
-              <p className="text-sm text-slate-600">Lost your phone? An admin at your company can turn the codes off for you.</p>
+              <p className="text-sm text-slate-600">Lost your phone? An admin at your company can reset two-factor authentication for you.</p>
             </form>
           ) : (
             <form onSubmit={signIn} className="mt-5 space-y-4">
@@ -163,7 +163,7 @@ export function LoginPage() {
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
               <button type="button" className="link" disabled={submitting} onClick={(e) => void forgot(e)}>
-                I forgot my password
+                Forgot password?
               </button>
             </form>
           )}

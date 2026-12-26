@@ -212,7 +212,7 @@ export function SuppliersDialog({
     set((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   const box = 'mt-1 max-h-48 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 p-3 text-sm';
   return (
-    <Modal open onClose={onClose} title="Ask suppliers for a price" maxWidthClass="max-w-xl">
+    <Modal open onClose={onClose} title="Request supplier pricing" maxWidthClass="max-w-xl">
       <fieldset>
         <legend className="label">Lines</legend>
         <div className={box}>

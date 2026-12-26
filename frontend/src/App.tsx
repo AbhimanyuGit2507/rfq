@@ -36,7 +36,7 @@ const FollowupsPage = page(phase2, 'FollowupsPage');
 const OrderReviewPage = page(() => import('./routes/OrderReviewPage'), 'OrderReviewPage');
 const OrdersPage = page(phase2, 'OrdersPage');
 const ReportsPage = page(phase2, 'ReportsPage');
-const MoneyPage = page(() => import('./routes/MoneyPage'), 'MoneyPage');
+const ExceptionsPage = page(() => import('./routes/ExceptionsPage'), 'ExceptionsPage');
 const BuyerQuoteLinkPage = page(() => import('./routes/BuyerPage'), 'BuyerQuoteLinkPage');
 const SourcingPage = page(phase3, 'SourcingPage');
 const ApprovalsPage = page(() => import('./routes/ApprovalsPage'), 'ApprovalsPage');
@@ -165,7 +165,8 @@ function CustomerApp() {
           <Route path="followups" element={<FollowupsPage />} />
           <Route path="sourcing" element={<SourcingPage />} />
           <Route path="reports" element={<For any={['audit:view']}><ReportsPage /></For>} />
-          <Route path="money" element={<For any={['money:view']}><MoneyPage /></For>} />
+          <Route path="exceptions" element={<For any={['money:view']}><ExceptionsPage /></For>} />
+          <Route path="money" element={<Navigate to="/exceptions" replace />} />
           <Route path="rfq/:id" element={<WorkbenchPage />} />
           <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
           <Route path="approvals" element={<For any={['quote:approve_exceptions']}><ApprovalsPage /></For>} />
