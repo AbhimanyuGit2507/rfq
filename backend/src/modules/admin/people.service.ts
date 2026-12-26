@@ -53,6 +53,7 @@ export class PeopleService {
         invite_expires_at: u.status === 'invited' ? signIns.get(u.id)?.link_expires_at ?? null : null,
         open_requests: load.requests.get(u.id) ?? 0,
         customers: load.customers.get(u.id) ?? 0,
+        exceptions: load.exceptions.get(u.id) ?? 0,
       }));
     });
   }
@@ -135,7 +136,7 @@ export class PeopleService {
     if (id === session.userId && (p.status === 'disabled' || (p.role !== undefined && p.role !== session.role))) {
       throw new AppError('VALIDATION_FAILED', 'Ask another admin to change your own access', HttpStatus.BAD_REQUEST);
     }
-    const joined = (await this.platform.listSignIns(session.tenantId)).find((r) => r.user_id === id)?.has_password ?? false;
+    const joined = (await this.platform.listSignIns(session.tenantId)).find((r) => r.user_id === id)?.has_joined ?? false;
     const updated = await this.tenancy.withTenant(session.tenantId, async (tx) => {
       // One change at a time, and only by someone who is still an admin: two admins removing each other would leave none.
       await tx.$executeRaw`SELECT 1 FROM public.tenant_settings WHERE tenant_id = ${session.tenantId}::uuid FOR UPDATE`;

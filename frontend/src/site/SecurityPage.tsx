@@ -15,14 +15,15 @@ export function SecurityPage() {
       <Part title="Roles and permissions">
         <p>Reps, managers and admins each see and change what their work needs. Managers approve quotes below the margin you set, or above the total you set. A fourth role can look and change nothing.</p>
         <p>An admin invites people, takes an invitation back, and blocks somebody who leaves. A block ends their open sign-ins at once, and their work goes to a colleague first.</p>
-        <p>Everyone can turn on two-factor authentication with an authenticator app, and an admin can require it for the whole company. Single sign-on through Microsoft or Google is not available yet. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
+        <p>Everyone can turn on two-factor authentication with an authenticator app, and an admin can require it for the whole company. People can sign in with a Google or Microsoft account instead of a password, and two-factor authentication still applies if it is on. We get your name and email address from them, and no access to mail or files. A company cannot yet require this for everyone, and SAML is not available. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
       </Part>
       <Part title="What we can see of your company">
         <p>To run the service, the people at Counterdesk see your company’s name, plan, how many requests came in, what failed, when it was last used, and the names and work emails of your team. The panel they use has no requests, quotes, customers or prices in it. Reading those would take access to the database, which only whoever looks after the servers has.</p>
         <p>They can send somebody a link to choose a new password, which only goes to that person’s own email, and reset two-factor authentication after a lost phone. That person is told, and your own log shows it. They always sign in with two-factor authentication themselves, and what they do is written to a log they cannot change.</p>
       </Part>
       <Part title="Your invoices, bills and orders">
-        <p>Counterdesk reads these from your ERP only after an admin turns on exception reports. Managers and admins see the reports, reps do not. Fixed rules do the comparing, without AI. When you turn the reports off, the copy and the exceptions are deleted.</p>
+        <p>Counterdesk reads these from your ERP only after an admin turns on exception reports. Managers and admins see the reports. A rep sees only the exceptions a manager assigns to them. Fixed rules do the comparing, without AI. When you turn the reports off, the copy and the exceptions are deleted.</p>
+        <p>An admin can also check the connection. The result has counts, response times and monthly totals of invoices and bills in it, without names or single prices, and is deleted with the copy.</p>
       </Part>
       <Part title="Passwords and encryption">
         <p>Passwords are stored as Argon2id hashes, so nobody can read them, including us. The keys to your mailbox and your ERP are encrypted with AES-256.</p>

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { DocTypeSchema, ErpProviderSchema } from '@cd/contracts';
@@ -13,6 +13,7 @@ import { planEnded } from '../billing/plan.service.js';
 import { verifyWebhook } from '../intake/webhook-auth.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { ErpCheckService } from './erp-check.service.js';
 import { ErpService } from './erp.service.js';
 
 const ConnectSchema = z.object({
@@ -42,6 +43,7 @@ export class ErpController {
     private readonly erp: ErpService,
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
+    private readonly checks: ErpCheckService,
   ) {}
 
   @Post('erp/connect/:provider')
@@ -96,6 +98,28 @@ export class ErpController {
   @Get('erp/health')
   async health(@CurrentSession() session: AuthenticatedSession) {
     return this.erp.checkHealth(session.tenantId);
+  }
+
+  /** What arrived from the ERP, to compare with its own reports. */
+  @Get('erp/check')
+  @RequirePermission('admin:connectors')
+  async lastCheck(@CurrentSession() session: AuthenticatedSession) {
+    return { report: await this.checks.last(session.tenantId) };
+  }
+
+  @Post('erp/check')
+  @HttpCode(200)
+  @RequirePermission('admin:connectors')
+  async check(@CurrentSession() session: AuthenticatedSession) {
+    return { report: await this.checks.run(session) };
+  }
+
+  @Get('erp/check.csv')
+  @RequirePermission('admin:connectors')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="connection-check.csv"')
+  checkCsv(@CurrentSession() session: AuthenticatedSession) {
+    return this.checks.csv(session.tenantId);
   }
 
   /** ERP items for freight and for lines that are not in the catalog. */

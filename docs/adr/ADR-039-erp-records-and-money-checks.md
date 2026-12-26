@@ -26,7 +26,7 @@ the cost rose sit in the ERP's invoices, bills and orders, and nobody has the ti
   stock). Nothing is called lost: an exception is something to review. They come second to quoting, on the website as well. In the code
   they are still called money checks and findings.
 - A finding that a person has settled stays settled. One that no longer holds closes by itself.
-- Managers and admins see the findings. Reps do not, because they show cost.
+- Managers and admins see the findings. Reps do not, because they show cost, except for the ones a manager gives them (ADR-041).
 
 ## How it was tested
 

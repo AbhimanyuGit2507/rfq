@@ -310,24 +310,25 @@ export class AssistantTools {
     },
     {
       name: 'money_findings', said: 'your exception reports', needs: 'money:view',
-      about: `The exception reports: duplicate or overbilled supplier bills, shipments not invoiced, past-due invoices, sales below cost, cost increases not passed on, overdue purchase orders, dead stock and inactive customers. Without kind: how many of each and their amount. With kind: the largest 15 and their proof. The amounts of different kinds must not be added up. Kinds: ${MONEY_KINDS.map((k) => `${k} (${MONEY_WORDS[k].name})`).join(', ')}.`,
+      about: `The exception reports: duplicate or overbilled supplier bills, shipments not invoiced, past-due invoices, sales below cost, cost increases not passed on, overdue purchase orders, dead stock and inactive customers. Without kind: how many of each and their amount. With kind: the largest 15, their proof and whom each is assigned to. The amounts of different kinds must not be added up. Kinds: ${MONEY_KINDS.map((k) => `${k} (${MONEY_WORDS[k].name})`).join(', ')}.`,
       args: { kind: 'one of the kinds' },
       run: async (who, a) => {
         const kind = MONEY_KINDS.find((k) => k === a.kind);
         const sources = [{ label: 'Exceptions', to: '/exceptions' }];
         if (kind) {
           const { items, total } = await this.money.list(who.tenantId, { kind, status: 'open', limit: 15 });
+          const { limits } = (await this.money.overview(who.tenantId)).checks.find((c) => c.kind === kind)!;
           return {
             data: {
-              kind, how: MONEY_WORDS[kind].how, count: total,
-              findings: items.map((f) => ({ id: f.id, title: f.proof.title, detail: f.proof.detail, amount: f.amount, columns: f.proof.columns.map((c) => c.name), rows: f.proof.rows.slice(0, 8) })),
+              kind, how: MONEY_WORDS[kind].how(limits), count: total,
+              findings: items.map((f) => ({ id: f.id, title: f.proof.title, detail: f.proof.detail, amount: f.amount, assigned_to: f.assignedTo?.name, columns: f.proof.columns.map((c) => c.name), rows: f.proof.rows.slice(0, 8) })),
             },
             sources,
           };
         }
         const o = await this.money.overview(who.tenantId);
         if (!o.coverage.on) return { data: { unavailable: OFF }, sources };
-        return { data: o.checks.map((c) => ({ kind: c.kind, name: MONEY_WORDS[c.kind as MoneyKind].name, count: c.open.count, amount: c.open.amount, amount_means: MONEY_WORDS[c.kind as MoneyKind].amount, cannot_say: c.whyNot })), sources };
+        return { data: o.checks.map((c) => ({ kind: c.kind, name: MONEY_WORDS[c.kind as MoneyKind].name, count: c.open.count, amount: c.open.amount, amount_means: MONEY_WORDS[c.kind as MoneyKind].amount, cannot_say: c.limits.on ? c.whyNot : 'This report is turned off.' })), sources };
       },
     },
     {

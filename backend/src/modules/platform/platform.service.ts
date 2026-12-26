@@ -171,6 +171,36 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     return rows[0] ?? null;
   }
 
+  /** The address here of whoever connected this account, for looking them up as after a password. */
+  async findLinkedSignIn(provider: string, subject: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ email: string | null }>>`SELECT platform.find_linked_sign_in(${provider}, ${subject}) AS email`;
+    return rows[0]?.email ?? null;
+  }
+
+  /** False when the account is somebody else's, or this person has another one of the same provider. */
+  async linkSignIn(userId: string, provider: string, subject: string, email: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`SELECT platform.link_sign_in(${userId}::uuid, ${provider}, ${subject}, ${email}) AS ok`;
+    return rows[0]?.ok ?? false;
+  }
+
+  /** False when it is the only way in that this person has. */
+  async unlinkSignIn(userId: string, provider: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`SELECT platform.unlink_sign_in(${userId}::uuid, ${provider}) AS ok`;
+    return rows[0]?.ok ?? false;
+  }
+
+  async listLinkedSignIns(userId: string): Promise<Array<{ provider: string; email: string }>> {
+    return this.prisma.$queryRaw<Array<{ provider: string; email: string }>>`SELECT provider, email FROM platform.list_linked_sign_ins(${userId}::uuid)`;
+  }
+
+  /** Uses an invitation up with an account instead of a password. */
+  async joinWithSignIn(tokenHash: Buffer, a: { provider: string; subject: string; email: string }): Promise<{ user_id: string; tenant_id: string } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ user_id: string; tenant_id: string }>>`
+      SELECT user_id, tenant_id FROM platform.join_with_sign_in(${tokenHash}, ${a.provider}, ${a.subject}, ${a.email})
+    `;
+    return rows[0] ?? null;
+  }
+
   async getWorkspace(tenantId: string): Promise<{ name: string; delete_after: Date | null } | null> {
     const rows = await this.prisma.$queryRaw<Array<{ name: string; delete_after: Date | null }>>`
       SELECT name, delete_after FROM platform.tenants WHERE id = ${tenantId}::uuid
@@ -222,13 +252,13 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** How each person of a workspace signs in. */
-  async listSignIns(tenantId: string): Promise<Array<{ user_id: string; has_password: boolean; two_step: boolean; link_expires_at: Date | null }>> {
+  async listSignIns(tenantId: string): Promise<Array<{ user_id: string; has_joined: boolean; two_step: boolean; link_expires_at: Date | null }>> {
     return this.prisma.$queryRaw`
-      SELECT user_id, has_password, two_step, link_expires_at FROM platform.list_sign_ins(${tenantId}::uuid)
+      SELECT user_id, has_joined, two_step, link_expires_at FROM platform.list_sign_ins(${tenantId}::uuid)
     `;
   }
 
-  /** False when they have chosen a password, and so have joined. */
+  /** False when they have joined. */
   async withdrawInvitation(userId: string, tenantId: string): Promise<boolean> {
     const rows = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`
       SELECT platform.withdraw_invitation(${userId}::uuid, ${tenantId}::uuid) AS ok

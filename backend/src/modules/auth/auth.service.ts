@@ -9,7 +9,7 @@ import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { planRow, termsOf } from '../billing/plan.service.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
-import { PlatformService } from '../platform/platform.service.js';
+import { type PlatformLoginRecord, PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
@@ -52,6 +52,17 @@ export interface AuthenticatedSession {
   planEnded: boolean;
 }
 
+/** Where a request came from, for the list of sign-ins. */
+export interface From {
+  ip?: string | null;
+  userAgent?: string | null;
+  requestId?: string | null;
+}
+
+export type Entered =
+  | { mfaRequired: true; pendingToken: string }
+  | { mfaRequired: false; sessionToken: string; csrfToken: string; session: AuthenticatedSession };
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -74,16 +85,7 @@ export class AuthService {
       .digest('hex');
   }
 
-  async login(params: {
-    email: string;
-    password: string;
-    ip?: string | null;
-    userAgent?: string | null;
-    requestId?: string | null;
-  }): Promise<
-    | { mfaRequired: true; pendingToken: string }
-    | { mfaRequired: false; sessionToken: string; csrfToken: string; session: AuthenticatedSession }
-  > {
+  async login(params: From & { email: string; password: string }): Promise<Entered> {
     const identity = await this.platform.lookupLogin(params.email);
     const hashToCheck = identity?.password_hash ?? DUMMY_ARGON2_HASH;
 
@@ -107,12 +109,16 @@ export class AuthService {
     }
 
     await this.platform.resetLoginFailures(identity.user_id);
+    return this.enter(identity, params.email, params);
+  }
 
+  /** For someone who has shown who they are: asks for their code when they have one, and signs them in otherwise. */
+  async enter(identity: PlatformLoginRecord, email: string, from: From): Promise<Entered> {
     if (identity.mfa_enabled) {
       const pendingToken = crypto.randomBytes(32).toString('hex');
       await this.redis.getClient().set(
         `cd:mfa:${sha256Hex(pendingToken)}`,
-        JSON.stringify({ userId: identity.user_id, tenantId: identity.tenant_id, email: params.email }),
+        JSON.stringify({ userId: identity.user_id, tenantId: identity.tenant_id, email }),
         'EX',
         300,
       );
@@ -123,9 +129,9 @@ export class AuthService {
       userId: identity.user_id,
       tenantId: identity.tenant_id,
       mfaEnabled: false,
-      ip: params.ip,
-      userAgent: params.userAgent,
-      requestId: params.requestId,
+      ip: from.ip,
+      userAgent: from.userAgent,
+      requestId: from.requestId,
     });
   }
 
@@ -414,24 +420,29 @@ export class AuthService {
     const { email, invited } = await this.checkPasswordLink(token);
     const used = await this.platform.usePasswordLink(sha256Bytes(token), await this.hashPassword(password));
     if (!used) throw deadLink();
-    await this.tenancy.withTenant(used.tenant_id, async (tx) => {
-      await tx.user.updateMany({
-        where: { id: used.user_id, status: 'invited' },
-        data: { status: 'active', ...(from.name ? { name: from.name } : {}), updated_at: new Date() },
-      });
-      await this.audit.log(tx, {
-        tenantId: used.tenant_id,
-        actorType: 'user',
-        actorId: used.user_id,
-        action: 'auth.password_set',
-        entity: 'user',
-        entityId: used.user_id,
-      });
-    });
+    await this.joined(used, from.name, 'auth.password_set');
     const signIn = invited
       ? await this.issueSession({ userId: used.user_id, tenantId: used.tenant_id, mfaEnabled: false, ip: from.ip, userAgent: from.userAgent })
       : null;
     return { email, signIn };
+  }
+
+  /** Accepts an invitation with a Google or Microsoft account in place of a password. */
+  async joinWithAccount(token: string, account: { provider: string; subject: string; email: string }, from: From & { name?: string }) {
+    const used = await this.platform.joinWithSignIn(sha256Bytes(token), account);
+    if (!used) throw deadLink();
+    await this.joined(used, from.name, 'auth.account_connected', { provider: account.provider, email: account.email });
+    return this.issueSession({ userId: used.user_id, tenantId: used.tenant_id, mfaEnabled: false, ip: from.ip, userAgent: from.userAgent });
+  }
+
+  private async joined(used: { user_id: string; tenant_id: string }, name: string | undefined, action: string, after?: object): Promise<void> {
+    await this.tenancy.withTenant(used.tenant_id, async (tx) => {
+      await tx.user.updateMany({
+        where: { id: used.user_id, status: 'invited' },
+        data: { status: 'active', ...(name ? { name } : {}), updated_at: new Date() },
+      });
+      await this.audit.log(tx, { tenantId: used.tenant_id, actorType: 'user', actorId: used.user_id, action, entity: 'user', entityId: used.user_id, after });
+    });
   }
 
   /** Ends every session, on this device too, and starts a new one here. */
@@ -453,6 +464,9 @@ export class AuthService {
   /** Asks for the password again before something that cannot be undone. */
   async confirmPassword(session: AuthenticatedSession, password: string): Promise<void> {
     const identity = await this.platform.lookupLogin(session.email);
+    if (identity?.user_id === session.userId && !identity.password_hash) {
+      throw new AppError('FORBIDDEN', 'You have no password here yet. Choose one under Your account, then try again.', HttpStatus.FORBIDDEN);
+    }
     const locked = Boolean(identity?.locked_until && identity.locked_until > new Date());
     const ok =
       identity?.user_id === session.userId &&

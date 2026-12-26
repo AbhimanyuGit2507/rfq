@@ -56,3 +56,9 @@ platform.pilot_requests
 platform.lookup_operator
 platform.save_operator
 platform.set_tenant_suspended
+platform.linked_sign_ins
+platform.find_linked_sign_in
+platform.link_sign_in
+platform.unlink_sign_in
+platform.list_linked_sign_ins
+platform.join_with_sign_in

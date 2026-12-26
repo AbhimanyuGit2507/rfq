@@ -101,7 +101,7 @@ export function TodayPage() {
   const replies = news.filter((n) => n.kind.startsWith('buyer.'));
   // What a colleague did that this person has to know about. An approval asked for is in the list below anyway.
   const fromTeam = news.filter((n) => ['rfq.assigned', 'work.handed_over', 'quote.approved', 'quote.sent_back'].includes(n.kind));
-  const money = news.filter((n) => n.kind === 'money.found');
+  const money = news.filter((n) => n.kind.startsWith('money.'));
   // Purchase orders are listed as orders to check. A rep sees their own work and what nobody has taken; a manager's list is the same, so it stays short.
   const todo = (requests?.items ?? []).filter((r) => r.intent !== 'PURCHASE_ORDER' && (!r.ownerUserId || r.ownerUserId === session?.user.id));
   const waiting = approvals?.items ?? [];

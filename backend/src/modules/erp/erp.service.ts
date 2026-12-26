@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import crypto from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
@@ -197,7 +198,7 @@ export class ErpService {
           capabilities: conn.capabilities as object,
           max_concurrency: conn.capabilities.maxTenantConcurrency,
           // The items chosen for freight and other charges are items of the books connected before.
-          ...(isSameBooks ? {} : { external_ids: params.externalKey ? { externalKey: params.externalKey } : {} }),
+          ...(isSameBooks ? {} : { external_ids: params.externalKey ? { externalKey: params.externalKey } : {}, check_report: Prisma.DbNull }),
           updated_at: new Date(),
         },
       });

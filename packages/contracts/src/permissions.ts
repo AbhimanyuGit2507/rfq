@@ -24,6 +24,7 @@ export const PermissionSchema = z.enum([
   'admin:replay',
   'audit:view',
   'money:view',
+  'money:assigned',
 ]);
 export type Permission = z.infer<typeof PermissionSchema>;
 
@@ -35,6 +36,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'quote:send',
     'erp:write',
     'aliases:suggest',
+    'money:assigned',
   ],
   manager: [
     'rfq:view_all',
@@ -50,6 +52,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'aliases:manage',
     'audit:view',
     'money:view',
+    'money:assigned',
   ],
   admin: [
     'rfq:view_all',
@@ -72,6 +75,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'admin:replay',
     'audit:view',
     'money:view',
+    'money:assigned',
   ],
   readonly: ['rfq:view_all'],
 };
@@ -83,7 +87,7 @@ export function hasPermission(role: UserRole, permission: Permission): boolean {
 
 /** What each role is called and may do, in the words of the people who hand it out. */
 export const ROLE_WORDS: Record<UserRole, { name: string; can: string }> = {
-  rep: { name: 'Sales rep', can: 'Makes and sends quotes, and asks a manager where your rules say so.' },
+  rep: { name: 'Sales rep', can: 'Makes and sends quotes, and asks a manager where your rules say so. Sees ERP exceptions only when a manager assigns them.' },
   manager: { name: 'Manager', can: 'Everything a rep does. Also approves quotes, sets prices, assigns customers to reps, and sees all reports, including the exception reports.' },
   admin: { name: 'Admin', can: 'Everything a manager does. Also adds people and looks after the ERP, the email address and your data.' },
   readonly: { name: 'Can only look', can: 'Sees every request, quote and order. Changes nothing.' },

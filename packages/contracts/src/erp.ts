@@ -160,6 +160,28 @@ export const ERP_DOCUMENT_KINDS = ['INVOICE', 'CREDIT_MEMO', 'BILL', 'VENDOR_CRE
 export type ErpDocumentKind = (typeof ERP_DOCUMENT_KINDS)[number];
 
 /** One invoice, bill or order as the ERP has it. Days are written 2026-12-31, amounts and quantities as decimals. */
+export const ERP_DOCUMENT_WORDS: Record<ErpDocumentKind, string> = {
+  INVOICE: 'Invoices', CREDIT_MEMO: 'Credit memos', BILL: 'Supplier bills', VENDOR_CREDIT: 'Supplier credits', PURCHASE_ORDER: 'Purchase orders', SALES_ORDER: 'Sales orders',
+};
+
+export interface ConnectionCheckRow {
+  area: string;
+  name: string;
+  value: string;
+  /** `look` is worth a look, `stop` keeps the connection from working. */
+  state: 'ok' | 'look' | 'stop';
+  hint: string;
+}
+
+/** What arrived from an ERP, to hold against its own reports. */
+export interface ConnectionCheck {
+  provider: string;
+  checkedAt: string;
+  rows: ConnectionCheckRow[];
+  /** Newest first. Empty until invoices and bills have been read. */
+  months: Array<{ month: string } & Record<'invoices' | 'bills', { count: number; total: string }>>;
+}
+
 export interface ErpDocument {
   kind: ErpDocumentKind;
   erpDocumentId: string;

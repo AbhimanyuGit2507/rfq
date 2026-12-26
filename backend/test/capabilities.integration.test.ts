@@ -141,6 +141,53 @@ it('emails managers once each Monday morning, unless the workspace turned it off
   expect(sent).toHaveLength(1);
 });
 
+it('puts the exceptions of the week in that email, and which of them are yours', async () => {
+  const sent: Array<{ to: string; text: string }> = [];
+  s.get(SystemMailService).send = async (to, _subject, mail) => {
+    sent.push({ to, text: mail.text });
+    return true;
+  };
+  await s.api('patch', '/v1/settings', { weeklyEmail: true }).expect(200);
+  const now = new Date('2027-01-18T13:05:00Z');
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000);
+  const mail = async (at: Date) => {
+    sent.length = 0;
+    await s.get(WeeklyService).runFor(TENANT, at);
+    return sent[0]?.text ?? '';
+  };
+  await inTenant(async (tx) => {
+    const admin = await tx.user.findFirstOrThrow({ where: { email: 'admin@acme.test' } });
+    const add = (kind: string, n: number, amount: number, more: object) =>
+      tx.moneyFinding.createMany({
+        data: Array.from({ length: n }, (_, i) => ({ tenant_id: TENANT, kind, fingerprint: `week-${kind}-${amount}-${i}`, amount, happened_on: ago(30), proof: {}, first_seen: ago(20), ...more })),
+      });
+    await add('DEAD_STOCK', 40, 500, {});
+    await add('BILL_TWICE', 2, 620, { first_seen: ago(2), assigned_to: admin.id });
+    await add('OVERDUE', 3, 100, { first_seen: ago(3) });
+    await add('LATE_ORDER', 1, 75, {});
+    await add('OVERDUE', 4, 10, { status: 'done', settled_at: ago(1) });
+    await add('OVERDUE', 5, 20, { status: 'gone' });
+  });
+  // Not while the reports are off.
+  expect(await mail(now)).not.toMatch(/exception/i);
+  await inTenant((tx) => tx.tenantSettings.updateMany({ data: { erp_records: true } }));
+  const text = await mail(new Date('2027-01-25T13:05:00Z'));
+  expect(text).toContain('46 open exceptions in your ERP records, 0 of them new');
+  await inTenant((tx) => tx.tenantSettings.updateMany({ data: { weekly_email_sent_on: null } }));
+  const week = await mail(now);
+  expect(week).toContain('46 open exceptions in your ERP records, 5 of them new, and 4 resolved');
+  // In the order of the page: errors in documents come before a long list of slow stock.
+  const reports = ['Possible duplicate bills: 2, $1,240.00', 'Past-due invoices: 3, $300.00', 'Overdue purchase orders: 1, $75.00'];
+  expect(reports.map((r) => week.indexOf(r))).toEqual(reports.map((r) => week.indexOf(r)).toSorted((a, b) => a - b));
+  expect(reports.every((r) => week.includes(r))).toBe(true);
+  expect(week).toContain('Dead stock: 40, $20,000.00');
+  expect(week).toContain('2 are assigned to you');
+  await inTenant(async (tx) => {
+    await tx.moneyFinding.deleteMany();
+    await tx.tenantSettings.updateMany({ data: { erp_records: false, weekly_email: false } });
+  });
+});
+
 describe('the link a buyer accepts a quote from', () => {
   const buyer = () => request(s.app.getHttpServer());
   const approved = async (n: number) => {

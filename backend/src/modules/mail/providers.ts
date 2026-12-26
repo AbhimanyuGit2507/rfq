@@ -60,7 +60,7 @@ export const isConfigured = (id: ProviderId) => Boolean(PROVIDERS[id].client().i
 
 export const redirectUri = () => `${getConfig().WEB_BASE_URL.replace(/\/$/, '')}/connect-email`;
 
-async function tokenRequest(id: ProviderId, grant: Record<string, string>): Promise<Record<string, unknown>> {
+export async function tokenRequest(id: ProviderId, grant: Record<string, string>): Promise<Record<string, unknown>> {
   const p = PROVIDERS[id];
   const { id: clientId, secret } = p.client();
   const res = await fetch(p.tokenUrl, {
@@ -70,7 +70,7 @@ async function tokenRequest(id: ProviderId, grant: Record<string, string>): Prom
     signal: AbortSignal.timeout(20_000),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (body.error === 'invalid_grant') throw new ReconnectNeeded('The mailbox connection has ended');
+  if (body.error === 'invalid_grant') throw new ReconnectNeeded('The provider no longer accepts this');
   if (!res.ok) throw new Error(`${p.label} sign-in failed (${res.status})`);
   return body;
 }
@@ -82,10 +82,13 @@ function toTokens(body: Record<string, unknown>, previousRefresh = ''): Tokens {
 }
 
 /** Read from the token the provider handed to us directly over TLS, so its signature needs no check here. */
-function addressOf(idToken: unknown): string {
+export function readIdToken(idToken: unknown): Record<string, unknown> {
   const part = typeof idToken === 'string' ? idToken.split('.')[1] : undefined;
-  if (!part) return '';
-  const claims = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as { email?: string; preferred_username?: string };
+  return part ? (JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>) : {};
+}
+
+function addressOf(idToken: unknown): string {
+  const claims = readIdToken(idToken) as { email?: string; preferred_username?: string };
   return claims.email ?? claims.preferred_username ?? '';
 }
 

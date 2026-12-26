@@ -23,6 +23,8 @@ export const NOT_ABOUT_A_REQUEST = [
   '/v1/aliases/',
   // Conversations and proposed changes belong to one person. A change checks the request it is about.
   '/v1/assistant/',
+  // Names Google or Microsoft, for the person's own sign-in.
+  '/v1/auth/providers/',
   '/v1/catalog/',
   '/v1/customers/',
   '/v1/erp/connect/',

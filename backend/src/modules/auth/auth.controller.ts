@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Patch, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req, Res } from '@nestjs/common';
 import { LoginRequestSchema, MfaVerifyRequestSchema, PRODUCT_NAME } from '@cd/contracts';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -12,7 +12,8 @@ import { AfterPlanEnded, BeforeTwoStep, CurrentSession, Public } from './auth.gu
 import type { RequestWithSession } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import type { AuthenticatedSession } from './auth.service.js';
-import { setSessionCookie } from './session-cookie.js';
+import { ProviderSignInService, SIGN_IN_PROVIDERS } from './provider-sign-in.service.js';
+import { setSessionCookie, setSignInCookie, SIGN_IN_COOKIE } from './session-cookie.js';
 
 const MfaConfirmSchema = z.object({
   secretBase32: z.string().min(16),
@@ -22,6 +23,13 @@ const MfaConfirmSchema = z.object({
 });
 
 const LinkTokenSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
+const ProviderSchema = z.enum(SIGN_IN_PROVIDERS);
+type ProviderName = z.infer<typeof ProviderSchema>;
+/** With an invitation: joining. Without: signing in. */
+const StartSchema = z.object({ invitation: LinkTokenSchema.shape.token.optional(), name: z.string().trim().min(1).max(200).optional() });
+const ConnectSchema = z.object({ password: z.string().max(200).default('') });
+const AnswerSchema = z.object({ code: z.string().min(1).max(4000), state: z.string().min(1).max(200) });
+const fromOf = (req: RequestWithSession) => ({ ip: req.ip ?? null, userAgent: req.headers['user-agent'] ?? null, requestId: req.requestId ?? null });
 const ForgottenSchema = z.object({ email: z.string().email() });
 const NewPasswordSchema = z.string().min(10).max(128);
 const SetPasswordSchema = LinkTokenSchema.extend({ password: NewPasswordSchema, name: z.string().trim().min(1).max(200).optional() });
@@ -41,6 +49,7 @@ export class AuthController {
     private readonly platform: PlatformService,
     private readonly mail: SystemMailService,
     private readonly plans: PlanService,
+    private readonly providers: ProviderSignInService,
   ) {}
 
   @Public()
@@ -106,6 +115,65 @@ export class AuthController {
         permissions: result.session.permissions,
       },
     };
+  }
+
+  @Public()
+  @Get('providers')
+  listProviders() {
+    return { items: this.providers.available() };
+  }
+
+  @Public()
+  @Post('providers/:provider/start')
+  @HttpCode(200)
+  async startProvider(
+    @Param('provider', new ZodValidationPipe(ProviderSchema)) provider: ProviderName,
+    @Body(new ZodValidationPipe(StartSchema)) { invitation, name }: z.infer<typeof StartSchema>,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { url, browser } = await this.providers.start(provider, invitation ? { kind: 'join', invitation, name } : { kind: 'sign_in' });
+    setSignInCookie(res, browser);
+    return { url };
+  }
+
+  @AfterPlanEnded()
+  @Post('providers/:provider/connect')
+  @HttpCode(200)
+  async connectProvider(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('provider', new ZodValidationPipe(ProviderSchema)) provider: ProviderName,
+    @Body(new ZodValidationPipe(ConnectSchema)) { password }: z.infer<typeof ConnectSchema>,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { url, browser } = await this.providers.connect(session, provider, password);
+    setSignInCookie(res, browser);
+    return { url };
+  }
+
+  /** Where every answer of a provider ends, whatever it was asked for. */
+  @Public()
+  @Post('providers/callback')
+  @HttpCode(200)
+  async finishProvider(
+    @Body(new ZodValidationPipe(AnswerSchema)) answer: z.infer<typeof AnswerSchema>,
+    @Req() req: RequestWithSession,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const cookies = (req.cookies ?? {}) as Record<string, string | undefined>;
+    const session = await this.auth.validateSession(cookies['cd_session'] ?? '');
+    const result = await this.providers.finish(answer, cookies[SIGN_IN_COOKIE] ?? '', session, fromOf(req));
+    res.clearCookie(SIGN_IN_COOKIE, { path: '/' });
+    if (result.done !== 'signed_in') return result;
+    const { sessionToken, ...rest } = result;
+    setSessionCookie(res, sessionToken);
+    return rest;
+  }
+
+  @AfterPlanEnded()
+  @Delete('providers/:provider')
+  async disconnectProvider(@CurrentSession() session: AuthenticatedSession, @Param('provider', new ZodValidationPipe(ProviderSchema)) provider: ProviderName) {
+    await this.providers.disconnect(session, provider);
+    return { ok: true };
   }
 
   /** Says the same whether or not the address signs in here, so it cannot be used to find out who does. */
@@ -187,7 +255,12 @@ export class AuthController {
       settings: await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } }),
       preferences: ((await tx.user.findUnique({ where: { id: session.userId }, select: { preferences: true } }))?.preferences ?? {}) as Record<string, unknown>,
     }));
-    const [workspace, plan] = await Promise.all([this.platform.getWorkspace(session.tenantId), this.plans.describe(session.tenantId)]);
+    const [workspace, plan, identity, accounts] = await Promise.all([
+      this.platform.getWorkspace(session.tenantId),
+      this.plans.describe(session.tenantId),
+      this.platform.lookupLogin(session.email),
+      this.platform.listLinkedSignIns(session.userId),
+    ]);
     return {
       productName: PRODUCT_NAME,
       workspace: { name: workspace?.name ?? '', deleteAfter: workspace?.delete_after ?? null },
@@ -203,7 +276,8 @@ export class AuthController {
         emailAlerts: preferences.emailAlerts !== false,
         firstStepsHidden: preferences.firstStepsHidden === true,
         mustAddTwoStep: session.mustAddTwoStep,
-        twoStep: (await this.platform.lookupLogin(session.email))?.mfa_enabled ?? false,
+        twoStep: identity?.mfa_enabled ?? false,
+        signIn: { password: Boolean(identity?.password_hash), accounts },
       },
       settings: settings
         ? {

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ErpConnectorError, unitSize } from '@cd/connectors';
 import { ERP_DOCUMENT_KINDS, type ErpDocument, type ErpDocumentAnswer, type ErpDocumentKind, type ErpDocumentQuery } from '@cd/contracts';
@@ -62,11 +63,23 @@ export class ErpDocumentsService {
     return { id: row?.id ?? null, state: (row?.cursor ? JSON.parse(row.cursor) : {}) as State, at: row?.last_success_at ?? null };
   }
 
+  /** Two can be reading at once: the hourly one, and the one that starts when somebody turns it on. Neither forgets what the other has read. */
   private async save(tenantId: string, readingId: string, state: State): Promise<void> {
-    const { count } = await this.tenancy.withTenant(tenantId, (tx) =>
-      tx.syncCursor.updateMany({ where: { id: readingId }, data: { cursor: JSON.stringify(state), last_success_at: new Date() } }),
-    );
-    if (!count) throw new ReadingEnded();
+    await this.tenancy.withTenant(tenantId, async (tx) => {
+      const [row] = await tx.$queryRaw<Array<{ cursor: string | null }>>`SELECT cursor FROM public.sync_cursors WHERE id = ${readingId}::uuid FOR UPDATE`;
+      if (!row) throw new ReadingEnded();
+      const saved = (row.cursor ? JSON.parse(row.cursor) : {}) as State;
+      const oldest = firstDay(new Date()).slice(0, 7);
+      for (const kind of ERP_DOCUMENT_KINDS) {
+        const months = saved[kind]?.months ?? {};
+        if (!state[kind]) {
+          if (saved[kind]) state[kind] = saved[kind];
+          continue;
+        }
+        for (const [month, at] of Object.entries(months)) if (month >= oldest && at > (state[kind].months[month] ?? '')) state[kind].months[month] = at;
+      }
+      await tx.syncCursor.update({ where: { id: readingId }, data: { cursor: JSON.stringify(state), last_success_at: new Date() } });
+    });
   }
 
   /** The reading that goes on, or a new one. Null when the copy is turned off. */
@@ -279,6 +292,8 @@ export class ErpDocumentsService {
           await tx.syncCursor.deleteMany({ where: { entity: 'documents' } });
           await tx.erpDocument.deleteMany();
           await tx.moneyFinding.deleteMany();
+          // It holds monthly totals of what was just deleted.
+          await tx.erpConnection.updateMany({ data: { check_report: Prisma.DbNull } });
         }
         await note(tx);
       },

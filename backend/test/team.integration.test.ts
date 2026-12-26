@@ -189,7 +189,7 @@ describe('a customer with a rep', () => {
 
   it('lends the work out for a holiday without blocking anyone', async () => {
     const res = await s.api('post', `/v1/users/${bob.id}/hand-over`, { to: null }).expect(201);
-    expect(res.body).toEqual({ requests: 2, customers: 1 });
+    expect(res.body).toEqual({ requests: 2, customers: 1, exceptions: 0 });
     expect(await person('bob@acme.test')).toMatchObject({ status: 'active', customers: 0, open_requests: 0 });
     await s.api('post', `/v1/users/${bob.id}/hand-over`, { to: bob.id }).expect(400);
   });

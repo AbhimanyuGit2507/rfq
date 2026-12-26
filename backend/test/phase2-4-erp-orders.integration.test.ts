@@ -437,7 +437,7 @@ describe('ERP write-back and purchase orders', () => {
       await tx.syncCursor.deleteMany({ where: { entity: 'customers' } });
       const conn = await tx.erpConnection.findFirstOrThrow({ where: { status: { not: 'disconnected' } } });
       await tx.syncCursor.create({ data: { tenant_id: TENANT, connection_id: conn.id, entity: 'customers', cursor: '2099-01-01T00:00:00.000Z', last_success_at: new Date() } });
-      await tx.erpConnection.update({ where: { id: conn.id }, data: { external_ids: { freightItemId: 'QBD-FREIGHT' } } });
+      await tx.erpConnection.update({ where: { id: conn.id }, data: { external_ids: { freightItemId: 'QBD-FREIGHT' }, check_report: { months: [] } } });
     });
     await addLevel();
 
@@ -445,8 +445,11 @@ describe('ERP write-back and purchase orders', () => {
     expect(await firstMode()).toBe('full');
     expect((await connection()).external_ids).toMatchObject({ freightItemId: 'QBD-FREIGHT' });
     expect(await levels()).toBe(1);
+    expect((await connection()).check_report).not.toBeNull();
 
     await connect('another-file');
+    // Totals of other books would be compared with the wrong reports.
+    expect((await connection()).check_report).toBeNull();
     expect((await connection()).external_ids).toEqual({});
     expect(await levels()).toBe(0);
     vi.restoreAllMocks();

@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import { MONEY_KINDS, MONEY_WORDS, type MoneyKind } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
 import { planEnded } from '../billing/plan.service.js';
 import { systemMail } from '../mail/system-mail.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { type Results, ResultsService } from './results.service.js';
 
 const FROM_HOUR = 8;
@@ -20,6 +21,32 @@ function localTime(now: Date, timeZone: string) {
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const dollars = (v: string) => Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+
+interface Exceptions {
+  open: number;
+  fresh: number;
+  resolved: number;
+  reports: Array<{ kind: MoneyKind; n: number; amount: number }>;
+  assigned: Map<string, number>;
+}
+
+/** What the exception reports hold, in the order of their page. Null while they are off. */
+async function exceptions(tx: TenantTx, isOn: boolean, since: Date): Promise<Exceptions | null> {
+  if (!isOn) return null;
+  const rows = await tx.$queryRaw<Array<{ kind: MoneyKind; assigned_to: string | null; n: number; fresh: number; amount: number }>>`
+    SELECT kind, assigned_to, count(*)::int AS n, count(*) FILTER (WHERE first_seen > ${since})::int AS fresh, sum(amount)::float8 AS amount
+    FROM public.money_findings WHERE status = 'open' GROUP BY 1, 2`;
+  const sum = (some: typeof rows, of: 'n' | 'fresh' | 'amount') => some.reduce((all, r) => all + r[of], 0);
+  const assigned = new Map<string, number>();
+  for (const r of rows) if (r.assigned_to) assigned.set(r.assigned_to, (assigned.get(r.assigned_to) ?? 0) + r.n);
+  return {
+    open: sum(rows, 'n'),
+    fresh: sum(rows, 'fresh'),
+    resolved: await tx.moneyFinding.count({ where: { status: 'done', settled_at: { gt: since } } }),
+    reports: MONEY_KINDS.map((kind) => rows.filter((r) => r.kind === kind)).filter((r) => r.length > 0).map((r) => ({ kind: r[0]!.kind, n: sum(r, 'n'), amount: sum(r, 'amount') })),
+    assigned,
+  };
+}
 
 /** Monday's email with last week's results, to managers and admins. */
 @Injectable()
@@ -46,30 +73,39 @@ export class WeeklyService {
       if (claimed.count === 0) return null;
       const lastWeek = new Date(now.getTime() - WEEK_MS);
       return {
-        people: await tx.user.findMany({ where: { status: 'active', role: { in: ['admin', 'manager'] } }, select: { email: true, name: true } }),
+        people: await tx.user.findMany({ where: { status: 'active', role: { in: ['admin', 'manager'] } }, select: { id: true, email: true, name: true } }),
         week: await this.results.between(tx, lastWeek, now),
         before: await this.results.between(tx, new Date(lastWeek.getTime() - WEEK_MS), lastWeek),
         waiting: await tx.quotation.count({ where: { status: { in: ['draft', 'in_review', 'awaiting_approval'] } } }),
         followups: await tx.followup.count({ where: { status: 'drafted' } }),
+        exceptions: await exceptions(tx, settings.erp_records, lastWeek),
       };
     });
     if (!found) return;
     // A week with nothing in it is not worth an email.
-    if (found.week.rfqCount + found.week.approvedOrSentCount + found.waiting === 0) return;
-    for (const p of found.people) await this.mail.send(p.email, 'Your quotes last week', this.body(p.name, found));
+    if (found.week.rfqCount + found.week.approvedOrSentCount + found.waiting + (found.exceptions?.open ?? 0) === 0) return;
+    for (const p of found.people) await this.mail.send(p.email, 'Your week in Counterdesk', this.body(p, found));
   }
 
-  private body(name: string, r: { week: Results; before: Results; waiting: number; followups: number }) {
-    const { week, before } = r;
+  private body(to: { id: string; name: string }, r: { week: Results; before: Results; waiting: number; followups: number; exceptions: Exceptions | null }) {
+    const { week, before, exceptions: ex } = r;
+    const mine = ex?.assigned.get(to.id) ?? 0;
     return systemMail({
-      title: 'Your quotes last week',
+      title: 'Your week in Counterdesk',
       lines: [
-        `Hello ${name}, here are the last seven days.`,
+        `Hello ${to.name}, here are the last seven days.`,
         `${count(week.rfqCount, 'request', 'requests')} came in (${before.rfqCount} the week before)`,
         `${count(week.approvedOrSentCount, 'quote', 'quotes')} approved or sent, worth ${dollars(week.totalSentValue)} (${dollars(before.totalSentValue)} the week before)`,
         `${count(week.wonCount, 'quote', 'quotes')} won`,
         ...(week.medianTimeToDraftMins > 0 ? [`A draft was usually ready in ${week.medianTimeToDraftMins} minutes`] : []),
         `Waiting now: ${count(r.waiting, 'quote', 'quotes')} to finish, ${count(r.followups, 'follow-up', 'follow-ups')} to send.`,
+        ...(ex && ex.open + ex.resolved > 0
+          ? [
+              `${count(ex.open, 'open exception', 'open exceptions')} in your ERP records, ${ex.fresh} of them new${ex.resolved > 0 ? `, and ${ex.resolved} resolved` : ''}:`,
+              ...ex.reports.map((x) => `${MONEY_WORDS[x.kind].name}: ${x.n.toLocaleString('en-US')}, ${dollars(String(x.amount))}`),
+              ...(mine > 0 ? [`${mine} ${mine === 1 ? 'is' : 'are'} assigned to you.`] : []),
+            ]
+          : []),
       ],
       button: { label: 'Open Counterdesk', url: `${getConfig().WEB_BASE_URL.replace(/\/$/, '')}/today` },
       after: 'An admin can turn this email off in Settings.',

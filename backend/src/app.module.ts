@@ -19,6 +19,7 @@ import { AuditService } from './modules/audit/audit.service.js';
 import { AuthController } from './modules/auth/auth.controller.js';
 import { RequestVisibilityGuard } from './modules/auth/request-visibility.js';
 import { SessionAuthGuard } from './modules/auth/auth.guard.js';
+import { ProviderSignInService } from './modules/auth/provider-sign-in.service.js';
 import { AuthService } from './modules/auth/auth.service.js';
 import { MembershipsController } from './modules/auth/memberships.controller.js';
 import { BillingController } from './modules/billing/billing.controller.js';
@@ -39,6 +40,7 @@ import { ListsService } from './modules/lists/lists.service.js';
 import { CustomersService } from './modules/customers/customers.service.js';
 import { ErpController } from './modules/erp/erp.controller.js';
 import { ErpSyncProcessor } from './modules/erp/erp-sync.processor.js';
+import { ErpCheckService } from './modules/erp/erp-check.service.js';
 import { ErpDocumentsService } from './modules/erp/erp-documents.service.js';
 import { ErpService } from './modules/erp/erp.service.js';
 import { MoneyController } from './modules/money/money.controller.js';
@@ -182,6 +184,7 @@ const workerProviders =
     StorageService,
     AuditService,
     AuthService,
+    ProviderSignInService,
     SingletonGuardService,
     LlmService,
     SidecarClient,
@@ -195,6 +198,7 @@ const workerProviders =
     CustomerMemoryService,
     ErpService,
     ErpDocumentsService,
+    ErpCheckService,
     MoneyService,
     QuotePricingService,
     EventsGateway,

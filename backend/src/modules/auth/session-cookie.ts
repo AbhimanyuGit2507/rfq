@@ -14,3 +14,17 @@ export function setSessionCookie(res: Response, sessionToken: string): void {
   });
 }
 
+
+/** Ties the answer of Google or Microsoft to the browser that asked, so that nobody can sign others in as themselves. */
+export const SIGN_IN_COOKIE = 'cd_sso';
+
+export function setSignInCookie(res: Response, value: string): void {
+  const cfg = getConfig();
+  res.cookie(SIGN_IN_COOKIE, value, {
+    httpOnly: true,
+    secure: cfg.APP_BASE_URL.startsWith('https://') || cfg.AUTH_COOKIE_SAMESITE === 'none',
+    sameSite: cfg.AUTH_COOKIE_SAMESITE,
+    path: '/',
+    maxAge: 10 * 60 * 1000,
+  });
+}

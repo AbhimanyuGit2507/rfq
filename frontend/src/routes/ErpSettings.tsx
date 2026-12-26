@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDateTime } from '../lib/format';
 import { apiFetch, ApiError } from '../api/client';
 import { SectionCard, StatusBadge, useToast } from '../components/ui';
+import { ConnectionCheck } from './ConnectionCheck';
 
 type Entity = 'catalog' | 'customers' | 'price_rules';
 const NAMES: Record<Entity, string> = { catalog: 'items', customers: 'customers', price_rules: 'prices' };
@@ -89,7 +90,7 @@ export function ErpSettingsSection() {
       setCredentials({});
       setPicked(null);
       return `${erp.name} is connected`;
-    }, ['erp-health', 'erp-charges', 'erp-sync-runs']);
+    }, ['erp-health', 'erp-charges', 'erp-sync-runs', 'erp-check']);
   };
 
   const sync = (entity: Entity) =>
@@ -211,6 +212,8 @@ export function ErpSettingsSection() {
           ))}
         </div>
       )}
+
+      {connected && <ConnectionCheck />}
 
       {Boolean(runs?.items.length) && (
         <ul className="mt-5 divide-y divide-slate-200 border-t border-slate-200 text-sm">
