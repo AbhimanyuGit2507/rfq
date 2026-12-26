@@ -57,6 +57,8 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
       return { title: `${p.by} approved ${p.quoteNumber}`, detail: p.note ?? undefined, to: quote };
     case 'quote.sent_back':
       return { title: `${p.by} sent ${p.quoteNumber} back to you`, detail: p.note ?? undefined, to: request };
+    case 'money.found':
+      return { title: `${count(p.count ?? 0, 'place')} where money may be lost`, detail: 'Found in your invoices, bills and orders.', to: '/money' };
     case 'plan.ending':
       return { title: `Your ${p.pilot ? 'pilot' : `${p.plan} plan`} ends on ${day(p.endsAt)}`, detail: 'Tell us how you want to go on, so your quotes do not stop.', to: '/plan' };
     case 'plan.overdue':

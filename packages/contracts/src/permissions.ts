@@ -23,6 +23,7 @@ export const PermissionSchema = z.enum([
   'admin:delete_workspace',
   'admin:replay',
   'audit:view',
+  'money:view',
 ]);
 export type Permission = z.infer<typeof PermissionSchema>;
 
@@ -48,6 +49,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'aliases:suggest',
     'aliases:manage',
     'audit:view',
+    'money:view',
   ],
   admin: [
     'rfq:view_all',
@@ -69,6 +71,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     'admin:delete_workspace',
     'admin:replay',
     'audit:view',
+    'money:view',
   ],
   readonly: ['rfq:view_all'],
 };
@@ -81,7 +84,7 @@ export function hasPermission(role: UserRole, permission: Permission): boolean {
 /** What each role is called and may do, in the words of the people who hand it out. */
 export const ROLE_WORDS: Record<UserRole, { name: string; can: string }> = {
   rep: { name: 'Sales rep', can: 'Makes and sends quotes, and asks a manager where your rules say so.' },
-  manager: { name: 'Manager', can: 'Everything a rep does. Also approves quotes, sets prices, gives customers a rep and sees the reports.' },
+  manager: { name: 'Manager', can: 'Everything a rep does. Also approves quotes, sets prices, gives customers a rep, and sees the reports and the money checks.' },
   admin: { name: 'Admin', can: 'Everything a manager does. Also adds people and looks after the ERP, the email address and your data.' },
   readonly: { name: 'Can only look', can: 'Sees every request, quote and order. Changes nothing.' },
 };

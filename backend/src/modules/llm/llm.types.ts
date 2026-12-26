@@ -138,18 +138,13 @@ export const ParseVendorReplyOutputSchema = z.object({
 });
 export type ParseVendorReplyOutput = z.infer<typeof ParseVendorReplyOutputSchema>;
 
-export const CopilotOutputSchema = z.object({
-  answer: z.string(),
-  proposedAction: z
-    .object({
-      type: z.enum(['create_draft_quote', 'add_quote_line', 'schedule_followup']),
-      summary: z.string(),
-      params: z.record(z.string(), z.unknown()),
-    })
-    .nullable()
-    .default(null),
+/** One step of the assistant: things to look up, or else the answer. */
+export const AssistantOutputSchema = z.object({
+  calls: z.array(z.object({ tool: z.string(), args: z.record(z.string(), z.string()) })).default([]),
+  answer: z.string().default(''),
+  next: z.array(z.string()).default([]),
 });
-export type CopilotOutput = z.infer<typeof CopilotOutputSchema>;
+export type AssistantOutput = z.infer<typeof AssistantOutputSchema>;
 
 export const TASK_SCHEMAS: Record<TaskName, z.ZodTypeAny> = {
   classify: ClassifyOutputSchema,
@@ -163,7 +158,7 @@ export const TASK_SCHEMAS: Record<TaskName, z.ZodTypeAny> = {
   draft_clarification: DraftClarificationOutputSchema,
   draft_followup_opener: DraftFollowupOpenerOutputSchema,
   parse_vendor_reply: ParseVendorReplyOutputSchema,
-  copilot: CopilotOutputSchema,
+  assistant: AssistantOutputSchema,
 };
 
 export interface ProviderInvokeResult {

@@ -185,26 +185,8 @@ export class MockLlmProvider implements LlmProviderAdapter {
         validUntil: null,
         freightAmount: null,
       };
-    } else if (sys.includes('TASK:copilot')) {
-      const q = String(payload.question ?? '');
-      const contextText = String(payload.contextSummary ?? '');
-      if (/create draft|add line|schedule follow/i.test(q)) {
-        out = {
-          answer: `I prepared a guarded action preview for your request: "${q}". Please confirm below to execute.`,
-          proposedAction: {
-            type: /follow/i.test(q) ? 'schedule_followup' : /add line/i.test(q) ? 'add_quote_line' : 'create_draft_quote',
-            summary: `Execute requested action: ${q.slice(0, 80)}`,
-            params: { question: q },
-          },
-        };
-      } else {
-        out = {
-          answer: contextText
-            ? `Based on your shadow catalog and documents:\n${contextText}`
-            : 'No matching records found in your tenant shadow data.',
-          proposedAction: null,
-        };
-      }
+    } else if (sys.includes('TASK:assistant')) {
+      out = pretendToAssist(payload);
     }
 
     return {
@@ -214,4 +196,20 @@ export class MockLlmProvider implements LlmProviderAdapter {
       costUsd: '0.000000',
     };
   }
+}
+
+/** Looks one thing up by the words of the question and reads the result back. Enough to walk through the pages offline. */
+function pretendToAssist(payload: Record<string, unknown>): unknown {
+  const question = String(payload.question ?? '');
+  const results = (payload.results ?? []) as Array<{ tool: string; result: string }>;
+  const has = (name: string) => ((payload.tools ?? []) as Array<{ name: string }>).some((t) => t.name === name);
+  if (results.length) return { calls: [], answer: `This is what is in your records: ${results[0]!.result.replace(/[{}[\]"]/g, ' ').replace(/\s+/g, ' ').slice(0, 400)}`, next: ['What is waiting for me?'] };
+  const number = question.match(/\bQ-[\w-]+/i)?.[0];
+  const call = (tool: string, args: Record<string, string> = {}) => ({ calls: [{ tool, args: Object.entries(args).map(([key, value]) => ({ key, value })) }], answer: '', next: [] });
+  if (number && /\b(won|lost)\b/i.test(question)) return call('propose_outcome', { quote: number, outcome: /\bwon\b/i.test(question) ? 'won' : 'lost', reason: '' });
+  if (number) return call('quote_details', { number });
+  if (/lost money|money|losing/i.test(question) && has('money_findings')) return call('money_findings');
+  if (/stock|item|price/i.test(question)) return call('find_items', { text: question });
+  if (/quote/i.test(question)) return call('find_quotes', { status: 'open' });
+  return call('waiting');
 }

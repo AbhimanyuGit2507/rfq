@@ -155,6 +155,63 @@ export interface VendorPage {
   nextCursor: string | null;
 }
 
+/** The records of buying and selling that the app can keep a copy of (ADR-039). */
+export const ERP_DOCUMENT_KINDS = ['INVOICE', 'CREDIT_MEMO', 'BILL', 'VENDOR_CREDIT', 'PURCHASE_ORDER', 'SALES_ORDER'] as const;
+export type ErpDocumentKind = (typeof ERP_DOCUMENT_KINDS)[number];
+
+/** One invoice, bill or order as the ERP has it. Days are written 2026-12-31, amounts and quantities as decimals. */
+export interface ErpDocument {
+  kind: ErpDocumentKind;
+  erpDocumentId: string;
+  /** The customer or supplier. */
+  partyId: string | null;
+  partyName: string | null;
+  number: string | null;
+  /** The number the other side gave it: a supplier's invoice number, or a customer's purchase order number. */
+  theirNumber: string | null;
+  date: string;
+  dueDate: string | null;
+  expectedDate: string | null;
+  total: string;
+  /** What is still to be paid or used. Null for orders. */
+  openAmount: string | null;
+  /** Something is still to come: a payment, goods or an invoice. */
+  isOpen: boolean;
+  /** Set only when it is not in the company's own currency. Its amounts cannot be compared with the others. */
+  foreignCurrency: string | null;
+  /** Other documents it belongs to, such as `PURCHASE_ORDER:123`. */
+  links: string[];
+  lines: ErpDocumentLine[];
+}
+
+export interface ErpDocumentLine {
+  erpItemId: string | null;
+  description: string | null;
+  qty: string | null;
+  /** The unit in the ERP's words. Null is the item's own unit. */
+  uom: string | null;
+  /** How many of the item's own unit one of `uom` is. Left out when the connector cannot tell. */
+  unitSize?: string | null;
+  unitPrice: string | null;
+  amount: string | null;
+  /** On orders, in the unit of the line. Null when the ERP does not keep count. */
+  qtyReceived?: string | null;
+  qtyBilled?: string | null;
+  qtyDelivered?: string | null;
+}
+
+export type ErpDocumentQuery = { kind: ErpDocumentKind } & (
+  | { from: string; to: string }
+  | { changedSince: string }
+  | { ids: string[] }
+);
+
+export interface ErpDocumentAnswer {
+  documents: ErpDocument[];
+  /** Asked for, or changed, and no longer a valid document: deleted, cancelled or put back to a draft. */
+  removed: string[];
+}
+
 export interface ChangeSet {
   entities: Array<{ entity: string; externalId: string }>;
 }

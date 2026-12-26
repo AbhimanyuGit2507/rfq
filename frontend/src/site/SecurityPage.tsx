@@ -21,13 +21,17 @@ export function SecurityPage() {
         <p>To run the service, the people at Counterdesk see your company’s name, plan, how many requests came in, what failed, when it was last used, and the names and work emails of your team. The panel they use has no requests, quotes, customers or prices in it. Reading those would take access to the database, which only whoever looks after the servers has.</p>
         <p>They can send somebody a link to choose a new password, which only goes to that person’s own email, and turn off sign-in codes after a lost phone. That person is told, and your own log shows it. They always sign in with a code themselves, and what they do is written to a log they cannot change.</p>
       </Part>
+      <Part title="Your invoices, bills and orders">
+        <p>Counterdesk reads these from your ERP only after you turn it on, to look for lost money. Managers and admins see what it finds, reps do not. Fixed rules do the comparing, without AI. When you turn it off, the copy and the findings are deleted.</p>
+      </Part>
       <Part title="Passwords and keys">
         <p>Passwords are stored as Argon2id hashes, so nobody can read them, including us. The keys to your mailbox and your ERP are encrypted with AES-256.</p>
       </Part>
       <Part title="What an AI provider gets">
         <p>
-          To read a request, Counterdesk sends the email and its attachments to an AI provider, with the catalog items that a line may mean. The same goes for suppliers’ answers. When you ask the built-in assistant something, or let it draft a message, it also sends the records needed for that.
+          To read a request, Counterdesk sends the email and its attachments to an AI provider, with the catalog items that a line may mean. The same goes for suppliers’ answers. When you ask the built-in assistant something, or let it draft a message, it also sends the records needed for that. It looks up only what your own role can see.
         </p>
+        <p>The assistant cannot change anything by itself. It shows you the old and the new value, and you confirm. It cannot approve or send a quote, or change prices and rights. Your conversations with it are yours: colleagues do not see them, and you can delete them.</p>
         <p>AI never sets a price or a total. Those are calculated from your price lists and rules. Before a pilot starts we tell you which provider it is and on what terms.</p>
       </Part>
       <Part title="What your buyers can open">

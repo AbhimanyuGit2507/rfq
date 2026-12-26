@@ -1,6 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
+import type { AuditService } from '../audit/audit.service.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import type { TenantTx } from '../tenancy/tenancy.service.js';
 
@@ -35,6 +36,14 @@ export async function giveRequests(tx: TenantTx, by: AuthenticatedSession, ids: 
   await tx.notification.create({
     data: { tenant_id: by.tenantId, user_id: to, kind: 'rfq.assigned', payload: { rfqId: moved[0]!.id, count: moved.length, by: by.name } },
   });
+}
+
+/** Whose customer it is. New requests from them go to that person. */
+export async function giveCustomer(tx: TenantTx, audit: AuditService, by: AuthenticatedSession, id: string, to: string | null): Promise<void> {
+  await assertCanHaveCustomers(tx, to);
+  const { count } = await tx.customer.updateMany({ where: { id }, data: { owner_user_id: to, updated_at: new Date() } });
+  if (!count) throw new AppError('NOT_FOUND', 'Customer not found', HttpStatus.NOT_FOUND);
+  await audit.log(tx, { tenantId: by.tenantId, actorType: 'user', actorId: by.userId, action: 'customer.rep', entity: 'customer', entityId: id, after: { ownerUserId: to } });
 }
 
 /** What still needs someone: not put away, and the quote neither won nor lost. */

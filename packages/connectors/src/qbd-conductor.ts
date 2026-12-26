@@ -4,6 +4,8 @@ import {
   DocType,
   DraftErpDocument,
   ErpDocRef,
+  ErpDocumentAnswer,
+  ErpDocumentQuery,
   ErpWriteResult,
   HealthReport,
   LiveCommercialSnapshot,
@@ -16,6 +18,7 @@ import { ConductorClient, ConductorOptions } from './conductor-client.js';
 import { applyPercent, decimalPlaces, multiply, subtract, trimZeros } from './exact-decimal.js';
 import { FREE_MAIL } from './free-mail.js';
 import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
+import { readQbDocuments } from './qbd-documents.js';
 import { ERP_REFERENCE_MAX_LENGTH, idempotencyGuid } from './reference.js';
 import { ErpUnit, toErpUnits } from './uom.js';
 
@@ -315,6 +318,12 @@ export class QbdConductorConnector implements ErpConnector {
       }
     }
     yield { rules, nextCursor: null };
+  }
+
+  async readDocuments(ctx: ConnCtx, query: ErpDocumentQuery): Promise<ErpDocumentAnswer> {
+    this.ensureOnline();
+    if (this.bench) return { documents: [], removed: [] };
+    return readQbDocuments(this.client, ctx, query);
   }
 
   async getLiveSnapshot(

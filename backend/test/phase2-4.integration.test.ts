@@ -472,22 +472,13 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     const cancelledFus = await request(server).get('/v1/followups?status=cancelled').set('Cookie', cookieA).expect(200);
     expect(cancelledFus.body.items.length).toBeGreaterThanOrEqual(1);
 
-    // 8. Copilot RAG doc ingest + chat
+    // 8. A document for the assistant. What it does with it is in assistant.integration.test.ts.
     await request(server)
-      .post('/v1/copilot/documents')
+      .post('/v1/assistant/documents')
       .set('Cookie', cookieA)
       .set('X-CSRF-Token', csrfA)
       .send({ title: 'Freight Policy', content: 'Free standard UPS ground freight on orders over $1500.' })
       .expect(201);
-
-    const chatRes = await request(server)
-      .post('/v1/copilot/chat')
-      .set('Cookie', cookieA)
-      .set('X-CSRF-Token', csrfA)
-      .send({ question: 'Please create draft quote for 304 SS bolt' })
-      .expect(201);
-    // It answers. It does not change quotes, because it cannot know which quote or item is meant.
-    expect(chatRes.body.message.pending_action).toBeNull();
 
     // 9. Buyer Quote Link (public, zero internal costs/margins leaked)
     const blRes = await request(server)
@@ -552,7 +543,7 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     await request(server).get(`/v1/partners/${partnerId}/tenants`).set('Cookie', cookieB).expect(403);
     await request(server).get(`/v1/orders/${orderItem!.id}`).set('Cookie', cookieB).expect(404);
     await request(server).get(`/v1/vendor-requests/${vrId}`).set('Cookie', cookieB).expect(404);
-    const docsB = await request(server).get('/v1/copilot/documents').set('Cookie', cookieB).expect(200);
+    const docsB = await request(server).get('/v1/assistant/documents').set('Cookie', cookieB).expect(200);
     expect(docsB.body.items).toHaveLength(0);
   });
 });

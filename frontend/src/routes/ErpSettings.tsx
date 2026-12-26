@@ -6,6 +6,8 @@ import { SectionCard, StatusBadge, useToast } from '../components/ui';
 
 type Entity = 'catalog' | 'customers' | 'price_rules';
 const NAMES: Record<Entity, string> = { catalog: 'items', customers: 'customers', price_rules: 'prices' };
+/** Read by itself for the money checks, so there is nothing to press. */
+const nameOf = (entity: string) => (entity === 'documents' ? 'invoices, bills and orders' : (NAMES[entity as Entity] ?? entity));
 
 interface ChargeMapping {
   mapping: { freightItemId: string | null; miscItemId: string | null };
@@ -25,7 +27,7 @@ const ERPS: Record<Provider, { name: string; note: string; fields: Array<{ key: 
   },
   ODOO: {
     name: 'Odoo',
-    note: 'Versions 17 to 19. Make an Odoo user for this app with the Sales role, and an API key under that user’s Preferences, Account Security. Quotes are written as quotations and orders as confirmed sales orders.',
+    note: 'Versions 17 to 19. Make an Odoo user for this app with the Sales role, and an API key under that user’s Preferences, Account Security. Quotes are written as quotations and orders as confirmed sales orders. For the money checks the user also has to see purchase orders, bills and invoices.',
     fields: [
       { key: 'url', label: 'Odoo address', hint: 'https://yourcompany.odoo.com' },
       { key: 'database', label: 'Database', hint: 'yourcompany' },
@@ -54,8 +56,8 @@ export function ErpSettingsSection() {
     queryKey: ['erp-sync-runs'],
     queryFn: () =>
       apiFetch<{
-        items: Array<{ id: string; entity: Entity; status: string; started_at: string; counts?: { upserted?: number } }>;
-        lastSuccess: Array<{ entity: Entity; last_success_at: string | null }>;
+        items: Array<{ id: string; entity: string; status: string; started_at: string; counts?: { upserted?: number } }>;
+        lastSuccess: Array<{ entity: string; last_success_at: string | null }>;
       }>('/v1/erp/sync-runs'),
     refetchInterval: 30_000,
   });
@@ -215,7 +217,7 @@ export function ErpSettingsSection() {
           {runs!.items.slice(0, 5).map((r) => (
             <li key={r.id} className="flex items-center justify-between py-2">
               <span>
-                {r.counts?.upserted ?? 0} {NAMES[r.entity] ?? r.entity}, {formatDateTime(r.started_at)}
+                {r.counts?.upserted ?? 0} {nameOf(r.entity)}, {formatDateTime(r.started_at)}
               </span>
               <StatusBadge value={r.status} />
             </li>

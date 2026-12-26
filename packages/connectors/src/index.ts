@@ -6,3 +6,4 @@ export * from './intuit.js';
 export * from './odoo.js';
 export * from './other-erps.js';
 export * from './shared-suite.js';
+export { unitSize } from './uom.js';

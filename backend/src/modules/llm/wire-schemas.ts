@@ -113,19 +113,7 @@ export const WIRE_SCHEMAS: Record<TaskName, Schema> = {
     validUntil: nstr,
     freightAmount: nstr,
   }),
-  copilot: obj({
-    answer: str,
-    proposedAction: {
-      anyOf: [
-        obj({
-          type: { type: 'string', enum: ['create_draft_quote', 'add_quote_line', 'schedule_followup'] },
-          summary: str,
-          params: pairs,
-        }),
-        { type: 'null' },
-      ],
-    },
-  }),
+  assistant: obj({ calls: list(obj({ tool: str, args: pairs })), answer: str, next: list(str) }),
 };
 
 function toRecord(value: unknown, field: 'value' | 'column'): unknown {
@@ -155,10 +143,8 @@ export function fromWire(task: TaskName, raw: unknown): unknown {
       return { ...o, lines: mapList(o.lines, (l) => ({ ...l, attributes: toRecord(l.attributes, 'value') })) };
     case 'enrich_item':
       return { ...o, items: mapList(o.items, (i) => ({ ...i, specs: toRecord(i.specs, 'value') })) };
-    case 'copilot': {
-      const action = o.proposedAction as Record<string, unknown> | null | undefined;
-      return action ? { ...o, proposedAction: { ...action, params: toRecord(action.params, 'value') } } : o;
-    }
+    case 'assistant':
+      return { ...o, calls: mapList(o.calls, (c) => ({ ...c, args: toRecord(c.args, 'value') })) };
     default:
       return o;
   }

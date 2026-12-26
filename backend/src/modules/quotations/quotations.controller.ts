@@ -12,6 +12,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { buildMime } from '../mail/mime.js';
 import { isLimitedToOwn } from '../auth/request-visibility.js';
+import { AuditService } from '../audit/audit.service.js';
 import { goesWith } from './goes-with.js';
 import { priceMemory } from '../pricing/price-memory.js';
 import { AppError } from '../../common/errors.js';
@@ -20,6 +21,7 @@ import { AfterPlanEnded, CurrentSession, RequirePermission } from '../auth/auth.
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { setOutcome } from './outcome.js';
 import { QuotationsService } from './quotations.service.js';
 
 @Controller('v1/quotes')
@@ -28,6 +30,7 @@ export class QuotationsController {
     private readonly quotes: QuotationsService,
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get(':id')
@@ -215,17 +218,7 @@ export class QuotationsController {
     @Param('id') id: string,
     @Body(new ZodValidationPipe(QuoteOutcomeSetSchema)) body: z.infer<typeof QuoteOutcomeSetSchema>,
   ) {
-    return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const updated = await tx.quotation.update({
-        where: { id },
-        data: { outcome: body.outcome, outcome_reason: body.reason ?? null },
-      });
-      await tx.followup.updateMany({
-        where: { quotation_id: id, status: { in: ['scheduled', 'drafted'] } },
-        data: { status: 'cancelled', cancelled_reason: `outcome_${body.outcome}` },
-      });
-      return updated;
-    });
+    return this.tenancy.withTenant(session.tenantId, (tx) => setOutcome(tx, this.audit, session, id, body.outcome, body.reason ?? null));
   }
 
   @AfterPlanEnded()

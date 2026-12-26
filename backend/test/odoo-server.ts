@@ -1,6 +1,6 @@
 import http from 'node:http';
 import net from 'node:net';
-import type { Distributor, DistributorCustomer, DistributorItem } from '@cd/eval';
+import type { Distributor, DistributorCustomer, DistributorItem, TradeDocument, TradingHistory } from '@cd/eval';
 
 /** A test copy of Odoo, spoken to directly and not through the app, so that its records can be held against the app's. */
 export class OdooServer {
@@ -106,6 +106,115 @@ export class OdooServer {
     await this.createAll('product.product', [{ name: 'Freight', type: 'service', list_price: 0 }, { name: 'Special order item', type: 'service', list_price: 0 }]);
   }
 
+  /**
+   * Enters two years of buying and selling the way people do: orders are confirmed, goods are booked in and out,
+   * bills and invoices are posted and paid. Gives back which record each document became.
+   */
+  async trade(d: Distributor, h: TradingHistory, login: string): Promise<Map<string, number>> {
+    const made = new Map<string, number>();
+    const line = (await this.has('purchase.order.line', 'product_uom_id')) ? 'product_uom_id' : 'product_uom';
+    const saleUnit = (await this.has('sale.order.line', 'product_uom_id')) ? 'product_uom_id' : 'product_uom';
+    const groups = await Promise.all([['purchase', 'group_purchase_user'], ['account', 'group_account_invoice']].map(
+      async ([module, name]) => (await this.read('ir.model.data', [['module', '=', module], ['name', '=', name]], ['res_id']))[0].res_id,
+    ));
+    const user = await this.call('res.users', 'search', [[['login', '=', login]]]);
+    await this.call('res.users', 'write', [user, { [(await this.has('res.users', 'group_ids')) ? 'group_ids' : 'groups_id']: groups.map((g) => [4, g]) }]);
+
+    const vendors = await this.createAll('res.partner', h.vendors.map((v) => ({ name: v.name, ref: v.number, is_company: true, supplier_rank: 1 })));
+    const partner = new Map([
+      ...(await this.read('res.partner', [['ref', '!=', false]], ['ref'])).map((p) => [p.ref, p.id] as const),
+      ...h.vendors.map((v, i) => [v.number, vendors[i]!] as const),
+    ]);
+    const products = new Map((await this.read('product.product', [['default_code', '!=', false]], ['default_code', 'uom_id'])).map((p) => [p.default_code, p]));
+    const units = await this.units(d.items, true);
+    const item = new Map(d.items.map((i) => [i.sku, i]));
+    const unitOf = (l: TradeDocument['lines'][number]) => {
+      const i = item.get(l.sku)!;
+      return units.get(l.inPacks ? `${i.pack!.name} of ${i.pack!.holds} ${i.unit}` : i.unit);
+    };
+    const pick = async (model: 'purchase.order' | 'sale.order', id: number, done: Map<number, number>) => {
+      const [order] = await this.read(model, [['id', '=', id]], ['picking_ids']);
+      if (!order.picking_ids.length || [...done.values()].every((q) => q === 0)) return;
+      const moves = await this.read('stock.move', [['picking_id', 'in', order.picking_ids]], ['product_id']);
+      for (const m of moves) await this.call('stock.move', 'write', [[m.id], { quantity: done.get(m.product_id[0]) ?? 0, picked: true }]);
+      await this.call('stock.picking', 'button_validate', [order.picking_ids], { context: { skip_backorder: true, skip_sms: true, picking_ids_not_to_backorder: [] } });
+    };
+
+    const of = (kind: TradeDocument['kind']) => h.documents.filter((x) => x.kind === kind);
+    const orderLines = new Map<string, number>();
+    await inLanes(of('PURCHASE_ORDER'), async (o) => {
+      const id = await this.call('purchase.order', 'create', [{
+        partner_id: partner.get(o.party), date_order: `${o.date} 12:00:00`,
+        order_line: o.lines.map((l) => [0, 0, { product_id: products.get(l.sku).id, product_qty: l.qty, [line]: unitOf(l), price_unit: l.price, date_planned: `${o.expected} 12:00:00` }]),
+      }]);
+      made.set(o.id, id);
+      await this.call('purchase.order', 'button_confirm', [[id]]);
+      await this.call('purchase.order', 'write', [[id], { date_order: `${o.date} 12:00:00` }]);
+      const factor = (l: TradeDocument['lines'][number]) => (l.inPacks ? item.get(l.sku)!.pack!.holds : 1);
+      await pick('purchase.order', id, new Map(o.lines.map((l) => [products.get(l.sku).id, (l.received ?? 0) * factor(l)])));
+      if (o.closed && o.lines.some((l) => (l.received ?? 0) < l.qty)) {
+        // Closed by hand: what did not come is taken off the order.
+        for (const l of await this.read('purchase.order.line', [['order_id', '=', id]], ['qty_received'])) await this.call('purchase.order.line', 'write', [[l.id], { product_qty: l.qty_received }]);
+      }
+      for (const l of await this.read('purchase.order.line', [['order_id', '=', id]], ['product_id'])) orderLines.set(`${o.id}/${l.product_id[0]}`, l.id);
+    });
+    for (const o of of('SALES_ORDER')) {
+      const id = await this.call('sale.order', 'create', [{
+        partner_id: partner.get(o.party),
+        order_line: o.lines.map((l) => [0, 0, { product_id: products.get(l.sku).id, product_uom_qty: l.qty, [saleUnit]: unitOf(l), price_unit: l.price }]),
+      }]);
+      made.set(o.id, id);
+      await this.call('sale.order', 'action_confirm', [[id]]);
+      await this.call('sale.order', 'write', [[id], { date_order: `${o.date} 12:00:00` }]);
+      await pick('sale.order', id, new Map(o.lines.map((l) => [products.get(l.sku).id, l.delivered ?? 0])));
+      if (o.lines.some((l) => l.billed)) {
+        const lines = await this.read('sale.order.line', [['order_id', '=', id]], ['product_id']);
+        const invoice = await this.call('account.move', 'create', [{
+          move_type: 'out_invoice', partner_id: partner.get(o.party), invoice_date: o.date,
+          invoice_line_ids: o.lines.map((l) => [0, 0, { product_id: products.get(l.sku).id, quantity: l.billed, price_unit: l.price, tax_ids: [[6, 0, []]], sale_line_ids: [[6, 0, [lines.find((x) => x.product_id[0] === products.get(l.sku).id).id]]] }]),
+        }]);
+        await this.call('account.move', 'action_post', [[invoice]]);
+        await this.pay([invoice]);
+      }
+    }
+    const types = { INVOICE: 'out_invoice', BILL: 'in_invoice', CREDIT_MEMO: 'out_refund', VENDOR_CREDIT: 'in_refund' } as const;
+    for (const kind of ['INVOICE', 'BILL', 'CREDIT_MEMO', 'VENDOR_CREDIT'] as const) {
+      const all = of(kind);
+      const ids = await this.createAll('account.move', all.map((x) => ({
+        move_type: types[kind], partner_id: partner.get(x.party), invoice_date: x.date, date: x.date, invoice_date_due: x.due ?? x.date, invoice_payment_term_id: false, ref: x.theirNumber ?? false,
+        ...(kind === 'CREDIT_MEMO' && x.links[0] ? { reversed_entry_id: made.get(x.links[0]) } : {}),
+        invoice_line_ids: x.lines.map((l) => [0, 0, {
+          product_id: products.get(l.sku).id, quantity: l.qty, product_uom_id: unitOf(l), price_unit: l.price, tax_ids: [[6, 0, []]],
+          ...(kind === 'BILL' && x.links[0] ? { purchase_line_id: orderLines.get(`${x.links[0]}/${products.get(l.sku).id}`) } : {}),
+        }]),
+      })), 100);
+      all.forEach((x, i) => made.set(x.id, ids[i]!));
+      for (let i = 0; i < ids.length; i += 100) await this.call('account.move', 'action_post', [ids.slice(i, i + 100)]).catch(noAnswer);
+      const paid = all.filter((x) => x.paid && kind !== 'CREDIT_MEMO').map((x) => made.get(x.id)!);
+      for (let i = 0; i < paid.length; i += 100) await this.pay(paid.slice(i, i + 100));
+    }
+    // The orders moved some goods. A stock count at the end makes the shelves what the distributor says they are.
+    await this.count(d);
+    return made;
+  }
+
+  private async pay(moves: number[]): Promise<void> {
+    const context = { active_model: 'account.move', active_ids: moves };
+    const wizard = await this.call('account.payment.register', 'create', [{ group_payment: false }], { context });
+    await this.call('account.payment.register', 'action_create_payments', [[wizard]], { context }).catch(noAnswer);
+  }
+
+  async count(d: Distributor): Promise<void> {
+    const [place] = await this.call('stock.location', 'search', [[['usage', '=', 'internal']]], { limit: 1 });
+    const stock = new Map(d.items.map((i) => [i.sku, i.stock]));
+    const context = { inventory_mode: true, active_test: false };
+    const items = new Map((await this.call('product.product', 'search_read', [[['default_code', '!=', false]]], { fields: ['default_code'], context })).map((p: any) => [p.id, p.default_code]));
+    const quants = await this.call('stock.quant', 'search_read', [[['location_id', '=', place]]], { fields: ['product_id', 'quantity'], context });
+    const off = quants.filter((q: any) => stock.has(items.get(q.product_id[0]) as string) && q.quantity !== stock.get(items.get(q.product_id[0]) as string));
+    await inLanes(off, (q: any) => this.call('stock.quant', 'write', [[q.id], { inventory_quantity: stock.get(items.get(q.product_id[0]) as string) }], { context }));
+    if (off.length > 0) await this.call('stock.quant', 'action_apply_inventory', [off.map((q: any) => q.id)]).catch(noAnswer);
+  }
+
   /** Up to version 18, items share their units, and their packaging says which box is theirs. */
   private async packaging(items: DistributorItem[]): Promise<void> {
     const idOf = new Map((await this.read('product.product', [['default_code', '!=', false]], ['default_code'])).map((p) => [p.default_code, p.id]));
@@ -113,7 +222,8 @@ export class OdooServer {
   }
 
   /** The units the items are kept in, and one for every size of pack. */
-  private async units(items: DistributorItem[]): Promise<Map<string, number>> {
+  private async units(items: DistributorItem[], exist = false): Promise<Map<string, number>> {
+    if (exist) return this.unitsThere(items);
     const [each] = await this.call('uom.uom', 'search', [[['name', '=', 'Units']]]);
     const relative = await this.has('uom.uom', 'relative_factor');
     const known = new Map<string, number>([['Each', each]]);
@@ -138,6 +248,24 @@ export class OdooServer {
     return known;
   }
 
+  /** The same units in a database that was filled before. */
+  private async unitsThere(items: DistributorItem[]): Promise<Map<string, number>> {
+    const old = await this.has('uom.uom', 'category_id');
+    const all = await this.read('uom.uom', [], old ? ['name', 'factor', 'category_id'] : ['name', 'factor', 'relative_uom_id']);
+    const byName = (name: string) => all.filter((u) => u.name === name).at(-1);
+    const own = new Map<string, any>([['Each', byName('Units')], ['Foot', all.filter((u) => u.name === 'ft').at(-1)], ['Pair', byName('Pairs')]]);
+    const known = new Map<string, number>([...own].flatMap(([k, u]) => (u ? [[k, u.id] as const] : [])));
+    for (const i of items) {
+      if (!i.pack) continue;
+      const base = own.get(i.unit);
+      const found = all.find((u) => u.name === i.pack!.name && (old
+        ? u.category_id[0] === base.category_id[0] && Math.abs(base.factor / u.factor - i.pack!.holds) < 1e-6
+        : u.relative_uom_id && u.relative_uom_id[0] === base.id && Math.abs(u.factor / base.factor - i.pack!.holds) < 1e-6));
+      known.set(`${i.pack.name} of ${i.pack.holds} ${i.unit}`, found.id);
+    }
+    return known;
+  }
+
   /** What Odoo itself charges when one of its own users enters this order and sets no price. */
   async ownPrice(customer: DistributorCustomer, lines: Array<{ sku: string; qty: number }>): Promise<Array<{ price: number; subtotal: number }>> {
     const [partner] = await this.read('res.partner', [['ref', '=', customer.number]], ['id']);
@@ -150,6 +278,19 @@ export class OdooServer {
     await this.call('sale.order', 'unlink', [[order]]);
     return made.map((l) => ({ price: l.price_unit * (1 - l.discount / 100), subtotal: l.price_subtotal }));
   }
+}
+
+/** Odoo has carried something out and has nothing to say about it, which its interface cannot put into words. */
+const noAnswer = (err: Error) => {
+  if (!/cannot marshal None/.test(err.message)) throw err;
+};
+
+/** A few at a time: every step of an order is a request of its own. */
+async function inLanes<T>(all: T[], work: (one: T) => Promise<void>, lanes = 4): Promise<void> {
+  const waiting = [...all];
+  await Promise.all(Array.from({ length: lanes }, async () => {
+    for (let one = waiting.shift(); one; one = waiting.shift()) await work(one);
+  }));
 }
 
 /** Stands between the app and Odoo, to take the connection away at a chosen moment. */

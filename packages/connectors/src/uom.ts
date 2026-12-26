@@ -38,3 +38,14 @@ export function toErpUnits(set: {
   });
   return [base, ...codes];
 }
+
+/** How many of the item's own unit one of `name` is, as an item's units are kept in the catalog. Null when it cannot be told. */
+export function unitSize(units: ReadonlyArray<{ uom: string; factor: string }>, name: string | null): string | null {
+  if (!name) return '1';
+  const own = name.trim().toUpperCase();
+  const code = codeFor(name);
+  const found = units.find((u) => u.uom === own) ?? units.find((u) => u.uom === code);
+  if (found) return found.factor;
+  const sized = units.filter((u) => u.uom.startsWith(`${own} OF `));
+  return sized.length === 1 ? sized[0]!.factor : null;
+}

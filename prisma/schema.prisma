@@ -42,6 +42,7 @@ model TenantSettings {
   weekly_email        Boolean  @default(true)
   weekly_email_sent_on DateTime? @db.Date
   require_two_step    Boolean  @default(false)
+  erp_records         Boolean  @default(false)
   region_pack         String   @default("us")
   created_at          DateTime @default(now()) @db.Timestamptz
   updated_at          DateTime @default(now()) @db.Timestamptz
@@ -756,6 +757,73 @@ model SyncCursor {
   @@map("sync_cursors")
 }
 
+model ErpDocument {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id        String    @db.Uuid
+  kind             String
+  erp_document_id  String
+  party_id         String?
+  party_name       String?
+  number           String?
+  their_number     String?
+  doc_date         DateTime  @db.Date
+  due_date         DateTime? @db.Date
+  expected_date    DateTime? @db.Date
+  total            Decimal   @db.Decimal(18, 6)
+  open_amount      Decimal?  @db.Decimal(18, 6)
+  is_open          Boolean
+  foreign_currency String?
+  links            String[]  @default([])
+  read_at          DateTime  @default(now()) @db.Timestamptz
+
+  lines ErpDocumentLine[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, kind, erp_document_id])
+  @@map("erp_documents")
+}
+
+model ErpDocumentLine {
+  tenant_id     String   @db.Uuid
+  document_id   String   @db.Uuid
+  line_no       Int
+  erp_item_id   String?
+  description   String?
+  qty           Decimal? @db.Decimal(18, 6)
+  uom           String?
+  unit_size     Decimal? @db.Decimal(18, 6)
+  unit_price    Decimal? @db.Decimal(18, 6)
+  amount        Decimal? @db.Decimal(18, 6)
+  qty_received  Decimal? @db.Decimal(18, 6)
+  qty_billed    Decimal? @db.Decimal(18, 6)
+  qty_delivered Decimal? @db.Decimal(18, 6)
+
+  document ErpDocument @relation(fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@id([tenant_id, document_id, line_no])
+  @@map("erp_document_lines")
+}
+
+model MoneyFinding {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String    @db.Uuid
+  kind        String
+  fingerprint String
+  status      String    @default("open")
+  amount      Decimal   @db.Decimal(18, 2)
+  happened_on DateTime  @db.Date
+  proof       Json
+  first_seen  DateTime  @default(now()) @db.Timestamptz
+  last_seen   DateTime  @default(now()) @db.Timestamptz
+  settled_by  String?   @db.Uuid
+  settled_at  DateTime? @db.Timestamptz
+  note        String?
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, kind, fingerprint])
+  @@map("money_findings")
+}
+
 model SyncRun {
   id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id     String    @db.Uuid
@@ -1021,14 +1089,35 @@ model CopilotMessage {
   role            String
   content         String
   tool_calls      Json?
-  pending_action  Json?
-  action_status   String?
+  status          String   @default("done")
   created_at      DateTime @default(now()) @db.Timestamptz
 
-  conversation CopilotConversation @relation(fields: [tenant_id, conversation_id], references: [tenant_id, id])
+  conversation CopilotConversation @relation(fields: [tenant_id, conversation_id], references: [tenant_id, id], onDelete: Cascade)
+  actions      AssistantAction[]
 
   @@unique([tenant_id, id])
+  @@index([tenant_id, conversation_id, created_at], map: "copilot_messages_conversation")
   @@map("copilot_messages")
+}
+
+model AssistantAction {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id  String    @db.Uuid
+  message_id String    @db.Uuid
+  user_id    String    @db.Uuid
+  kind       String
+  params     Json
+  preview    Json
+  status     String    @default("waiting")
+  undo       Json?
+  created_at DateTime  @default(now()) @db.Timestamptz
+  settled_at DateTime? @db.Timestamptz
+
+  message CopilotMessage @relation(fields: [tenant_id, message_id], references: [tenant_id, id], onDelete: Cascade)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, message_id], map: "assistant_actions_message")
+  @@map("assistant_actions")
 }
 
 model BuyerQuoteLink {

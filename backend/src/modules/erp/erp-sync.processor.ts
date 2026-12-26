@@ -7,6 +7,8 @@ import { logJson } from '../../common/logger.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { MoneyService } from '../money/money.service.js';
+import { ErpDocumentsService } from './erp-documents.service.js';
 import { ErpService, type SyncEntity } from './erp.service.js';
 
 const MINUTE = 60_000;
@@ -36,6 +38,8 @@ export class ErpSyncProcessor extends WorkerHost implements OnModuleInit {
     private readonly erp: ErpService,
     private readonly platform: PlatformService,
     private readonly tenancy: TenancyService,
+    private readonly documents: ErpDocumentsService,
+    private readonly money: MoneyService,
     @InjectQueue(QUEUES.ERP_SYNC) private readonly queue: Queue,
   ) {
     super();
@@ -100,6 +104,12 @@ export class ErpSyncProcessor extends WorkerHost implements OnModuleInit {
         });
         return;
       }
+    }
+    // Invoices and bills name items and customers, so they come last, and a problem with them stops nothing else.
+    try {
+      if (await this.documents.refresh(tenantId)) await this.money.check(tenantId);
+    } catch (err) {
+      logJson('warn', 'Reading invoices and bills failed', { tenantId, code: err instanceof AppError ? err.code : undefined, err: err instanceof Error ? err.message : String(err) });
     }
   }
 }

@@ -4,6 +4,8 @@ import {
   DocType,
   DraftErpDocument,
   ErpDocRef,
+  ErpDocumentAnswer,
+  ErpDocumentQuery,
   ErpWriteResult,
   HealthReport,
   LiveCommercialSnapshot,
@@ -15,6 +17,7 @@ import { applyPercent, trimZeros } from './exact-decimal.js';
 import { FREE_MAIL } from './free-mail.js';
 import { ConnCtx, ErpConnector, ErpConnectorError } from './interface.js';
 import { few, OdooClient, OdooDomain, OdooOptions } from './odoo-client.js';
+import { readOdooDocuments } from './odoo-documents.js';
 import { idempotencyGuid } from './reference.js';
 import { codeFor, ErpUnit, toErpUnits } from './uom.js';
 
@@ -116,8 +119,13 @@ export class OdooConnector implements ErpConnector {
 
   constructor(private readonly options: OdooOptions = {}) {}
 
+  /** Kept as long as the caller keeps the credentials, so that a long read signs in once. */
+  private readonly clients = new WeakMap<object, OdooClient>();
+
   private client(ctx: ConnCtx): OdooClient {
-    return new OdooClient(ctx, this.options);
+    let client = this.clients.get(ctx.credentials);
+    if (!client) this.clients.set(ctx.credentials, (client = new OdooClient(ctx, this.options)));
+    return client;
   }
 
   /** Reports an unreachable Odoo as offline. Throws when the address or the key is refused. */
@@ -197,6 +205,10 @@ export class OdooConnector implements ErpConnector {
       });
       yield { customers, nextCursor: isLast ? nextCursor : null, isFullSync: !since };
     }
+  }
+
+  readDocuments(ctx: ConnCtx, query: ErpDocumentQuery): Promise<ErpDocumentAnswer> {
+    return readOdooDocuments(this.client(ctx), query, odooTime);
   }
 
   async getLiveSnapshot(ctx: ConnCtx, req: { erpCustomerId: string; erpItemIds: string[] }): Promise<LiveCommercialSnapshot> {

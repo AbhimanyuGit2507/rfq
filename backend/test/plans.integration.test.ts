@@ -264,14 +264,14 @@ describe('news about the plan', () => {
 
 describe('the reading limit', () => {
   it('can be raised for one workspace', async () => {
-    const llm = s.get(LlmService) as unknown as { cfg: { LLM_DAILY_CALL_LIMIT: number }; refuseOverLimit(t: string): Promise<void> };
+    const llm = s.get(LlmService) as unknown as { cfg: { LLM_DAILY_CALL_LIMIT: number }; refuseOverLimit(t: string, task: string): Promise<void> };
     const before = llm.cfg.LLM_DAILY_CALL_LIMIT;
     const used = await inTenant((tx) => tx.llmCall.count());
     llm.cfg.LLM_DAILY_CALL_LIMIT = used;
     try {
-      await expect(llm.refuseOverLimit(TENANT)).rejects.toThrow(/reading limit/);
+      await expect(llm.refuseOverLimit(TENANT, 'extract_lines')).rejects.toThrow(/reading limit/);
       await inTenant((tx) => tx.billingSubscription.update({ where: { tenant_id: TENANT }, data: { reading_factor: 3 } }));
-      await expect(llm.refuseOverLimit(TENANT)).resolves.toBeUndefined();
+      await expect(llm.refuseOverLimit(TENANT, 'extract_lines')).resolves.toBeUndefined();
     } finally {
       llm.cfg.LLM_DAILY_CALL_LIMIT = before;
     }

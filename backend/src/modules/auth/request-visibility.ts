@@ -21,14 +21,16 @@ const ROUTES: ReadonlyArray<readonly [prefix: string, kind: RequestKind]> = [
 export const NOT_ABOUT_A_REQUEST = [
   '/v1/admin/',
   '/v1/aliases/',
+  // Conversations and proposed changes belong to one person. A change checks the request it is about.
+  '/v1/assistant/',
   '/v1/catalog/',
-  '/v1/copilot/actions/',
   '/v1/customers/',
   '/v1/erp/connect/',
   '/v1/exports/',
   '/v1/mailboxes/',
   // Operators have a sign-in of their own.
   '/v1/operator/',
+  '/v1/money/',
   '/v1/partners/',
   '/v1/price-rules/',
   '/v1/reports/',

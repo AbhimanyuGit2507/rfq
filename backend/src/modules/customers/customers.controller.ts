@@ -7,7 +7,7 @@ import { isLimitedToOwn } from '../auth/request-visibility.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { AuditService } from '../audit/audit.service.js';
-import { assertCanHaveCustomers, namesOf } from '../workspace/ownership.js';
+import { giveCustomer, namesOf } from '../workspace/ownership.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { normEmail } from '../catalog/normalise.js';
 
@@ -108,18 +108,7 @@ export class CustomersController {
     @Body(new ZodValidationPipe(PatchCustomerSchema)) body: z.infer<typeof PatchCustomerSchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      await assertCanHaveCustomers(tx, body.ownerUserId);
-      const { count } = await tx.customer.updateMany({ where: { id }, data: { owner_user_id: body.ownerUserId, updated_at: new Date() } });
-      if (!count) throw new AppError('NOT_FOUND', 'Customer not found', HttpStatus.NOT_FOUND);
-      await this.audit.log(tx, {
-        tenantId: session.tenantId,
-        actorType: 'user',
-        actorId: session.userId,
-        action: 'customer.rep',
-        entity: 'customer',
-        entityId: id,
-        after: body,
-      });
+      await giveCustomer(tx, this.audit, session, id, body.ownerUserId);
       return { ok: true };
     });
   }
