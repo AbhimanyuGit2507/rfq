@@ -21,6 +21,7 @@ export const SettledLine = React.memo(function SettledLine({
   actions,
   memory,
   currency,
+  decided,
 }: {
   line: QuoteLine;
   issues: QuoteIssue[];
@@ -32,6 +33,8 @@ export const SettledLine = React.memo(function SettledLine({
   actions: LineActions;
   memory?: PriceMemory;
   currency?: string;
+  /** The quote is approved or sent: a manager has looked at it, where one had to. */
+  decided: boolean;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -93,7 +96,7 @@ export const SettledLine = React.memo(function SettledLine({
           {notes.map((i) => (
             <li key={i.id} className={i.severity === 'critical' ? 'font-medium text-red-700' : 'text-amber-700'}>
               {i.message}
-              {i.severity === 'critical' && '. A manager has to approve this.'}
+              {i.severity === 'critical' && !decided && `${i.message.endsWith('.') ? '' : '.'} A manager has to approve this.`}
             </li>
           ))}
         </ul>
@@ -148,6 +151,12 @@ export const SettledLine = React.memo(function SettledLine({
                   <dd>{line.lead_time_days === 1 ? '1 day' : `${line.lead_time_days} days`}</dd>
                 </>
               )}
+              {line.differs && (
+                <>
+                  <dt className="text-slate-500">Buyer sees</dt>
+                  <dd>{line.differs}</dd>
+                </>
+              )}
               {line.note && (
                 <>
                   <dt className="text-slate-500">Note</dt>
@@ -160,6 +169,11 @@ export const SettledLine = React.memo(function SettledLine({
                 <button type="button" className="btn btn-quiet" onClick={() => actions.search(line.id)}>
                   Change item
                 </button>
+                {!line.catalog_item_id && (
+                  <button type="button" className="btn btn-quiet" onClick={() => actions.setPrice(line)}>
+                    Edit description and price
+                  </button>
+                )}
                 {line.catalog_item_id && (
                   <button type="button" className="btn btn-quiet" onClick={() => actions.substitutes(line)}>
                     See substitutes

@@ -103,12 +103,12 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
 
   if ((thresholds.requireShipTo && !header.shipTo) || (thresholds.requireDueDate && !header.requestedDate)) {
     const missing: string[] = [];
-    if (thresholds.requireShipTo && !header.shipTo) missing.push('ship-to');
-    if (thresholds.requireDueDate && !header.requestedDate) missing.push('requested date');
+    if (thresholds.requireShipTo && !header.shipTo) missing.push('the ship-to address');
+    if (thresholds.requireDueDate && !header.requestedDate) missing.push('the date you need it by');
     out.push({
       code: 'MISSING_REQUIRED_FIELDS',
       severity: 'warning',
-      message: `Missing required header fields: ${missing.join(', ')}`,
+      message: `The request does not say ${missing.join(' or ').replace('you need', 'they need')}. Add it under Edit details, or ask the buyer.`,
       data: { missing },
     });
   }

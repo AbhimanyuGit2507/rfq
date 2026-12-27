@@ -17,6 +17,7 @@ import {
   ReadChangesOutput,
   ReadScanOutput,
 } from '../llm/llm.types.js';
+import { pastedFrom } from '../customers/buyer-of.js';
 import { knownToQuote, type Sender } from '../customers/quote-sender.js';
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -686,8 +687,13 @@ export class UnderstandingService {
       }
     }
     for (const hdr of scanHeaders) extractedHeader = fillHeader(extractedHeader, hdr);
-    extractedHeader.contact.name ??= state.rfq.message.sender_name;
-    extractedHeader.contact.email ??= state.rfq.message.sender_address;
+    // A colleague who pastes a request is not the buyer. The text may say who is.
+    const from =
+      state.rfq.message.channel === 'UPLOAD'
+        ? pastedFrom(state.rfq.message.body_text)
+        : { name: state.rfq.message.sender_name, address: state.rfq.message.sender_address };
+    extractedHeader.contact.email ??= from.address;
+    extractedHeader.contact.name ??= from.name;
 
     // A tender describes its goods over many pages. Beside lines with quantities, those are rules and not items.
     const requirements: string[] = [];

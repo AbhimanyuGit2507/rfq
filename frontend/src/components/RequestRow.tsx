@@ -21,6 +21,7 @@ export interface InboxItem {
   quotationId: string | null;
   quoteNumber: string | null;
   quoteStatus: string | null;
+  quoteOutcome?: string | null;
   aboutQuote: string | null;
   changeCount: number | null;
   total: string | null;
@@ -37,7 +38,10 @@ export function nextStep(r: InboxItem, canEdit = true): { text: string; state: '
     const what = r.changeCount === 0 ? 'Buyer replied' : `Buyer requested ${r.changeCount} ${r.changeCount === 1 ? 'change' : 'changes'} to`;
     return { text: `${what} ${r.aboutQuote ?? 'a quote'}`, state: 'open' };
   }
+  if (r.status === 'closed') return { text: r.failureCode === 'duplicate' ? 'Duplicate' : 'Closed', state: 'settled' };
   if (!r.quotationId) return null;
+  if (r.quoteOutcome === 'won') return { text: 'Accepted', state: 'settled' };
+  if (r.quoteOutcome === 'lost') return { text: 'Lost', state: 'settled' };
   if (r.quoteStatus === 'sent') return { text: 'Sent', state: 'settled' };
   // What a manager had to look at has been looked at.
   if (r.quoteStatus === 'approved') return { text: 'Approved, ready to send', state: 'settled' };

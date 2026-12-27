@@ -77,6 +77,19 @@ export class CustomersService {
         const offer = (c: { id: string; name: string } | null | undefined, reason: string) => {
           if (c && !guess) guess = { id: c.id, name: c.name, reason };
         };
+        // Typed or pasted by a colleague, who can see whether it is right.
+        const pasted = rfq.message.channel === 'UPLOAD' ? header.contact?.email?.trim().toLowerCase() : undefined;
+        if (pasted) {
+          const domain = pasted.split('@')[1] ?? '';
+          const known = await tx.customerContact.findFirst({ where: { email_norm: pasted }, select: { customer_id: true } });
+          offer(
+            await tx.customer.findFirst({
+              ...active,
+              where: { ...active.where, ...(known ? { id: known.customer_id } : { email_domains: { has: FREE_MAIL_DOMAINS.has(domain) ? '' : domain } }) },
+            }),
+            `the text is from ${pasted}`,
+          );
+        }
         if (quoted?.customer_id) {
           offer(await tx.customer.findFirst({ ...active, where: { ...active.where, id: quoted.customer_id } }), 'they answer a quote sent to this customer');
         }

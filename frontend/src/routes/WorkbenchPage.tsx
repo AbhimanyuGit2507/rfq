@@ -7,11 +7,12 @@ import { HexMark } from '../components/HexMark';
 import { ConfirmDialog } from '../components/Modal';
 import { StatusBadge, Unopened, usePageTitle, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
-import { formatDate, formatMoney, formatPct } from '../lib/format';
+import { formatDate, formatMoney, formatPct, formatRelativeAge } from '../lib/format';
 import { typedNumber } from '../lib/typed-number';
 import { CustomerPicker } from './workbench/CustomerPicker';
 import {
   CatalogDialog,
+  CloseRequestDialog,
   EmailTextDialog,
   HeaderDialog,
   LineNoteDialog,
@@ -37,6 +38,7 @@ type Dialog =
   | { kind: 'note'; lineId: string }
   | { kind: 'remove'; lineId: string }
   | { kind: 'shortcuts' }
+  | { kind: 'close' }
   | { kind: 'buyer'; draft: { subject: string; body: string } };
 
 interface UndoStep {
@@ -101,7 +103,8 @@ export function WorkbenchPage() {
   }, [version]);
 
   const customerUnknown = quoteIssues.some((i) => i.code === 'CUSTOMER_UNKNOWN');
-  const blockers = open.length + (customerUnknown ? 1 : 0);
+  const unread = quoteIssues.find((i) => i.code === 'FILE_NOT_READ');
+  const blockers = open.length + (customerUnknown ? 1 : 0) + (unread ? 1 : 0);
   const openIds = useMemo(() => new Set(open.map((l) => l.id)), [open]);
   const selected = ordered.find((l) => l.id === selectedId) ?? null;
 
@@ -142,6 +145,10 @@ export function WorkbenchPage() {
   const pickCustomer = (customerId: string) => {
     setPickingCustomer(false);
     void change(() => send('/header', 'PATCH', { customerId }));
+  };
+
+  const closeRequest = async (reason: string) => {
+    if (await change(() => apiFetch(`/v1/rfqs/${id}/close`, { method: 'POST', body: JSON.stringify({ reason }) }), 'Request closed. It is under Requests, Closed.')) navigate('/inbox');
   };
 
   const readAgain = () =>
@@ -279,6 +286,10 @@ export function WorkbenchPage() {
       const key = e.key.toLowerCase();
       const go = (l: QuoteLine | undefined) => l && setSelectedId(l.id);
       if (key === '?') setDialog({ kind: 'shortcuts' });
+      else if (key === 'c' && quote && !frozen) {
+        if (!customerUnknown) setPickingCustomer(true);
+        setTimeout(() => document.getElementById('customer-search')?.focus());
+      }
       else if (key === 'j') go(ordered[Math.min(ordered.length - 1, at + 1)]);
       else if (key === 'k') go(ordered[Math.max(0, at - 1)]);
       else if (key === 'e') go(open.find((_, i) => i > open.findIndex((l) => l.id === selectedId)) ?? open[0]);
@@ -303,6 +314,8 @@ export function WorkbenchPage() {
   const { rfq } = data;
   const answer = !quote && rfq.status === 'needs_attention' ? rfq.header?.changes : undefined;
   const guess = rfq.header?.customerGuess;
+  // A sent quote ends as won or lost, and a purchase order as an order.
+  const canClose = rfq.status !== 'closed' && !['sent', 'awaiting_approval'].includes(quote?.quotation.status ?? '') && rfq.intent !== 'PURCHASE_ORDER';
   const lineById = (lineId: string | null) => ordered.find((l) => l.id === lineId) ?? null;
   const currency = version?.header.currency ?? undefined;
   const rowProps = (line: QuoteLine) => ({
@@ -318,9 +331,14 @@ export function WorkbenchPage() {
   const notes = quote && version && (
     <>
       <div className="text-xs text-slate-600">
-        {/* A price somebody typed is from neither. */}
+        {/* A price somebody typed is from neither, and a warning about the prices says it already. */}
         {version.lines.some((l) => l.price_source !== 'MANUAL' && Number(l.unit_price) > 0) &&
-          (version.prices_live ? 'Prices are live from the ERP. ' : 'Prices are from the saved catalog, not live. ')}
+          !quoteIssues.some((i) => i.code === 'PRICES_NOT_LIVE' && i.severity !== 'info') &&
+          (!version.prices_live
+            ? 'Prices are from your catalog. '
+            : version.live_snapshot_at
+              ? `Prices are from the ERP, ${formatRelativeAge(version.live_snapshot_at)} ago. `
+              : 'Prices are from the ERP. ')}
         {!frozen && (
           <button
             type="button"
@@ -328,12 +346,12 @@ export function WorkbenchPage() {
             className="font-medium text-blue-700 hover:underline"
             onClick={() => void change(() => send('/refresh-live', 'POST'), 'Prices and stock refreshed')}
           >
-            Refresh
+            Refresh prices
           </button>
         )}
       </div>
       {quoteIssues
-        .filter((i) => i.severity !== 'info' && i.code !== 'CUSTOMER_UNKNOWN')
+        .filter((i) => i.severity !== 'info' && i.code !== 'CUSTOMER_UNKNOWN' && i.code !== 'FILE_NOT_READ')
         .map((i) => (
           <div key={i.id} className={`text-sm ${i.severity === 'critical' ? 'font-medium text-red-700' : 'text-amber-700'}`}>
             {i.message}
@@ -353,13 +371,23 @@ export function WorkbenchPage() {
           <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-600">
             <span className="tabular-nums">{quote?.quotation.quote_number ?? (answer && data.about ? `Answer to ${data.about.quoteNumber}` : 'No quote yet')}</span>
             {version && version.version > 1 && <span>version {version.version}</span>}
-            {rfq.failure_code !== 'plan.ended' && <StatusBadge value={version?.status ?? rfq.status} />}
+            {rfq.failure_code !== 'plan.ended' && <StatusBadge value={rfq.status === 'closed' ? 'closed' : (version?.status ?? rfq.status)} />}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canEdit && (
             <button type="button" className="btn btn-quiet hidden lg:inline-flex" onClick={() => setDialog({ kind: 'shortcuts' })}>
               Shortcuts
+            </button>
+          )}
+          {canEdit && rfq.status === 'closed' && quote && (
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void change(() => apiFetch(`/v1/rfqs/${id}/retry`, { method: 'POST' }), 'Request reopened')}>
+              Reopen
+            </button>
+          )}
+          {canEdit && !answer && canClose && (
+            <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => ask({ kind: 'close' })}>
+              Close request
             </button>
           )}
           {quote && canEdit && (
@@ -417,7 +445,7 @@ export function WorkbenchPage() {
                 onApply={() => void applyChanges(data.about!.rfqId)}
                 onSeparate={() => void change(() => apiFetch(`/v1/rfqs/${id}/quote-separately`, { method: 'POST' }), 'Reading it as a request of its own')}
                 onDone={async () => {
-                  if (await change(() => apiFetch(`/v1/rfqs/${id}/close`, { method: 'POST' }))) navigate('/inbox');
+                  if (await change(() => apiFetch(`/v1/rfqs/${id}/close`, { method: 'POST', body: JSON.stringify({ reason: 'answered' }) }))) navigate('/inbox');
                 }}
               />
             ) : !quote || !version ? (
@@ -449,7 +477,7 @@ export function WorkbenchPage() {
                 </div>
                 {pickingCustomer && !customerUnknown && (
                   <div className="mb-4 px-1">
-                    <CustomerPicker disabled={frozen || busy} onPick={pickCustomer} />
+                    <CustomerPicker disabled={frozen || busy} address={data.buyer.address} onPick={pickCustomer} />
                   </div>
                 )}
 
@@ -466,7 +494,7 @@ export function WorkbenchPage() {
                             <div>
                               <h3 className="font-semibold">Which customer is this?</h3>
                               <p className="mb-2 text-sm text-slate-600">
-                                {rfq.message.sender_address} is not on file. Prices depend on the customer.
+                                {data.buyer.address ? `${data.buyer.address} is not on file.` : 'The request does not say who it is from.'} Prices depend on the customer.
                               </p>
                               {guess && (
                                 <p className="mb-3 text-sm">
@@ -478,7 +506,23 @@ export function WorkbenchPage() {
                                   )}
                                 </p>
                               )}
-                              {!frozen && <CustomerPicker disabled={busy} onPick={pickCustomer} />}
+                              {!frozen && <CustomerPicker disabled={busy} address={data.buyer.address} onPick={pickCustomer} />}
+                            </div>
+                          </div>
+                        </li>
+                      )}
+                      {unread && (
+                        <li className="rounded-xl bg-white px-4 py-4">
+                          <div className="flex items-start gap-3">
+                            <HexMark state="open" className="mt-0.5 h-5 w-5" />
+                            <div>
+                              <h3 className="font-semibold">A file could not be read in full</h3>
+                              <p className="mb-3 text-sm text-slate-600">{unread.message} Open it beside the email, and add what is missing.</p>
+                              {!frozen && (
+                                <button type="button" className="btn" disabled={busy} onClick={() => void change(() => send('/header', 'PATCH', { filesChecked: true }), 'Marked as checked')}>
+                                  I have checked the file
+                                </button>
+                              )}
                             </div>
                           </div>
                         </li>
@@ -512,6 +556,7 @@ export function WorkbenchPage() {
                           editing={l.id === selectedId ? editing : null}
                           onEditDone={editDone}
                           onSelect={toggle}
+                          decided={final}
                         />
                       ))}
                     </ul>
@@ -608,7 +653,7 @@ export function WorkbenchPage() {
           onClose={() => setDialog(null)}
           onSave={({ text, ...p }) =>
             void saveFrom(
-              () => (dialog.lineId ? send(`/lines/${dialog.lineId}`, 'PATCH', { ...p }) : send('/lines', 'POST', { rawBuyerText: text, ...p })),
+              () => (dialog.lineId ? send(`/lines/${dialog.lineId}`, 'PATCH', { ...p, ...(text ? { description: text } : {}) }) : send('/lines', 'POST', { rawBuyerText: text, ...p })),
               dialog.lineId ? undefined : 'Line added',
             )
           }
@@ -638,7 +683,7 @@ export function WorkbenchPage() {
       {dialog?.kind === 'buyer' && (
         <EmailTextDialog
           title="Question for the buyer"
-          draft={{ to: rfq.message.sender_address, ...dialog.draft }}
+          draft={{ to: data.buyer.address, ...dialog.draft }}
           onClose={() => setDialog(null)}
           onCopy={() => {
             void navigator.clipboard.writeText(`${dialog.draft.subject}\n\n${dialog.draft.body}`);
@@ -647,6 +692,7 @@ export function WorkbenchPage() {
           onSent={() => void saveFrom(() => apiFetch(`/v1/rfqs/${id}/clarify/sent`, { method: 'POST' }), 'Waiting for the buyer’s answer')}
         />
       )}
+      {dialog?.kind === 'close' && <CloseRequestDialog problem={error} busy={busy} onClose={() => setDialog(null)} onSave={(reason) => void closeRequest(reason)} />}
       {dialog?.kind === 'shortcuts' && <ShortcutsDialog onClose={() => setDialog(null)} />}
     </div>
   );
@@ -696,6 +742,13 @@ function NoQuoteYet({
       </div>
     );
   }
-  if (rfq.status === 'closed') return <p className="text-slate-600">This request is closed and has no quote.</p>;
+  if (rfq.status === 'closed') {
+    return (
+      <div>
+        <p className="text-slate-600">This request is closed and has no quote.</p>
+        {again('Reopen it')}
+      </div>
+    );
+  }
   return <p className="text-slate-600">Reading the request. The quote appears here when it is done, usually within a minute.</p>;
 }

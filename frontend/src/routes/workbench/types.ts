@@ -34,6 +34,8 @@ export interface QuoteLine {
   alternatives: Suggestion[] | null;
   note: string | null;
   lead_time_days: number | null;
+  /** Where the item is not what the buyer asked for. The buyer sees this too. */
+  differs?: string | null;
 }
 
 export interface QuoteIssue {
@@ -51,6 +53,7 @@ export interface QuoteVersion {
   row_version: number;
   frozen_at: string | null;
   prices_live?: boolean;
+  live_snapshot_at?: string | null;
   subtotal: string | null;
   freight_amount: string | null;
   total: string | null;
@@ -71,6 +74,8 @@ export interface BuyerChange {
 }
 
 export interface RfqDetail {
+  /** Whom to write to. Empty when a colleague pasted the request and it does not say. */
+  buyer: { name: string | null; address: string | null };
   customerName: string | null;
   failureReason: string | null;
   /** The earlier quote this email answers. */
@@ -78,6 +83,7 @@ export interface RfqDetail {
   rfq: {
     id: string;
     status: string;
+    intent: string;
     failure_code: string | null;
     customer_id: string | null;
     header: {
@@ -88,6 +94,7 @@ export interface RfqDetail {
       unclear?: string[];
     } | null;
     message: {
+      channel: string;
       subject: string | null;
       sender_address: string;
       sender_name: string | null;
@@ -111,6 +118,7 @@ const BLOCKING = new Set([
   'ITEM_INACTIVE',
   'UNMATCHED_LINE',
   'MISSING_QTY',
+  'FILE_NOT_READ',
 ]);
 
 export const isBlocking = (i: QuoteIssue) => i.severity === 'critical' && BLOCKING.has(i.code);

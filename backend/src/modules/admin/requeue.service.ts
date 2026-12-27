@@ -37,6 +37,9 @@ const REPLAY_DELAY_MS = 1_000;
 type Actor = { tenantId: string; userId: string | null };
 
 /** Runs the pipeline again for one request, from a stage of it. */
+/** A request that a person closed without a quote. */
+export const SET_ASIDE = 'set_aside';
+
 @Injectable()
 export class RequeueService {
   private readonly queues: Map<string, Queue>;
@@ -59,6 +62,7 @@ export class RequeueService {
   async retry(session: Actor, rfqId: string): Promise<void> {
     const rfq = await this.tenancy.withTenant(session.tenantId, (tx) => tx.rfq.findUnique({ where: { id: rfqId } }));
     if (!rfq) throw new AppError('NOT_FOUND', 'RFQ not found', HttpStatus.NOT_FOUND);
+    if (rfq.status === 'closed' && rfq.failure_code === SET_ASIDE) return this.takeBack(session, rfqId);
     if (rfq.status === 'closed' && ['duplicate', 'auto_reply'].includes(rfq.failure_code ?? '')) {
       return this.replay(session, rfqId, 'understand.classify');
     }
@@ -69,6 +73,20 @@ export class RequeueService {
     // A purchase order is compared from its matched items, and a draft is checked as it is priced.
     const start = failed === 'orders.compare' ? 'match.lines' : failed === 'rules.check' ? 'price.draft' : failed;
     await this.replay(session, rfqId, REPLAY_STAGES.find((s) => s === start) ?? 'understand.classify');
+  }
+
+  /** A request a person closed goes back to where it was. Nothing done on it is lost. */
+  private async takeBack(session: Actor, rfqId: string): Promise<void> {
+    const drafted = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const rfq = await tx.rfq.findUniqueOrThrow({ where: { id: rfqId } });
+      const quote = await tx.quotation.count({ where: { rfq_id: rfqId } });
+      const answer = Boolean((rfq.header as { changes?: unknown } | null)?.changes);
+      if (!quote && !answer) return false;
+      await tx.rfq.update({ where: { id: rfqId }, data: { status: quote ? 'drafted' : 'needs_attention', failure_code: null } });
+      await this.audit.log(tx, { tenantId: session.tenantId, actorType: 'user', actorId: session.userId, action: 'rfq.reopened', entity: 'rfq', entityId: rfqId });
+      return true;
+    });
+    if (!drafted) await this.replay(session, rfqId, 'understand.classify');
   }
 
   async replay(session: Actor, rfqId: string, fromStage: ReplayStage): Promise<void> {

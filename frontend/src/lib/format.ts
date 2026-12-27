@@ -76,7 +76,9 @@ export function formatRelativeAge(isoDate: string): string {
 
 
 /** The customer's number as people know it. For Odoo the stored id also says which database it is from. */
-export const customerNumber = (erpCustomerId: string): string => erpCustomerId.replace(/^odoo:[0-9a-f]+:/, '');
+export const customerNumber = (erpCustomerId: string): string =>
+  // Added here by a rep: the ERP has no number for it yet.
+  erpCustomerId.startsWith('NEW-') ? 'not in your ERP yet' : erpCustomerId.replace(/^odoo:[0-9a-f]+:/, '');
 
 /** 4 min, 2.5 hours, 3 days: a length of time in the unit people would say it in. */
 export function formatMinutes(mins: number): string {

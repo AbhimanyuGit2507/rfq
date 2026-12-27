@@ -6,6 +6,9 @@ import { loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { visiblePage } from '../auth/request-visibility.js';
+import { firstName } from '../../common/buyer-words.js';
+import { buyerOf } from '../customers/buyer-of.js';
+import { assertInErp } from '../customers/new-customer.js';
 import { askedForQuote, type Sender } from '../customers/quote-sender.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -628,7 +631,7 @@ export class OrdersService {
         ? await tx.quotation.findUnique({ where: { id: order.quote_id }, select: { id: true, quote_number: true, rfq_id: true, status: true } })
         : null;
       const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id }, select: { id: true, name: true } }) : null;
-      const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { message: { select: { sender_name: true, sender_address: true } } } });
+      const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { header: true, message: { select: { channel: true, sender_name: true, sender_address: true } } } });
       const { quote, lines } = await this.loadOrder(tx, order);
       const built = quote && customer ? await this.documentOf(tx, order, { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false }) : null;
       const amounts = new Map(
@@ -647,7 +650,7 @@ export class OrdersService {
         linkedQuote,
         customer,
         // An accepted quote hangs off the request it was made for, so its sender is the buyer too.
-        sender: rfq ? { name: rfq.message.sender_name, address: rfq.message.sender_address } : null,
+        sender: rfq ? buyerOf(rfq.message, rfq.header) : null,
         lines: order.lines.map((l) => {
           const read = lines.find((x) => x.row.id === l.id);
           return { ...l, sku: read?.item?.sku ?? null, name: read?.item?.name ?? read?.offCatalog?.text ?? null, ...(amounts.get(l.line_no) ?? { price: null, amount: null }) };
@@ -707,10 +710,11 @@ export class OrdersService {
         total = total.add(extended);
         return `- ${[`${dec(l.qty).toFixed()} ${l.uom}`, sku.get(l.erpItemId), l.description].filter(Boolean).join('  ')} at ${money(dec(l.unitPrice), 6)}, ${money(extended)}`;
       });
-      const name = rfq?.message.sender_name?.trim().split(/\s+/)[0];
+      const buyer = rfq ? buyerOf(rfq.message, rfq.header) : null;
+      const name = firstName(buyer?.name);
       const number = order.buyer_po_number;
       return {
-        to: rfq?.message.sender_address ?? null,
+        to: buyer?.address ?? null,
         subject: number ? `Your order ${number} is confirmed` : 'Your order is confirmed',
         body: [
           `Hello${name ? ` ${name}` : ''},`,
@@ -804,6 +808,7 @@ export class OrdersService {
       ? quoteHdr.shipTo
       : (hdr.shipTo?.raw ?? quoteHdr.shipTo);
     const freight = quote.freight as FreightConfig | null;
+    if (target.needsErpItems) assertInErp(customer);
 
     return buildOrderDocument({
       head: {

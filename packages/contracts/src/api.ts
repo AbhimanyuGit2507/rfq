@@ -77,6 +77,8 @@ export const QuoteLinePatchSchema = z.object({
   /** `null` drops a typed price and goes back to the catalog or ERP price. */
   unitPrice: PriceSchema.nullable().optional(),
   manualPriceReason: z.string().max(1000).optional(),
+  /** What an item that is not in the catalog is called on the quote. */
+  description: z.string().trim().min(1).max(500).optional(),
   note: z.string().max(5000).nullable().optional(),
   leadTimeDays: z.number().int().min(0).max(3650).nullable().optional(),
 });

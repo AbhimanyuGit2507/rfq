@@ -18,7 +18,9 @@ import { evidenceFor, loadDefaultPack, withoutQuantity } from '@cd/vertical-pack
 import { Decimal } from 'decimal.js';
 import { rememberSentQuote } from '../pricing/price-memory.js';
 import { chunks } from '../../common/chunks.js';
+import { firstName, inMoney, longDate, notSaid } from '../../common/buyer-words.js';
 import { AppError } from '../../common/errors.js';
+import { erpNumberOf } from '../customers/new-customer.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ErpService } from '../erp/erp.service.js';
 import { EventsGateway } from '../events/events.gateway.js';
@@ -35,6 +37,7 @@ import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { inTurn } from '../understanding/turns.js';
 import { askedItem, type BuyerChange } from '../understanding/buyer-changes.js';
+import { differsFromRequest } from './line-words.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 
 const ALLOWED_TRANSITIONS: Record<QuoteVersionStatus, QuoteVersionStatus[]> = {
@@ -221,7 +224,7 @@ export class QuotationsService {
     // External ERP live snapshot OUTSIDE transaction (§8.2)
     const live = await this.erp.fetchLiveSnapshot(
       params.tenantId,
-      pre.customer?.erp_customer_id ?? null,
+      erpNumberOf(pre.customer),
       pre.erpItemIds,
       params.orBusy,
     );
@@ -301,7 +304,7 @@ export class QuotationsService {
           row_version: 1,
           header: {
             customerName: pre.customer?.name ?? 'Unknown Customer',
-            customerErpId: pre.customer?.erp_customer_id ?? null,
+            customerErpId: erpNumberOf(pre.customer),
             contactName: headerJson.contact?.name ?? null,
             contactEmail: headerJson.contact?.email ?? null,
             shipTo: headerJson.shipTo?.raw ?? null,
@@ -520,6 +523,7 @@ export class QuotationsService {
           line_no: number;
           rfq_line_id: string | null;
           raw_buyer_text: string | null;
+          description_snapshot: string | null;
           catalog_item_id: string | null;
           requested_qty: unknown;
           requested_uom: string | null;
@@ -554,6 +558,7 @@ export class QuotationsService {
       lineNo: l.line_no,
       rfqLineId: l.rfq_line_id,
       rawBuyerText: l.raw_buyer_text,
+      description: l.catalog_item_id ? null : l.description_snapshot,
       catalogItemId: l.catalog_item_id,
       requestedQty: l.requested_qty !== null ? String(l.requested_qty) : null,
       requestedUom: l.requested_uom,
@@ -673,7 +678,8 @@ export class QuotationsService {
         },
       });
       if (!version) throw new AppError('NOT_FOUND', 'Quote version not found', HttpStatus.NOT_FOUND);
-      return { quotation: q, version };
+      const lines = version.lines.map((l) => ({ ...l, differs: differsFromRequest(l) }));
+      return { quotation: q, version: { ...version, lines } };
     });
   }
 
@@ -830,6 +836,7 @@ export class QuotationsService {
       manualPriceReason?: string;
       note?: string | null;
       leadTimeDays?: number | null;
+      description?: string;
     };
   }) {
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
@@ -841,10 +848,14 @@ export class QuotationsService {
       );
       const target = version.lines.find((l) => l.id === params.lineId);
       if (!target) throw new AppError('NOT_FOUND', 'Line not found', HttpStatus.NOT_FOUND);
+      if (params.patch.description !== undefined && target.catalog_item_id) {
+        throw new AppError('VALIDATION_FAILED', 'An item from the catalog has its name there. Add a note to the line instead.', HttpStatus.BAD_REQUEST);
+      }
 
       await tx.quoteLine.update({
         where: { id: target.id },
         data: {
+          ...(params.patch.description !== undefined ? { description_snapshot: params.patch.description } : {}),
           ...(params.patch.qty !== undefined ? { requested_qty: params.patch.qty } : {}),
           ...(params.patch.uom !== undefined ? { requested_uom: params.patch.uom } : {}),
           ...(params.patch.unitPrice === null ? { price_source: 'CATALOG_BASE' } : {}),
@@ -912,7 +923,7 @@ export class QuotationsService {
       return {
         newCustomer,
         stored: (v?.live_snapshot ?? null) as LiveCommercialSnapshot | null,
-        erpCustomerId: customer?.erp_customer_id ?? null,
+        erpCustomerId: erpNumberOf(customer),
         erpItemIds: items.map((i) => i.erp_item_id),
       };
     });
@@ -1463,13 +1474,7 @@ export class QuotationsService {
       if (q.status !== 'approved') {
         throw new AppError('INVALID_TRANSITION', 'Quote must be approved before marking sent', HttpStatus.CONFLICT);
       }
-      const now = new Date();
-      await tx.quoteVersion.updateMany({
-        where: { quotation_id: q.id, version: q.current_version },
-        data: { status: 'sent', sent_at: now, sent_by: userId },
-      });
-      await tx.quotation.update({ where: { id: q.id }, data: { status: 'sent' } });
-      await rememberSentQuote(tx, tenantId, q.id, q.current_version);
+      await this.sentInTx(tx, tenantId, q, userId);
       await this.followups.scheduleForSentQuote(tx, tenantId, q.id);
       await this.audit.log(tx, {
         tenantId,
@@ -1482,6 +1487,16 @@ export class QuotationsService {
     });
     this.events.emitToTenant(tenantId, 'quote.updated', { id: quotationId });
     return this.getFullQuote(tenantId, quotationId);
+  }
+
+  /** The quote is with the buyer. `userId` is null when their answer is what shows it. */
+  async sentInTx(tx: TenantTx, tenantId: string, q: { id: string; current_version: number }, userId: string | null): Promise<void> {
+    await tx.quoteVersion.updateMany({
+      where: { quotation_id: q.id, version: q.current_version },
+      data: { status: 'sent', sent_at: new Date(), sent_by: userId },
+    });
+    await tx.quotation.update({ where: { id: q.id }, data: { status: 'sent' } });
+    await rememberSentQuote(tx, tenantId, q.id, q.current_version);
   }
 
   /** The version being worked on, and what to ask the ERP for it. */
@@ -1505,7 +1520,7 @@ export class QuotationsService {
       const items = itemIds.length
         ? await tx.catalogItem.findMany({ where: { id: { in: itemIds } }, select: { erp_item_id: true } })
         : [];
-      return { q, v, erpCustomerId: cust?.erp_customer_id ?? null, erpItemIds: items.map((i) => i.erp_item_id) };
+      return { q, v, erpCustomerId: erpNumberOf(cust), erpItemIds: items.map((i) => i.erp_item_id) };
     });
   }
 
@@ -1594,7 +1609,10 @@ export class QuotationsService {
           uom: l.uom,
           unit_price: printUnitPrice(l.unit_price),
           extended_price: Number(l.extended_price).toFixed(2),
-          note: [l.note, l.lead_time_days ? `Ships in about ${l.lead_time_days === 1 ? '1 day' : `${l.lead_time_days} days`}` : null].filter(Boolean).join('. ') || null,
+          note: [differsFromRequest(l), l.note, l.lead_time_days ? `Ships in about ${l.lead_time_days === 1 ? '1 day' : `${l.lead_time_days} days`}` : null]
+            .filter((part): part is string => Boolean(part))
+            .map((part) => part.replace(/\.$/, ''))
+            .join('. ') || null,
         })),
         subtotal: Number(data.v.subtotal ?? 0).toFixed(2),
         freightAmount: Number(data.v.freight_amount ?? 0).toFixed(2),
@@ -1624,28 +1642,28 @@ export class QuotationsService {
   async buildReplyText(tenantId: string, quotationId: string) {
     const { quotation, version } = await this.getFullQuote(tenantId, quotationId);
     const hdr = (version.header ?? {}) as Record<string, string | null>;
-    const currency = String(hdr.currency ?? 'USD');
-    const total = new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(version.total ?? 0));
-    const lineCount = version.lines.filter((l) => !l.is_freight).length;
+    const total = inMoney(version.total, hdr.currency);
+    const count = version.lines.filter((l) => !l.is_freight).length;
     const notes = version.exceptions
       .filter((e) => e.code === 'BROKEN_PACK_WARNING' || e.code === 'INSUFFICIENT_STOCK')
       .map((e) => e.message);
+    const name = firstName(hdr.contactName);
+    const revised = version.version > 1 ? ` It replaces the one we sent before.` : '';
 
     const text = [
-      `Hi ${hdr.contactName || 'there'},`,
+      name ? `Hi ${name},` : 'Hello,',
       '',
-      `Please find attached Quote ${quotation.quote_number} (v${version.version}) for ${lineCount} line(s), totaling ${total} (valid until ${hdr.validUntil ?? 'TBD'}).`,
+      `Thank you for your request. Our quote ${quotation.quote_number} is attached: ${count === 1 ? '1 item' : `${count} items`}, ${total} in total.${revised}`,
+      ...(hdr.validUntil ? [`The prices are good until ${longDate(hdr.validUntil)}.`] : []),
       ...(notes.length > 0 ? ['', 'Please note:', ...notes.map((n) => `- ${n}`)] : []),
       '',
-      'Let us know if you have any questions or would like to proceed.',
+      'If you would like to order, or if you have any questions, please reply to this email.',
     ].join('\n');
 
-    const html = [
-      `<p>Hi ${escapeHtml(hdr.contactName || 'there')},</p>`,
-      `<p>Please find attached Quote <strong>${escapeHtml(quotation.quote_number)}</strong> (v${version.version}) for ${lineCount} line(s), totaling <strong>${total}</strong> (valid until ${escapeHtml(hdr.validUntil ?? 'TBD')}).</p>`,
-      ...(notes.length > 0 ? [`<p>Please note:</p><ul>${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}</ul>`] : []),
-      '<p>Let us know if you have any questions or would like to proceed.</p>',
-    ].join('');
+    const html = text
+      .split('\n\n')
+      .map((part) => `<p>${escapeHtml(part).replaceAll('\n', '<br>')}</p>`)
+      .join('');
 
     return { text, html, subject: `Re: Quote ${quotation.quote_number}` };
   }
@@ -1664,7 +1682,7 @@ export class QuotationsService {
                 version: q.current_version,
               },
             },
-            include: { exceptions: true, lines: { select: { id: true, raw_buyer_text: true } } },
+            include: { exceptions: true, lines: { select: { id: true, raw_buyer_text: true, alternatives: true } } },
           })
         : null;
       return { rfq, q, v };
@@ -1672,10 +1690,12 @@ export class QuotationsService {
 
     // The buyer reads this. Only what they can answer goes in, never why we stopped (margin, credit, stock).
     const written = (lineId: string | null) => data.v?.lines.find((l) => l.id === lineId)?.raw_buyer_text ?? 'one of the items';
+    // What they did say is not asked again.
+    const leftOpen = (lineId: string | null) => notSaid(data.v?.lines.find((l) => l.id === lineId)?.alternatives);
     const missingFields = (data.v?.exceptions ?? []).flatMap((e) => {
       if (e.code === 'MISSING_REQUIRED_FIELDS') return (e.data as { missing?: string[] } | null)?.missing ?? [];
-      if (e.code === 'MISSING_QTY') return [`quantity of: ${written(e.line_id)}`];
-      if (e.code === 'UNMATCHED_LINE') return [`exact size, grade, material and finish of: ${written(e.line_id)}`];
+      if (e.code === 'MISSING_QTY') return [`the quantity of: ${written(e.line_id)}`];
+      if (e.code === 'UNMATCHED_LINE') return [`${leftOpen(e.line_id)} of: ${written(e.line_id)}`];
       return [];
     });
     if (missingFields.length === 0) {
