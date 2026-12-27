@@ -13,6 +13,8 @@ const DAY = 86_400_000;
 /** Days after the workspace was opened. There are no others: whoever has not gone on by then gets a call, not a third email. */
 const AFTER_DAYS = [2, 7];
 const TOO_LATE_DAYS = 30;
+/** Between the two, also when the first one went out late. */
+const APART_DAYS = 4;
 
 /** Tells the admins of a new workspace which step comes next, while the setup is not finished. */
 @Injectable()
@@ -26,10 +28,11 @@ export class SetupReminders {
     if (!this.mail.configured) return;
     const found = await this.tenancy.withTenant(tenantId, async (tx) => {
       const settings = await tx.tenantSettings.findFirst({ select: { created_at: true, timezone: true } });
-      const { remindersOff, remindersSent = 0 } = await onboardingOf(tx);
+      const { remindersOff, remindersSent = 0, remindedAt } = await onboardingOf(tx);
       const age = settings ? (now.getTime() - settings.created_at.getTime()) / DAY : 0;
       const due = AFTER_DAYS[remindersSent];
       if (!settings || remindersOff || due === undefined || age < due || age > TOO_LATE_DAYS) return null;
+      if (remindedAt && now.getTime() - Date.parse(remindedAt) < APART_DAYS * DAY) return null;
       const { hour, weekend } = localTime(now, settings.timezone);
       if (weekend || hour < 9 || hour > 16 || (await planEnded(tx))) return null;
       const steps = await setupSteps(tx);
@@ -40,7 +43,7 @@ export class SetupReminders {
       if (wanted.length === 0) return null;
       // Whoever counts it sends it, so two servers never both do.
       const claimed = await tx.$executeRaw`
-        UPDATE public.tenant_settings SET onboarding = onboarding || ${JSON.stringify({ remindersSent: remindersSent + 1 })}::jsonb
+        UPDATE public.tenant_settings SET onboarding = onboarding || ${JSON.stringify({ remindersSent: remindersSent + 1, remindedAt: now.toISOString() })}::jsonb
         WHERE coalesce((onboarding->>'remindersSent')::int, 0) = ${remindersSent}`;
       return claimed ? { people: wanted, next: next.id, done: steps.filter((s) => s.done || s.skipped).length, all: steps.length } : null;
     });

@@ -6,7 +6,7 @@ import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { Public } from '../auth/auth.guard.js';
 import { EmailBlocks } from './email-blocks.service.js';
-import { isAmazonSns, isSignedByAmazon, type SnsMessage } from './sns.js';
+import { isAmazonCertificate, isAmazonSns, isSignedByAmazon, type SnsMessage } from './sns.js';
 
 const text = z.string();
 const MessageSchema = z.object({
@@ -68,7 +68,7 @@ export class SesEventsController {
   }
 
   private async isGenuine(m: SnsMessage): Promise<boolean> {
-    if (!isAmazonSns(m.SigningCertURL)) return false;
+    if (!isAmazonCertificate(m.SigningCertURL)) return false;
     let certificate = this.certificates.get(m.SigningCertURL);
     if (!certificate) {
       // Amazon changes it about once a year. More than a few would be somebody making up addresses.

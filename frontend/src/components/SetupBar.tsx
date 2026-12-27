@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { rememberedStep, rememberStep, useSetup } from '../lib/setup';
 import { HexMark } from './HexMark';
@@ -7,9 +7,12 @@ import { HexMark } from './HexMark';
 export function SetupBar() {
   const { pathname } = useLocation();
   // Setup says it all itself, and whoever goes to Today has left it.
-  if (pathname === '/onboarding' || pathname === '/today') rememberStep(null);
+  const isOver = pathname === '/onboarding' || pathname === '/today';
+  useEffect(() => {
+    if (isOver) rememberStep(null);
+  }, [isOver]);
   const step = rememberedStep();
-  return step ? <Bar key={step} id={step} /> : null;
+  return step && !isOver ? <Bar key={step} id={step} /> : null;
 }
 
 function Bar({ id }: { id: string }) {

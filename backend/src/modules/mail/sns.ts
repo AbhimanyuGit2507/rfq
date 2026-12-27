@@ -29,6 +29,13 @@ export function isAmazonSns(url: string): boolean {
   }
 }
 
+/** Any answer of Amazon's server could hold a stranger's key, so only the address where they publish their own counts. */
+export function isAmazonCertificate(url: string): boolean {
+  if (!isAmazonSns(url)) return false;
+  const u = new URL(url);
+  return /^\/SimpleNotificationService-[0-9a-f]+\.pem$/.test(u.pathname) && !u.search && !u.hash;
+}
+
 /** The signature covers these fields in this order, each as its name and its value on lines of their own. */
 export function isSignedByAmazon(m: SnsMessage, certificate: string): boolean {
   const hash = HASHES[m.SignatureVersion];

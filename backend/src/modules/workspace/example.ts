@@ -66,6 +66,7 @@ export interface Onboarding {
   example?: string | null;
   remindersOff?: boolean;
   remindersSent?: number;
+  remindedAt?: string;
 }
 
 export async function onboardingOf(tx: TenantTx): Promise<Onboarding> {

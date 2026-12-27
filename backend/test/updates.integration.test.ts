@@ -151,6 +151,16 @@ describe('asking for updates', () => {
     expect(await statusOf('lou@bolts.test')).toBe('waiting');
   });
 
+  it('can be asked for again when the confirmation did not go out', async () => {
+    refusals = [{ status: 400, type: 'SendingPausedException', to: 'again@bolts.test' }];
+    await web().post('/v1/updates').send({ email: 'again@bolts.test' }).expect(204);
+    for (let i = 0; i < 40 && refusals.length; i++) await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(calls).toEqual([]);
+    await web().post('/v1/updates').send({ email: 'again@bolts.test' }).expect(204);
+    await mailTo('again@bolts.test');
+  });
+
   it('can be turned on and off by someone signed in', async () => {
     const mine = async () => (await s.api('get', '/v1/updates/mine').expect(200)).body;
     expect(await mine()).toEqual({ open: true, state: 'off' });
@@ -224,6 +234,21 @@ describe('sending an update', () => {
     refusals = [{ status: 400, type: 'SendingPausedException' }];
     const paused = (await asOperator('post', '', { subject: 'Fourth', body: 'Text' }).expect(201)).body.id;
     expect(await finished(paused)).toMatchObject({ status: 'stopped', sent: 0, failed: 0, stoppedWhy: expect.stringMatching(/Amazon/) });
+  });
+
+  it('does not let one address that has to wait hold up the others, and gives up on it after a day', async () => {
+    const mail = s.get(SystemMailService);
+    const real = mail.sendBulk.bind(mail);
+    const busy = vi.spyOn(mail, 'sendBulk').mockImplementation((to, ...rest) => (to === 'one@valley.test' ? Promise.resolve({ is: 'postponed', why: '450 one@valley.test is busy' }) : real(to, ...rest)));
+    const { id } = (await asOperator('post', '', { subject: 'Fifth', body: 'Text' }).expect(201)).body;
+    const now = async () => (await asOperator('get', '').expect(200)).body.items.find((x: any) => x.id === id);
+    for (let i = 0; i < 60 && !(await now()).stoppedWhy; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(await now()).toMatchObject({ status: 'sending', sent: 2, failed: 0, stoppedWhy: expect.stringMatching(/^Waiting.*the address is busy/) });
+    await db(`UPDATE platform.updates SET created_at = created_at - interval '25 hours' WHERE id = $1`, [id]);
+    await db(`UPDATE platform.update_subscribers SET confirmed_at = confirmed_at - interval '26 hours'`);
+    await s.get(UpdatesSender).run();
+    expect(await now()).toMatchObject({ status: 'sent', sent: 2, failed: 1, stoppedWhy: null });
+    busy.mockRestore();
   });
 
   it('forgets an address on request, and is only for operators', async () => {

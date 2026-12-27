@@ -6,6 +6,7 @@ import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { giveBackAcceptance } from '../orders/acceptance.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { SET_ASIDE } from '../understanding/final-error.js';
 import { DEFAULT_JOB_OPTS, ON_ITS_WAY, PARSED_INTENTS, QUEUES } from '../understanding/pipeline.constants.js';
@@ -203,6 +204,7 @@ export class RequeueService {
         await tx.orderDifference.deleteMany({ where: { order_id: order.id } });
         await tx.inboundOrderLine.deleteMany({ where: { order_id: order.id } });
         await tx.inboundOrder.delete({ where: { id: order.id } });
+        await giveBackAcceptance(tx, order.id);
       }
       if (existingQuote) {
         const vers = await tx.quoteVersion.findMany({ where: { quotation_id: existingQuote.id } });

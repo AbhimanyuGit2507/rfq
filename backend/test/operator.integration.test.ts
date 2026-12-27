@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SystemMailService } from '../src/modules/mail/system-mail.service.js';
 import { saveOperator } from '../src/modules/operator/save-operator.js';
 import { PlanService } from '../src/modules/billing/plan.service.js';
+import { RecoveryService } from '../src/modules/admin/recovery.service.js';
 import { PlatformService } from '../src/modules/platform/platform.service.js';
 import { type FakeSmtp, fakeSmtp } from './fake-smtp.js';
 import { PASSWORD, type Stack, startStack, TENANT } from './harness.js';
@@ -118,6 +119,18 @@ describe('a customer, from the request to the end', () => {
     // Two companies may have one name.
     await as('post', '/workspaces', { name: 'Harbor Marine', adminName: 'Kim', adminEmail: 'kim@harbor2.test', buyerAddress: 'q@harbor2.test', plan: 'pilot' }).expect(201);
     await as('post', `/workspaces/${id}/resume`).expect(200);
+  });
+
+  it('stays paused when the mail that was kept cannot be read, so that it can be tried again', async () => {
+    await as('post', `/workspaces/${id}/suspend`, { name: 'Harbor Marine' }).expect(200);
+    const broken = vi.spyOn(s.get(RecoveryService), 'recover').mockRejectedValueOnce(new Error('The storage is away'));
+    const res = await as('post', `/workspaces/${id}/resume`).expect(503);
+    expect(res.body.error.message).toMatch(/still paused/);
+    expect(await row(id)).toMatchObject({ suspended: true });
+    await as('post', `/workspaces/${id}/resume`).expect(200);
+    expect(broken).toHaveBeenCalledTimes(2);
+    expect(await row(id)).toMatchObject({ suspended: false });
+    broken.mockRestore();
   });
 
   it('is refused for a time zone that does not exist', async () => {

@@ -213,3 +213,101 @@ it('keeps the request number of the buyer apart from their PO number when they a
   await s.api('patch', `/v1/orders/${order.id}`, { buyerPoNumber: '555' }).expect(200);
   expect((await get(`/v1/orders/${order.id}`)).buyer_po_number).toBe('555');
 });
+
+const LINE = [`${A},100,EA,10.00`];
+const acceptOnline = async (quoteId: string) => {
+  const { token } = await post(`/v1/quotes/${quoteId}/buyer-link`);
+  await request(s.app.getHttpServer()).post(`/v1/buyer-links/${token}/respond`).send({ action: 'accept', buyerName: 'Pat' }).expect(201);
+  return (await get('/v1/orders')).items.find((o: any) => o.quote_id === quoteId).id as string;
+};
+const statusOf = async (id: string) => (await get(`/v1/orders/${id}`)).status;
+const outcomeOf = async (quoteId: string) => (await get(`/v1/quotes/${quoteId}`)).quotation.outcome;
+
+it('gives back the online acceptance when the purchase order that replaced it goes away', async () => {
+  const q = await quoted('Accepted first');
+  const accepted = await acceptOnline(q.id);
+  const id = await po('PO-20', q.number, LINE);
+  expect(await statusOf(accepted)).toBe('cancelled');
+  await post(`/v1/orders/${id}/approve`);
+
+  await post(`/v1/orders/${id}/cancel`);
+  expect(await statusOf(accepted)).toBe('pending_review');
+  expect(await outcomeOf(q.id)).toBe('won');
+
+  // The other way round as well: one sale is never open twice.
+  await post(`/v1/orders/${id}/reopen`);
+  expect(await statusOf(accepted)).toBe('cancelled');
+
+  // It was meant for another quote.
+  const other = await quoted('The other one');
+  await post(`/v1/orders/${id}/link`, { quotationId: other.id });
+  expect(await statusOf(accepted)).toBe('pending_review');
+
+  await post(`/v1/orders/${id}/link`, { quotationId: q.id });
+  expect(await statusOf(accepted)).toBe('cancelled');
+  const { rfq_id } = await get(`/v1/orders/${id}`);
+  await s.api('post', `/v1/rfqs/${rfq_id}/quote-instead`).expect((r) => expect(r.status).toBeLessThan(300));
+  expect(await statusOf(accepted)).toBe('pending_review');
+});
+
+it('does not give back an acceptance of figures that were replaced since, or one a person cancelled', async () => {
+  const q = await quoted('Replaced since');
+  const accepted = await acceptOnline(q.id);
+  const id = await po('PO-21', q.number, LINE);
+  await post(`/v1/quotes/${q.id}/new-version`);
+  await post(`/v1/orders/${id}/cancel`);
+  expect(await statusOf(accepted)).toBe('cancelled');
+
+  const by = await quoted('By hand');
+  const gone = await acceptOnline(by.id);
+  await post(`/v1/orders/${gone}/cancel`);
+  const second = await po('PO-22', by.number, LINE);
+  await post(`/v1/orders/${second}/cancel`);
+  expect(await statusOf(gone)).toBe('cancelled');
+});
+
+it('warns about the same purchase order also when the other one came later and was approved', async () => {
+  const q = await quoted('Sent twice');
+  const first = await po('PO-23', q.number, LINE);
+  const second = await orderFrom('Purchase Order PO-23', `Purchase order PO-23 for quote ${q.number}. Sent once more, see the attached.`, LINE);
+  await post(`/v1/orders/${first}/cancel`);
+  await post(`/v1/orders/${second}/approve`).catch(async () => {
+    for (const d of await open(second)) await post(`/v1/orders/${second}/resolve`, { diffId: d.id, resolution: 'second_order' });
+    await post(`/v1/orders/${second}/approve`);
+  });
+  await post(`/v1/orders/${first}/reopen`);
+  expect((await open(first)).map((d) => d.kind)).toEqual(['DUPLICATE_PO']);
+  await s.api('post', `/v1/orders/${first}/approve`).expect(400);
+});
+
+it('counts a quote as won only while its order is approved', async () => {
+  const q = await quoted('Won or not');
+  const id = await po('PO-24', q.number, LINE);
+  await post(`/v1/orders/${id}/approve`);
+  expect(await outcomeOf(q.id)).toBe('won');
+  const [line] = await lineOf(id, 'HB-304');
+  await s.api('patch', `/v1/orders/${id}/lines/${line.id}`, { qty: '90' }).expect(200);
+  await post(`/v1/orders/${id}/cancel`);
+  expect(await outcomeOf(q.id)).toBeNull();
+});
+
+it('puts an order that was changed after its file was saved back on the list, and says so', async () => {
+  const q = await quoted('Saved as a file');
+  const id = await po('PO-25', q.number, LINE);
+  await post(`/v1/orders/${id}/approve`);
+  expect((await post(`/v1/orders/${id}/write`)).status).toBe('EXPORTED');
+  expect(await get(`/v1/orders/${id}`)).toMatchObject({ fileOutdated: false });
+  const waiting = async () => (await get('/v1/orders?status=open')).items.map((o: any) => o.id);
+  expect(await waiting()).not.toContain(id);
+
+  const [line] = await lineOf(id, 'HB-304');
+  await s.api('patch', `/v1/orders/${id}/lines/${line.id}`, { qty: '90' }).expect(200);
+  for (const d of await open(id)) await post(`/v1/orders/${id}/resolve`, { diffId: d.id, resolution: 'accept_po' });
+  await post(`/v1/orders/${id}/approve`);
+  expect(await waiting()).toContain(id);
+  expect(await get(`/v1/orders/${id}`)).toMatchObject({ fileOutdated: true });
+
+  expect((await post(`/v1/orders/${id}/write`)).status).toBe('EXPORTED');
+  expect(await get(`/v1/orders/${id}`)).toMatchObject({ fileOutdated: false });
+  expect(await waiting()).not.toContain(id);
+});

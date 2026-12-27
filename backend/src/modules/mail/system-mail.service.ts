@@ -10,24 +10,26 @@ import { systemMail } from './system-mail.js';
 type Body = { text: string; html: string };
 
 /**
- * What became of one of many: sent, not possible for this address, try the rest later, or stop because the mail account
- * does not send at all. “unknown” is a connection that broke while sending, so it may have arrived.
+ * What became of one of many: sent, not possible for this address, not possible for it now, try the rest later, or stop
+ * because the mail account does not send at all. “unknown” is a connection that broke while sending, so it may have arrived.
  */
-export type BulkResult = { is: 'sent' } | { is: 'refused' | 'later' | 'stopped' | 'unknown'; why: string };
+export type BulkResult = { is: 'sent' } | { is: 'refused' | 'postponed' | 'later' | 'stopped' | 'unknown'; why: string };
 
 const LATER = /^(TooManyRequestsException|LimitExceededException|Throttling|ThrottlingException|InternalFailure|ServiceUnavailable)/;
-const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EDNS', 'ECONNECTION', 'EAI_AGAIN']);
+/** Nothing can have been sent. ECONNECTION is not one of them: nodemailer also says so when the line goes dead after the text. */
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EDNS', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ETLS', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT']);
 
 export function bulkFailure(err: unknown): Exclude<BulkResult, { is: 'sent' }> {
-  const e = err as { name?: string; code?: string; responseCode?: number; message?: string; $metadata?: { httpStatusCode?: number } };
+  const e = err as { name?: string; code?: string; originalCode?: string; timeoutType?: string; command?: string; responseCode?: number; message?: string; $metadata?: { httpStatusCode?: number } };
   const why = e.message ?? String(err);
   const isAmazon = Boolean(e.$metadata?.httpStatusCode);
   if (LATER.test(e.name ?? '') || (e.$metadata?.httpStatusCode ?? 0) >= 500) return { is: 'later', why };
   if (isAmazon) return e.name === 'BadRequestException' ? { is: 'refused', why } : { is: 'stopped', why: `Amazon SES does not send: ${e.name}. ${why}` };
-  if (NOT_CONNECTED.has(e.code ?? '')) return { is: 'later', why };
+  if ([e.code, e.originalCode, e.timeoutType].some((c) => NOT_CONNECTED.has(c ?? ''))) return { is: 'later', why };
   if (e.responseCode) {
-    if (e.responseCode < 500) return { is: 'later', why };
-    return e.code === 'EENVELOPE' ? { is: 'refused', why } : { is: 'stopped', why: `The mail server refused: ${why}` };
+    const isAboutAddress = e.code === 'EENVELOPE' && e.command === 'RCPT TO';
+    if (e.responseCode < 500) return { is: isAboutAddress ? 'postponed' : 'later', why };
+    return isAboutAddress ? { is: 'refused', why } : { is: 'stopped', why: `The mail server refused: ${why}` };
   }
   if (e.code === 'EAUTH') return { is: 'stopped', why: `The mail server refused the sign-in: ${why}` };
   return { is: 'unknown', why };

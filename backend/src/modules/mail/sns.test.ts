@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { isAmazonSns, isSignedByAmazon, type SnsMessage } from './sns.js';
+import { isAmazonCertificate, isAmazonSns, isSignedByAmazon, type SnsMessage } from './sns.js';
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const certificate = publicKey.export({ type: 'spki', format: 'pem' }) as string;
@@ -56,5 +56,18 @@ describe('a message from Amazon SNS', () => {
       'nonsense',
     ])
       expect(isAmazonSns(bad), bad).toBe(false);
+  });
+
+  it('is checked only with a certificate that Amazon published, not with anything else their server answers', () => {
+    expect(isAmazonCertificate('https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0a1b.pem')).toBe(true);
+    expect(isAmazonCertificate('https://sns.cn-north-1.amazonaws.com.cn/SimpleNotificationService-0a1b.pem')).toBe(true);
+    for (const bad of [
+      'https://sns.us-east-1.amazonaws.com/?Action=GetEndpointAttributes&EndpointArn=x&X-Amz-Signature=y',
+      'https://sns.us-east-1.amazonaws.com/?x=/SimpleNotificationService-0a1b.pem',
+      'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0a1b.pem?Action=GetEndpointAttributes',
+      'https://sns.us-east-1.amazonaws.com/x.pem',
+      'https://evil.test/SimpleNotificationService-0a1b.pem',
+    ])
+      expect(isAmazonCertificate(bad), bad).toBe(false);
   });
 });

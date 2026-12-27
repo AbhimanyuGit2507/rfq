@@ -175,10 +175,16 @@ export class OperatorService {
   async resume(by: Operator, id: string): Promise<void> {
     await this.find(id);
     if (!(await this.platform.setTenantSuspended(id, false))) return;
+    // What came in meanwhile was kept and is read now. If that fails they stay paused, because nothing else looks back that far.
+    try {
+      const paused = (await this.platform.listOperatorEvents(id, 200)).find((e) => e.action === 'workspace.suspended');
+      await this.recovery.recover(id, { since: paused ? new Date(paused.at) : new Date(Date.now() - 90 * 86_400_000) });
+    } catch (err) {
+      await this.platform.setTenantSuspended(id, true);
+      logJson('error', 'Kept mail could not be read', { tenantId: id, err: err instanceof Error ? err.message : String(err) });
+      throw new AppError('INTERNAL', 'The workspace is still paused, because the mail that came in meanwhile could not be read. Try again in a few minutes.', HttpStatus.SERVICE_UNAVAILABLE);
+    }
     await this.log(by, 'workspace.resumed', id);
-    // What came in meanwhile was kept and is read now.
-    const paused = (await this.platform.listOperatorEvents(id, 200)).find((e) => e.action === 'workspace.suspended');
-    await this.recovery.recover(id, { since: paused ? new Date(paused.at) : new Date(Date.now() - 90 * 86_400_000) });
   }
 
   async setNote(by: Operator, id: string, note: string): Promise<void> {

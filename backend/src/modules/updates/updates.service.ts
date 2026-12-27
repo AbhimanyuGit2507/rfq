@@ -54,7 +54,11 @@ export class UpdatesService {
     );
     if (!rowCount) return;
     // Not waited for: how long the answer takes would tell whether the address was new.
-    void this.mail.send(
+    void this.sendConfirmation(email, token);
+  }
+
+  private async sendConfirmation(email: string, token: string): Promise<void> {
+    const sent = await this.mail.send(
       email,
       'Confirm product updates from Counterdesk',
       systemMail({
@@ -64,6 +68,8 @@ export class UpdatesService {
         after: 'If it was not you, do nothing. You get no updates, and the address is deleted after 30 days.',
       }),
     );
+    // Whoever got nothing may ask again right away.
+    if (!sent) await this.platform.getPgPool().query('UPDATE platform.update_subscribers SET confirm_sent_at = NULL WHERE confirm_hash = $1', [hashOf(token)]);
   }
 
   async confirm(token: string): Promise<void> {

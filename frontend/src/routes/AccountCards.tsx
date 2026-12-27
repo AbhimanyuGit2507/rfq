@@ -91,7 +91,8 @@ export function ProductUpdates() {
     try {
       const now = await apiFetch<MyUpdates>('/v1/updates/mine', { method: 'PUT', body: JSON.stringify({ on }) });
       qc.setQueryData(['updates', 'mine'], now);
-      notify('success', now.state === 'waiting' ? `Click the link we sent to ${me.email} to confirm` : 'You get no more product updates');
+      if (on && now.state === 'off') notify('error', `We cannot send updates to ${me.email}, because an email to it came back or was reported as spam`);
+      else notify('success', now.state === 'waiting' ? `Click the link we sent to ${me.email} to confirm` : 'You get no more product updates');
     } catch (err) {
       notify('error', reason(err));
     } finally {

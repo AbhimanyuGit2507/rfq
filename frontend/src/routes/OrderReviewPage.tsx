@@ -62,6 +62,7 @@ interface Order {
   paymentTerms: string | null;
   currency: string | null;
   exported_at: string | null;
+  fileOutdated: boolean;
   erp: { status: string; reference: string | null; differences: string[] } | null;
   differences: Difference[];
 }
@@ -231,7 +232,7 @@ export function OrderReviewPage() {
                 }
                 className={data.exported_at ? 'btn' : 'btn btn-primary'}
               >
-                {data.exported_at ? 'Save the file again' : 'Create the sales order'}
+                {data.exported_at || data.fileOutdated ? 'Save the file again' : 'Create the sales order'}
               </button>
             )}
             {canEdit && data.status === 'approved' && (
@@ -297,7 +298,12 @@ export function OrderReviewPage() {
           </section>
         )}
 
-        {data.status === 'approved' && !unlinked && !data.exported_at && (
+        {data.fileOutdated && data.status !== 'cancelled' && (
+          <p className="rounded-xl bg-amber-200 px-4 py-3 text-sm">
+            This order was changed after its file was saved. {data.status === 'approved' ? 'Save' : 'Approve it and save'} the file again. If the old one is in your ERP already, correct the order there.
+          </p>
+        )}
+        {data.status === 'approved' && !unlinked && !data.exported_at && !data.fileOutdated && (
           <p className="rounded-xl bg-amber-200 px-4 py-3 text-sm">Approved, but not in your ERP yet. Create the sales order, or say that it is there already.</p>
         )}
         {data.erp && data.erp.status === 'SUCCESS' && data.erp.differences.length > 0 && (

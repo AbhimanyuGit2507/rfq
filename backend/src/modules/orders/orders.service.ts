@@ -20,7 +20,7 @@ import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { documentFromQuote } from '../erp/quote-document.js';
-import { acceptedSince, assertNotAlreadyWritten, isAcceptance, ordersInErp, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
+import { acceptedSince, assertNotAlreadyWritten, giveBackAcceptance, isAcceptance, ordersInErp, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
 
 /**
  * How a difference was settled. Other values (such as `waive`) only acknowledge it: the order then
@@ -123,7 +123,7 @@ export class OrdersService {
         });
       }
       // Only when the order says which quote it answers. A likeness of items is not enough to cancel anything.
-      if (quote && named) await retireAcceptanceOrders(tx, params.tenantId, quote.id, order.id);
+      if (quote && named) await retireAcceptanceOrders(tx, params.tenantId, quote.id, order);
       await this.refreshDifferences(tx, order);
 
       await tx.rfq.update({
@@ -359,7 +359,7 @@ export class OrdersService {
       wanted.push({
         kind: 'DUPLICATE_PO',
         severity: 'critical',
-        message: `Purchase order ${order.buyer_po_number} already came in on ${twice.created_at.toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' })}. Approve this one only if it is a second order.`,
+        message: `Purchase order ${order.buyer_po_number} ${twice.created_at < order.created_at ? 'already' : 'also'} came in on ${twice.created_at.toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' })}. Approve this one only if it is a second order.`,
         data: { orderId: twice.id },
       });
     }
@@ -427,16 +427,26 @@ export class OrdersService {
     return doubts;
   }
 
-  /** An earlier order from this customer with the same number, however it was typed. */
+  /** An order from this customer with the same number, however it was typed: an earlier one, or a later one that was approved. */
   private async samePurchaseOrder(tx: TenantTx, order: InboundOrder): Promise<InboundOrder | null> {
     const number = order.buyer_po_number ? poNumber(order.buyer_po_number) : '';
     if (!number || !order.customer_id) return null;
-    const earlier = await tx.inboundOrder.findMany({
-      where: { customer_id: order.customer_id, id: { not: order.id }, buyer_po_number: { not: null }, status: { not: 'cancelled' }, created_at: { lt: order.created_at } },
+    const others = await tx.inboundOrder.findMany({
+      where: {
+        customer_id: order.customer_id,
+        id: { not: order.id },
+        buyer_po_number: { not: null },
+        OR: [{ status: { not: 'cancelled' }, created_at: { lt: order.created_at } }, { status: { in: ['approved', 'written'] } }],
+      },
       orderBy: { created_at: 'desc' },
       take: 5_000,
     });
-    return earlier.find((o) => poNumber(o.buyer_po_number!) === number) ?? null;
+    for (const o of others.filter((x) => poNumber(x.buyer_po_number!) === number)) {
+      // Whoever approved the later one may have said already that both are meant.
+      const asked = await tx.orderDifference.count({ where: { order_id: o.id, kind: 'DUPLICATE_PO', resolved_at: { not: null }, data: { path: ['orderId'], equals: order.id } } });
+      if (!asked) return o;
+    }
+    return null;
   }
 
   /** The order, if it can still be changed. Changing an approved order means it is approved again. */
@@ -447,7 +457,19 @@ export class OrdersService {
       throw new AppError('INVALID_TRANSITION', `This order is ${order.status} and can no longer be changed`, HttpStatus.CONFLICT);
     }
     if (order.status === 'pending_review') return order;
-    return tx.inboundOrder.update({ where: { id: order.id }, data: { status: 'pending_review', updated_at: new Date() } });
+    await this.wonNoLonger(tx, order);
+    // A file that was saved of it does not say any more what was ordered.
+    return tx.inboundOrder.update({ where: { id: order.id }, data: { status: 'pending_review', exported_at: null, updated_at: new Date() } });
+  }
+
+  /** Approving an order is what made its quote won. Without that, another order or an online acceptance, the quote is open again. */
+  private async wonNoLonger(tx: TenantTx, order: InboundOrder): Promise<void> {
+    if (!order.quote_id || isAcceptance(order.header)) return;
+    const others = await tx.inboundOrder.findMany({ where: { quote_id: order.quote_id, id: { not: order.id } }, select: { status: true, header: true } });
+    const still = others.some(
+      (o) => ['approved', 'written'].includes(o.status) || (isAcceptance(o.header) && (o.status !== 'cancelled' || (o.header as { retiredBy?: string }).retiredBy === order.id)),
+    );
+    if (!still) await tx.quotation.updateMany({ where: { id: order.quote_id, outcome: 'won' }, data: { outcome: null } });
   }
 
   async resolveDifference(
@@ -547,7 +569,8 @@ export class OrdersService {
           updated_at: new Date(),
         },
       });
-      await retireAcceptanceOrders(tx, tenantId, quote.id, linked.id);
+      await giveBackAcceptance(tx, linked.id);
+      await retireAcceptanceOrders(tx, tenantId, quote.id, linked);
       await this.refreshDifferences(tx, linked);
       await this.audit.log(tx, {
         tenantId,
@@ -635,11 +658,8 @@ export class OrdersService {
         throw new AppError('INVALID_TRANSITION', 'A sales order for this is in your ERP, or was saved as a file for it. Cancel it there.', HttpStatus.CONFLICT);
       }
       await tx.inboundOrder.update({ where: { id: order.id }, data: { status: 'cancelled', updated_at: new Date() } });
-      // Approving it is what made the quote won. Without another order it is open again.
-      if (order.quote_id && order.status === 'approved' && !isAcceptance(order.header)) {
-        const others = await tx.inboundOrder.count({ where: { quote_id: order.quote_id, id: { not: order.id }, status: { in: ['approved', 'written'] } } });
-        if (!others) await tx.quotation.updateMany({ where: { id: order.quote_id, outcome: 'won' }, data: { outcome: null } });
-      }
+      await giveBackAcceptance(tx, order.id);
+      if (order.status === 'approved') await this.wonNoLonger(tx, order);
       await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'order.cancelled', entity: 'inbound_order', entityId: orderId });
       return { ok: true };
     });
@@ -650,7 +670,10 @@ export class OrdersService {
       const { count } = await tx.inboundOrder.updateMany({ where: { id: orderId, status: 'cancelled' }, data: { status: 'pending_review', updated_at: new Date() } });
       if (!count) throw new AppError('INVALID_TRANSITION', 'Only a cancelled order can be taken back', HttpStatus.CONFLICT);
       const order = await tx.inboundOrder.findUniqueOrThrow({ where: { id: orderId } });
-      if (!isAcceptance(order.header)) await this.refreshDifferences(tx, order);
+      if (!isAcceptance(order.header)) {
+        if (order.quote_id && !(order.header as { quoteGuessed?: boolean } | null)?.quoteGuessed) await retireAcceptanceOrders(tx, tenantId, order.quote_id, order);
+        await this.refreshDifferences(tx, order);
+      }
       await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'order.reopened', entity: 'inbound_order', entityId: orderId });
       return { ok: true };
     });
@@ -766,6 +789,8 @@ export class OrdersService {
         sender: rfq ? buyerOf(rfq.message, rfq.header) : null,
         /** The order names no quote. This one has the same items. */
         quoteGuessed: (order.header as { quoteGuessed?: boolean } | null)?.quoteGuessed === true,
+        /** It was changed after a file of it was saved, and the file may be in the ERP already. */
+        fileOutdated: written?.status === 'EXPORTED' && !order.exported_at,
         senderDoubted: rfq?.message.sender_check === 'fail',
         lines: order.lines.map((l) => {
           const read = lines.find((x) => x.row.id === l.id);

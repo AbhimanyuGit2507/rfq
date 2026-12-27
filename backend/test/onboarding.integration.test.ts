@@ -64,14 +64,25 @@ describe('reminders', () => {
     expect(sent()).toBe(2);
   });
 
+  it('leave days between the two, also when the first one came late', async () => {
+    await inTenant((tx) => tx.$executeRaw`UPDATE tenant_settings SET onboarding = '{}'`);
+    await run(day(9));
+    expect(sent()).toBe(3);
+    await run(new Date(day(9).getTime() + 3_600_000));
+    await run(day(10));
+    expect(sent()).toBe(3);
+    await run(day(14));
+    expect(sent()).toBe(4);
+  });
+
   it('do not come when they are turned off, and not to a workspace that is older', async () => {
-    await inTenant((tx) => tx.$executeRaw`UPDATE tenant_settings SET onboarding = onboarding - 'remindersSent'`);
+    await inTenant((tx) => tx.$executeRaw`UPDATE tenant_settings SET onboarding = '{}'`);
     await s.api('patch', '/v1/settings/setup', { reminders: false }).expect(200);
     expect((await setup()).reminders).toBe(false);
     await run(day(2));
     await s.api('patch', '/v1/settings/setup', { reminders: true }).expect(200);
     await run(day(60));
-    expect(sent()).toBe(2);
+    expect(sent()).toBe(4);
   });
 });
 
