@@ -99,3 +99,26 @@ ALTER TABLE public.order_differences DROP CONSTRAINT order_differences_kind_chec
 ALTER TABLE public.order_differences ADD CONSTRAINT order_differences_kind_check
   CHECK (kind IN ('QTY_CHANGED','NEW_LINE','MISSING_LINE','PRICE_BELOW_QUOTE','PRICE_ABOVE_QUOTE','SHIP_TO_CHANGED','QUOTE_EXPIRED','DUPLICATE_PO',
     'NEWER_VERSION','QUOTE_NOT_THEIRS','ACCEPTED_ONLINE','FILE_NOT_READ'));
+
+-- Mail for a paused workspace is kept for it, so the address has to be found while it is paused.
+CREATE FUNCTION platform.find_intake(p_address text)
+RETURNS TABLE (tenant_id uuid, mailbox_id uuid, paused boolean)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, platform AS $$
+  SELECT ir.tenant_id, ir.mailbox_id, t.status = 'suspended'
+  FROM platform.intake_routes ir
+  JOIN platform.tenants t ON t.id = ir.tenant_id AND t.status <> 'deleting'
+  WHERE ir.address_norm = lower(trim(p_address)) AND ir.active;
+$$;
+
+-- Whether an address belongs to somebody, in a paused workspace too.
+CREATE FUNCTION platform.email_taken(p_email text)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, platform AS $$
+  SELECT EXISTS (SELECT 1 FROM platform.login_identities WHERE email_norm = lower(trim(p_email)));
+$$;
+ALTER FUNCTION platform.find_intake(text) OWNER TO cd_platform_owner;
+ALTER FUNCTION platform.email_taken(text) OWNER TO cd_platform_owner;
+REVOKE ALL ON FUNCTION platform.find_intake(text), platform.email_taken(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.find_intake(text), platform.email_taken(text) TO cd_app;

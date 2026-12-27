@@ -2,16 +2,17 @@ import type { TenantTx } from '../tenancy/tenancy.service.js';
 import type { PlatformWorkspace } from '../platform/platform.service.js';
 import { setupSteps } from '../admin/setup-steps.js';
 import { describePlan } from '../billing/plan.service.js';
-import { HELD } from '../understanding/final-error.js';
+import { HELD, HELD_BACK } from '../understanding/final-error.js';
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
-const FAILED = { status: 'failed', NOT: { failure_code: { in: [...HELD] } } };
+/** Requests that failed, and that running them again may help. */
+export const FAILED = { status: 'failed', OR: [{ failure_code: null }, { failure_code: { notIn: [...HELD, HELD_BACK] } }] };
 
 export type WorkspaceState = Awaited<ReturnType<typeof workspaceState>>;
 
 /** How a workspace is doing. Counts and dates only: nothing of what it quotes, to whom or for how much. */
 export async function workspaceState(tx: TenantTx, w: PlatformWorkspace) {
-  const [plan, steps, people, joined, active, mail, failed, kept, ai] = [
+  const [plan, steps, people, joined, active, mail, failed, kept, strangers, ai] = [
     await describePlan(tx),
     await setupSteps(tx),
     await tx.user.count({ where: { status: { not: 'disabled' } } }),
@@ -20,6 +21,7 @@ export async function workspaceState(tx: TenantTx, w: PlatformWorkspace) {
     await tx.mailbox.aggregate({ where: { kind: { not: 'upload' } }, _max: { last_message_at: true } }),
     await tx.rfq.count({ where: { ...FAILED, received_at: { gt: daysAgo(7) } } }),
     await tx.rfq.count({ where: { status: 'failed', failure_code: { in: [...HELD] } } }),
+    await tx.rfq.count({ where: { status: 'failed', failure_code: HELD_BACK, received_at: { gt: daysAgo(30) } } }),
     await tx.llmCall.aggregate({ where: { created_at: { gt: daysAgo(30) } }, _sum: { cost_usd: true } }),
   ];
   const { name: planName, ...terms } = plan;
@@ -37,6 +39,7 @@ export async function workspaceState(tx: TenantTx, w: PlatformWorkspace) {
     lastMailAt: mail._max.last_message_at,
     failed,
     kept,
+    strangers,
     aiCost30Days: Number(ai._sum.cost_usd ?? 0),
     setupDone: steps.filter((s) => s.done).length,
     setupTotal: steps.length,

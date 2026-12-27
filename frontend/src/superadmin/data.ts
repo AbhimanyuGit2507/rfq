@@ -28,6 +28,8 @@ export interface Workspace {
   lastMailAt: string | null;
   failed: number;
   kept: number;
+  /** Mail of unknown senders over the hourly limit. */
+  strangers: number;
   aiCost30Days: number;
   setupDone: number;
   setupTotal: number;
@@ -171,15 +173,19 @@ const EVENTS: Record<string, string> = {
   'deletion.cancelled': 'Deletion stopped',
   'pilot_request.changed': 'Pilot request changed',
   'pilot_request.deleted': 'Pilot request deleted',
+  'update.sent': 'Product update sent',
+  'update.stopped': 'Product update stopped',
+  'update.resumed': 'Product update sent on',
+  'update_subscriber.deleted': 'Address deleted from product updates',
 };
 export const eventName = (action: string): string => EVENTS[action] ?? action;
 
 export function eventDetail(e: Event): string {
-  const d = e.detail as { until?: string; started?: number; plan?: string; after?: { plan?: string; monthlyPrice?: number | null; endsAt?: string | null } };
+  const d = e.detail as { subject?: string; until?: string; started?: number; plan?: string; after?: { plan?: string; monthlyPrice?: number | null; endsAt?: string | null } };
   if (e.action === 'plan.paid') return `until ${dayOf(d.until)}`;
   if (e.action === 'retry_failed') return `${d.started} started`;
   if (e.action === 'plan.changed' && d.after) {
     return [planName(d.after.plan ?? ''), d.after.monthlyPrice ? `${formatMoney(d.after.monthlyPrice)} a month` : '', d.after.endsAt ? `until ${dayOf(d.after.endsAt)}` : ''].filter(Boolean).join(', ');
   }
-  return '';
+  return d.subject ?? '';
 }

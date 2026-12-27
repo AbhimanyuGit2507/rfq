@@ -11,7 +11,7 @@ ENV_FILE=infra/production.env
 RUNNING=infra/.version
 [ -f "$ENV_FILE" ] || { echo "There is no $ENV_FILE. Copy infra/production.env.example and fill it in." >&2; exit 1; }
 # Docker replaces $ in a value that has no single quotes, so a password would arrive cut off.
-if grep -nE "^[A-Za-z_]+=[^'].*\\$" "$ENV_FILE" | cut -d= -f1 | grep .; then
+if grep -nE "^[A-Za-z_][A-Za-z0-9_]*=[^'].*\\$" "$ENV_FILE" | cut -d= -f1 | grep .; then
   echo "These lines of $ENV_FILE have a \$ in the value. Put the value in single quotes." >&2
   exit 1
 fi

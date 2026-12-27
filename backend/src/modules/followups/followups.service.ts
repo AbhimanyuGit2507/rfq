@@ -24,6 +24,13 @@ function addBusinessDays(from: Date, businessDays: number): Date {
   return d;
 }
 
+/** What the email says about the prices of the quote. A date that has passed is no promise. */
+export function priceValidity(validUntil: string | null | undefined, today = new Date().toISOString().slice(0, 10)): string {
+  if (!validUntil) return '.';
+  if (validUntil >= today) return `, and its prices are good until ${longDate(validUntil)}.`;
+  return `. Its prices were good until ${longDate(validUntil)}. If you still need these items, reply and we will send you current prices.`;
+}
+
 @Injectable()
 export class FollowupsService {
   constructor(
@@ -161,7 +168,7 @@ export class FollowupsService {
 
       const name = firstName(hdr.contactName);
       const subject = `Follow-up: Quote ${quote.q.quote_number}`;
-      const body = `${name ? `Hi ${name}` : 'Hello'},\n\n${opener}\n\nQuote ${quote.q.quote_number} is ${inMoney(quote.v.total, hdr.currency)} in total${hdr.validUntil ? `, and its prices are good until ${longDate(hdr.validUntil)}` : ''}.\n\nIf you would like to order, or if anything has changed, please reply to this email.`;
+      const body = `${name ? `Hi ${name}` : 'Hello'},\n\n${opener}\n\nQuote ${quote.q.quote_number} is ${inMoney(quote.v.total, hdr.currency)} in total${priceValidity(hdr.validUntil)}\n\nIf you would like to order, or if anything has changed, please reply to this email.`;
 
       const wonRace = await this.tenancy.withTenant(tenantId, async (tx) => {
         const claimed = await tx.followup.updateMany({

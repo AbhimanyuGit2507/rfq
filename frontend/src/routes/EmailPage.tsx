@@ -5,7 +5,7 @@ import { apiFetch, ApiError } from '../api/client';
 import { PageHeader, SectionCard, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { useMail } from '../lib/mail';
-import { AlertEmails, ConnectedAccounts, NameCard, PasswordCard } from './AccountCards';
+import { AlertEmails, ConnectedAccounts, NameCard, PasswordCard, ProductUpdates } from './AccountCards';
 import { TwoStepCard } from './TwoStepCard';
 
 /** Where a person connects their own mailbox, and where Google or Microsoft sends them back to. */
@@ -101,6 +101,7 @@ export function EmailPage() {
         )}
 
         <AlertEmails />
+        <ProductUpdates />
         <TwoStepCard />
         <ConnectedAccounts />
         <PasswordCard />

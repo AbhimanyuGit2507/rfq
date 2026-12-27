@@ -108,6 +108,25 @@ describe('a customer, from the request to the end', () => {
     expect(res.body.error.message).toMatch(/already signs in/);
   });
 
+  it('is refused while the same person or name is with a paused customer, and leaves nothing behind', async () => {
+    await as('post', `/workspaces/${id}/suspend`, { name: 'Harbor Marine' }).expect(200);
+    const count = async () => (await as('get', '/overview').expect(200)).body.workspaces.length;
+    const before = await count();
+    const res = await as('post', '/workspaces', { name: 'New Harbor', adminName: 'D', adminEmail: 'dana@harbor.test', buyerAddress: 'q@harbor.test', plan: 'pilot' }).expect(409);
+    expect(res.body.error.message).toMatch(/already signs in/);
+    expect(await count()).toBe(before);
+    // Two companies may have one name.
+    await as('post', '/workspaces', { name: 'Harbor Marine', adminName: 'Kim', adminEmail: 'kim@harbor2.test', buyerAddress: 'q@harbor2.test', plan: 'pilot' }).expect(201);
+    await as('post', `/workspaces/${id}/resume`).expect(200);
+  });
+
+  it('is refused for a time zone that does not exist', async () => {
+    const body = { name: 'Zone', adminName: 'Z', adminEmail: 'z@zone.test', buyerAddress: 'q@zone.test', plan: 'pilot' };
+    const res = await as('post', '/workspaces', { ...body, timezone: 'Chicago' }).expect(400);
+    expect(res.body.error.message).toMatch(/America\/Chicago/);
+    await as('post', '/workspaces', { ...body, timezone: 'America/Chicago' }).expect(201);
+  });
+
   it('moves to a paid plan', async () => {
     await as('patch', `/workspaces/${id}/plan`, { plan: 'starter', monthlyPrice: 1100, included: 1000, endsAt: day(30), cancelled: false, billingCustomer: 'cus_harbor', readingFactor: 2 }).expect(200);
     const detail = (await as('get', `/workspaces/${id}`).expect(200)).body;

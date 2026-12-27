@@ -7,6 +7,7 @@ import { call } from './data';
 import { CustomersPage } from './CustomersPage';
 import { CustomerPage } from './CustomerPage';
 import { LogPage, PilotRequestsPage, SystemPage } from './OtherPages';
+import { UpdatesPage } from './UpdatesPage';
 
 interface Operator {
   id: string;
@@ -18,6 +19,7 @@ interface Operator {
 const LINKS = [
   ['/super-admin', 'Customers'],
   ['/super-admin/pilot-requests', 'Pilot requests'],
+  ['/super-admin/updates', 'Updates'],
   ['/super-admin/system', 'System'],
   ['/super-admin/log', 'Log'],
 ] as const;
@@ -106,6 +108,7 @@ export function SuperAdmin() {
           <Route index element={<CustomersPage />} />
           <Route path="customers/:id" element={<CustomerPage />} />
           <Route path="pilot-requests" element={<PilotRequestsPage />} />
+          <Route path="updates" element={<UpdatesPage />} />
           <Route path="system" element={<SystemPage />} />
           <Route path="log" element={<LogPage />} />
           <Route path="*" element={<Navigate to="/super-admin" replace />} />

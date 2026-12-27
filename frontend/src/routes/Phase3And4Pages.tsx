@@ -6,7 +6,7 @@ import { apiFetch, ApiError } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { Modal } from '../components/Modal';
 import { EmptyState, Listed, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
-import { formatQty, formatUnitPrice, usualSign } from '../lib/format';
+import { formatMoney, formatQty, formatUnitPrice, usualSign } from '../lib/format';
 import { useList } from '../lib/list';
 
 interface VendorRequest {
@@ -206,6 +206,9 @@ export function SourcingPage() {
                                 {vr.lines.length > 1 && <span className="text-slate-600"> for {vr.lines.find((r) => r.id === l.vendor_request_line_id)?.description ?? 'a line'}</span>}
                               </span>
                             ))}
+                        {Number(vq.freight_amount) > 0 && (
+                          <span className="block text-slate-600">Plus {formatMoney(vq.freight_amount)} freight, which is not in the cost. Cover it with the markup, or add it to the freight of the quote.</span>
+                        )}
                       </span>
                     </span>
                     {canEdit && vq.status !== 'applied' && vq.lines.length > 0 && (

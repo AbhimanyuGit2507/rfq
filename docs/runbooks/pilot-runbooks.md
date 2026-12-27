@@ -3,8 +3,9 @@
 ## 1. Requests That Are Stuck or Failed
 - Every ten minutes the worker looks for requests and mail that no job is left for, and queues them again. After three tries in a day
   a request is shown as failed.
-- System in the super admin panel shows the queues and the reasons. "Read them again" on a customer's page runs failed requests again and
-  looks for lost ones at once.
+- System in the super admin panel shows how many requests wait and how many failed. The page of a customer lists its failed requests with
+  the step each failed at. "Read them again" there runs them again and looks for lost mail at once, also for mail whose first step failed.
+- Mail of a paused customer is kept and read when the pause ends.
 - A rep can run one again on its page. What the AI had already read is reused, so a retry of a long document is not paid twice.
 - One request in detail: `stage_runs` and `llm_calls` for its `rfq_id`, then `POST /v1/admin/rfqs/:id/replay { "fromStage": "..." }`.
 
@@ -34,9 +35,9 @@
 - With `NODE_ENV=production` the backend does not start while a role still accepts a public password.
 
 ## 7. Someone Cannot Sign In
-- An admin opens Settings, People, New password link, and passes the link on. It works once, for 3 days, and replaces older links.
+- An admin opens Team, New password link, and passes the link on. It works once, for 3 days, and replaces older links.
 - Setting a password ends that person's open sessions.
-- When the only admin is locked out there is no ready-made command: call `AuthService.issuePasswordLink` from a one-off script with the production settings.
+- When the only admin is locked out: super admin panel, the customer's page, People, "Send a sign-in link". It goes to that person by email.
 
 ## 8. Export and Deletion of a Workspace
 - Admins do both in Settings. The hourly `maintenance` queue removes old exports and carries out deletions.

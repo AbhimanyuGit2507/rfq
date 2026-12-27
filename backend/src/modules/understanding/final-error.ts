@@ -6,6 +6,9 @@ export class FinalError extends UnrecoverableError {}
 /** Requests that are kept, and read by themselves later. */
 export const HELD = ['plan.ended', 'limit.reached'] as const;
 
+/** Mail a stranger sent too much of. A person decides whether to read it, one by one. */
+export const HELD_BACK = 'sender.limit';
+
 /** The day's limit for the AI is used up. The request is kept, and read when there is room again. */
 export class LimitReachedError extends FinalError {
   constructor() {

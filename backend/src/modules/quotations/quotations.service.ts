@@ -96,6 +96,9 @@ function assertStillThere(changes: readonly BuyerChange[], lines: readonly Quote
   return at;
 }
 
+/** What a customer pays by when nothing else is agreed. */
+const USUAL_TERMS = 'Net 30';
+
 const isoDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10);
 
 /** The header with a date the buyer can still answer by: the one it has, or a full period from today. */
@@ -310,7 +313,7 @@ export class QuotationsService {
             shipTo: headerJson.shipTo?.raw ?? null,
             requestedDate: headerJson.requestedDate ?? null,
             buyerReference: headerJson.buyerReference ?? null,
-            terms: pre.customer?.terms ?? 'Net 30',
+            terms: pre.customer?.terms ?? USUAL_TERMS,
             validUntil,
             currency: pre.settings?.currency ?? 'USD',
             notes: headerJson.notes ?? null,
@@ -772,7 +775,8 @@ export class QuotationsService {
         if (cust) {
           hdr.customerName = cust.name;
           hdr.customerErpId = cust.erp_customer_id;
-          hdr.terms = cust.terms ?? hdr.terms;
+          // The terms of the customer before are not theirs.
+          hdr.terms = cust.terms ?? USUAL_TERMS;
         }
       }
       if (params.patch.shipTo !== undefined) hdr.shipTo = params.patch.shipTo;

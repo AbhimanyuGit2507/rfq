@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
+import { UPDATES_WORDING } from '@cd/contracts';
 import { apiFetch, ApiError } from '../api/client';
+import { useUpdatesOpen } from './UpdatesForm';
 
 const ERPS = ['QuickBooks Desktop', 'QuickBooks Online', 'Odoo', 'Another ERP', 'None'];
 
 export function PilotForm() {
   const [state, setState] = useState<'open' | 'closed' | 'sending' | 'sent'>('open');
   const [problem, setProblem] = useState<string | null>(null);
+  const updatesOpen = useUpdatesOpen();
 
   useEffect(() => {
     apiFetch<{ open: boolean }>('/v1/pilot-requests')
@@ -65,6 +68,12 @@ export function PilotForm() {
           </label>
           <textarea id="pilot-note" name="note" rows={4} maxLength={2000} className="field text-base!" />
         </div>
+        {updatesOpen && (
+          <label className="flex items-start gap-2.5 sm:col-span-2">
+            <input type="checkbox" name="updates" value="yes" className="mt-1 h-4 w-4 shrink-0" />
+            <span className="text-sm">{UPDATES_WORDING}</span>
+          </label>
+        )}
         {/* People do not see this one. Programs that fill in every box do. */}
         <div className="hidden" aria-hidden="true">
           <label>
@@ -82,7 +91,7 @@ export function PilotForm() {
           {state === 'sending' ? 'Sending…' : 'Send request'}
         </button>
         <p className="text-sm text-slate-600">
-          We use this only to answer you.{' '}
+          We use your details to answer you{updatesOpen && ', and for updates only if you tick the box'}.{' '}
           <a href="/privacy" className="link underline">
             Privacy
           </a>

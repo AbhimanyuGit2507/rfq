@@ -96,11 +96,23 @@ export class PlatformService implements OnModuleInit, OnApplicationShutdown {
     return rows[0] ?? null;
   }
 
-  async resolveIntake(address: string): Promise<{ tenant_id: string; mailbox_id: string } | null> {
-    const rows = await this.prisma.$queryRaw<Array<{ tenant_id: string; mailbox_id: string }>>`
-      SELECT tenant_id, mailbox_id FROM platform.resolve_intake(${address})
+  async resolveIntake(address: string): Promise<{ tenant_id: string; mailbox_id: string; paused: boolean } | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ tenant_id: string; mailbox_id: string; paused: boolean }>>`
+      SELECT tenant_id, mailbox_id, paused FROM platform.find_intake(${address})
     `;
     return rows[0] ?? null;
+  }
+
+  /** Whether somebody signs in with this address, in a paused workspace too. */
+  async emailTaken(email: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ taken: boolean }>>`SELECT platform.email_taken(${email}) AS taken`;
+    return rows[0]!.taken;
+  }
+
+  /** Short names in use, of paused and closing workspaces too. */
+  async slugTaken(slug: string): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<Array<{ taken: boolean }>>`SELECT EXISTS (SELECT 1 FROM platform.tenants WHERE slug = ${slug}) AS taken`;
+    return rows[0]!.taken;
   }
 
   async resolveExternal(provider: string, key: string): Promise<string | null> {

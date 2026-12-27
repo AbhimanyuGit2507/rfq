@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
 import { SenderWarning } from '../components/SenderWarning';
 import { HexMark } from '../components/HexMark';
+import { ConfirmDialog } from '../components/Modal';
 import { PageHeader, StatusBadge, Unopened, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { type ErpWriteResult, finishErpWrite } from '../lib/erp';
 import { formatMoney, formatQty, formatUnitPrice } from '../lib/format';
+import { ChangeDetailsDialog, ChangeLineDialog } from './order-dialogs';
 import { CatalogDialog, EmailTextDialog } from './workbench/dialogs';
 import type { Suggestion } from './workbench/types';
 
@@ -19,10 +21,10 @@ interface Difference {
   resolved_at: string | null;
   resolution: string | null;
   order_line_id: string | null;
-  data?: { needsChoice?: boolean; alternatives?: Suggestion[]; quoteLines?: Array<{ quoteLineId: string; text: string }>; version?: number; quoteId?: string } | null;
+  data?: { needsChoice?: boolean; alternatives?: Suggestion[]; quoteLines?: Array<{ quoteLineId: string; text: string }>; version?: number; quoteId?: string; orderQty?: string | null } | null;
 }
 
-interface OrderLine {
+export interface OrderLine {
   id: string;
   line_no: number;
   raw_text: string;
@@ -40,6 +42,7 @@ interface OrderLine {
 
 interface Order {
   id: string;
+  rfq_id: string;
   buyer_po_number: string | null;
   header: { source?: string; acceptedBy?: string | null };
   status: string;
@@ -47,6 +50,8 @@ interface Order {
   customer: { name: string } | null;
   linkedQuote: { id: string; quote_number: string; rfq_id: string | null } | null;
   quote_version: number | null;
+  /** The order names no quote. This one has the same items. */
+  quoteGuessed: boolean;
   sender: { name: string | null; address: string } | null;
   senderDoubted: boolean;
   lines: OrderLine[];
@@ -70,10 +75,11 @@ const RESOLVED: Record<string, string> = {
   second_order: 'A second order',
   ignore_quote: 'Quote number ignored',
   keep_version: 'They ordered from this version',
+  checked: 'File checked',
 };
 
 /** The answers that make sense for each kind of difference. */
-function answersFor(d: Difference): Array<{ resolution: string; label: string }> {
+export function answersFor(d: Pick<Difference, 'kind' | 'data'>): Array<{ resolution: string; label: string }> {
   if (d.data?.needsChoice) return [{ resolution: 'remove_line', label: 'Remove line' }];
   if (d.kind === 'NEW_LINE') {
     return [
@@ -87,7 +93,14 @@ function answersFor(d: Difference): Array<{ resolution: string; label: string }>
       { resolution: 'accept_po', label: 'Accept their price' },
     ];
   }
-  if (d.kind === 'QTY_CHANGED') return [{ resolution: 'accept_po', label: 'Use the ordered quantity' }];
+  if (d.kind === 'QTY_CHANGED') {
+    return [
+      // What cannot be read cannot be used.
+      ...(d.data?.orderQty === null ? [] : [{ resolution: 'accept_po', label: 'Use the ordered quantity' }]),
+      { resolution: 'keep_quote', label: 'Use the quoted quantity' },
+    ];
+  }
+  if (d.kind === 'FILE_NOT_READ') return [{ resolution: 'checked', label: 'I checked the file' }];
   if (d.kind === 'SHIP_TO_CHANGED') {
     return [
       { resolution: 'accept_po', label: 'Ship to the new address' },
@@ -107,29 +120,33 @@ export function OrderReviewPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
   const canEdit = useAuth().can('quote:edit');
+  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [letter, setLetter] = useState<{ to: string | null; subject: string; body: string } | null>(null);
   const [searching, setSearching] = useState<Difference | null>(null);
+  const [changing, setChanging] = useState<OrderLine | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [asking, setAsking] = useState<'cancel' | 'quote' | null>(null);
+  const [otherQuote, setOtherQuote] = useState(false);
 
   const { data, error: loadError, refetch } = useQuery({ queryKey: ['order', id], queryFn: () => apiFetch<Order>(`/v1/orders/${id}`) });
-  const unlinked = Boolean(data && !data.linkedQuote && data.status !== 'written');
+  const live = data?.status === 'pending_review' || data?.status === 'approved';
+  const unlinked = Boolean(live && !data?.linkedQuote);
+  const choosing = unlinked || Boolean(live && (data?.quoteGuessed || otherQuote));
   const { data: quotes } = useQuery({
     queryKey: ['order', id, 'quotes'],
     queryFn: () => apiFetch<{ items: Array<{ id: string; quoteNumber: string; customerName: string | null }> }>(`/v1/orders/${id}/quotes`),
-    enabled: unlinked,
+    enabled: choosing,
   });
 
   if (!data) return <Unopened what="the order" error={loadError} onRetry={() => void refetch()} back={{ to: '/orders', label: 'Back to orders' }} />;
 
-  const post = async (path: string, body?: object) => {
+  const run = async <T,>(work: () => Promise<T>): Promise<T | null> => {
     setBusy(true);
     setError(null);
     try {
-      return await apiFetch<ErpWriteResult>(`/v1/orders/${id}/${path}`, {
-        method: 'POST',
-        ...(body ? { body: JSON.stringify(body) } : {}),
-      });
+      return await work();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not reach the server. Nothing was changed.');
       return null;
@@ -138,6 +155,19 @@ export function OrderReviewPage() {
       void qc.invalidateQueries({ queryKey: ['order', id] });
       void qc.invalidateQueries({ queryKey: ['orders'] });
     }
+  };
+  const post = (path: string, body?: object) =>
+    run(() => apiFetch<ErpWriteResult>(`/v1/orders/${id}/${path}`, { method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) }));
+  const linkTo = (quotationId: string) =>
+    void post('link', { quotationId }).then((r) => {
+      if (r) setOtherQuote(false);
+    });
+  const askForQuote = async () => {
+    const ok = await run(() => apiFetch(`/v1/rfqs/${data!.rfq_id}/quote-instead`, { method: 'POST' }));
+    setAsking(null);
+    if (!ok) return;
+    qc.removeQueries({ queryKey: ['rfq', data!.rfq_id] });
+    navigate(`/rfq/${data!.rfq_id}`);
   };
 
   const confirmToBuyer = async () => {
@@ -149,6 +179,8 @@ export function OrderReviewPage() {
     }
   };
 
+  const accepted = data.header.source === 'buyer_acceptance';
+  const canChange = canEdit && live;
   const currency = data.currency ?? undefined;
   const open = data.differences.filter((d) => !d.resolved_at);
   const mustSettle = open.filter((d) => d.severity === 'critical').length;
@@ -158,7 +190,7 @@ export function OrderReviewPage() {
     <div className="min-h-full pb-10">
       <PageHeader
         title={
-          data.header.source === 'buyer_acceptance'
+          accepted
             ? `Accepted online${data.header.acceptedBy ? ` by ${data.header.acceptedBy}` : ''}${data.buyer_po_number ? `, PO ${data.buyer_po_number}` : ''}`
             : `Purchase order ${data.buyer_po_number ?? 'without a number'}`
         }
@@ -207,6 +239,11 @@ export function OrderReviewPage() {
                 Already in our ERP
               </button>
             )}
+            {canEdit && data.status === 'cancelled' && (
+              <button type="button" disabled={busy} className="btn" onClick={() => void post('reopen').then((r) => r && notify('success', 'The order is open again'))}>
+                Reopen the order
+              </button>
+            )}
           </>
         }
       />
@@ -223,21 +260,35 @@ export function OrderReviewPage() {
           </p>
         )}
 
-        {unlinked && canEdit && (
-          <section className="rounded-xl bg-amber-200 p-4">
-            <h2 className="font-semibold">Which quote does this order answer?</h2>
-            <p className="mb-2 text-sm">Without a quote there are no agreed prices to check it against.</p>
+        {data.status === 'cancelled' && <p className="rounded-xl bg-slate-100 px-4 py-3 text-sm">This order is cancelled. Nothing is sent to your ERP.</p>}
+
+        {choosing && canEdit && (
+          <section className={`rounded-xl p-4 ${unlinked || data.quoteGuessed ? 'bg-amber-200' : 'border border-slate-200 bg-white'}`}>
+            {data.quoteGuessed && data.linkedQuote ? (
+              <>
+                <h2 className="font-semibold">Is this the order for quote {data.linkedQuote.quote_number}?</h2>
+                <p className="mb-2 text-sm">The order names no quote. This quote has the same items, so it is compared with it.</p>
+                <button type="button" disabled={busy} className="btn btn-primary mb-3" onClick={() => linkTo(data.linkedQuote!.id)}>
+                  Yes, it is
+                </button>
+              </>
+            ) : (
+              <>
+                <h2 className="font-semibold">Which quote does this order answer?</h2>
+                <p className="mb-2 text-sm">{unlinked ? 'Without a quote there are no agreed prices to check it against.' : 'The order is compared again with the quote you choose.'}</p>
+              </>
+            )}
             <select
               aria-label="Quote this order answers"
               className="field max-w-md"
               value=""
               disabled={busy}
-              onChange={(e) => void post('link', { quotationId: e.target.value })}
+              onChange={(e) => linkTo(e.target.value)}
             >
               <option value="" disabled>
-                {data.customer ? `Choose a quote to ${data.customer.name}` : 'Choose a quote'}
+                {data.quoteGuessed ? 'No, choose another quote' : data.customer ? `Choose a quote to ${data.customer.name}` : 'Choose a quote'}
               </option>
-              {quotes?.items.map((q) => (
+              {quotes?.items.filter((q) => q.id !== data.linkedQuote?.id).map((q) => (
                 <option key={q.id} value={q.id}>
                   {q.quoteNumber}, {q.customerName ?? 'no customer'}
                 </option>
@@ -307,7 +358,7 @@ export function OrderReviewPage() {
                         ))}
                       </ul>
                     )}
-                    {canEdit && data.status === 'pending_review' && (
+                    {canChange && (
                       <div className={d.data?.needsChoice ? '-ml-3 mt-1 flex flex-wrap' : 'flex flex-wrap'}>
                         {d.data?.needsChoice && (
                           <button type="button" className="btn btn-quiet" onClick={() => setSearching(d)}>
@@ -344,10 +395,24 @@ export function OrderReviewPage() {
           </p>
         )}
 
+        {data.problems.length > 0 && (
+          <section className="rounded-xl bg-amber-200 px-4 py-3 text-sm">
+            <h2 className="font-semibold">Not in the total yet</h2>
+            <ul>{data.problems.map((p) => <li key={p}>{p.replace(/\.$/, '')}.</li>)}</ul>
+          </section>
+        )}
+
         <section aria-labelledby="order-lines">
-          <h2 id="order-lines" className="mb-2 text-lg font-semibold">
-            What they ordered
-          </h2>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 id="order-lines" className="text-lg font-semibold">
+              What they ordered
+            </h2>
+            {canChange && (
+              <button type="button" className="btn btn-quiet" onClick={() => setEditing(true)}>
+                {accepted ? 'Change the PO number' : 'Change PO number or address'}
+              </button>
+            )}
+          </div>
           <dl className="mb-3 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-3">
             <div>
               <dt className="text-slate-600">PO number</dt>
@@ -372,6 +437,7 @@ export function OrderReviewPage() {
                   <th className="px-4 py-2 text-right font-medium">Their price</th>
                   <th className="px-4 py-2 text-right font-medium">Our price</th>
                   <th className="px-4 py-2 text-right font-medium">Amount</th>
+                  {canChange && !accepted && <th className="py-2 pr-2"><span className="sr-only">Change</span></th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -389,6 +455,13 @@ export function OrderReviewPage() {
                     <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">{l.unit_price ? formatUnitPrice(l.unit_price, currency) : 'None given'}</td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">{l.price ? `${formatUnitPrice(l.price, currency)} / ${l.priceUom}` : ''}</td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">{l.amount ? formatMoney(l.amount, currency) : 'Not in the total'}</td>
+                    {canChange && !accepted && (
+                      <td className="py-1.5 pr-2 text-right">
+                        <button type="button" className="btn btn-quiet" aria-label={`Change line ${l.line_no}`} onClick={() => setChanging(l)}>
+                          Change
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -418,13 +491,84 @@ export function OrderReviewPage() {
             <ul className="space-y-1 text-sm">
               {done.map((d) => (
                 <li key={d.id} className="text-slate-600">
-                  {d.message}. <span className="font-medium text-slate-900">{RESOLVED[d.resolution ?? ''] ?? d.resolution}</span>
+                  {d.message.replace(/\.$/, '')}. <span className="font-medium text-slate-900">{RESOLVED[d.resolution ?? ''] ?? d.resolution}</span>
+                  {canChange && d.resolution !== 'choose_item' && (
+                    <button type="button" disabled={busy} className="link ml-2" aria-label={`Change the answer to: ${d.message}`} onClick={() => void post('reconsider', { diffId: d.id })}>
+                      Change
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
           </section>
         )}
+
+        {canChange && (
+          <div className="flex flex-wrap gap-x-2 border-t border-slate-200 pt-4">
+            {data.linkedQuote && !choosing && !accepted && (
+              <button type="button" className="btn btn-quiet" onClick={() => setOtherQuote(true)}>
+                It answers another quote
+              </button>
+            )}
+            {!accepted && data.status === 'pending_review' && (
+              <button type="button" className="btn btn-quiet" onClick={() => setAsking('quote')}>
+                This is a request for a quote
+              </button>
+            )}
+            <button type="button" className="btn btn-quiet" onClick={() => setAsking('cancel')}>
+              Cancel this order
+            </button>
+          </div>
+        )}
       </div>
+
+      {changing && (
+        <ChangeLineDialog
+          line={changing}
+          busy={busy}
+          problem={error}
+          onClose={() => setChanging(null)}
+          onSave={async (change) => {
+            const ok = await run(() => apiFetch(`/v1/orders/${id}/lines/${changing.id}`, { method: 'PATCH', body: JSON.stringify(change) }));
+            if (ok) setChanging(null);
+          }}
+        />
+      )}
+      {editing && (
+        <ChangeDetailsDialog
+          poNumber={data.buyer_po_number}
+          shipTo={accepted ? undefined : data.shipTo}
+          busy={busy}
+          problem={error}
+          onClose={() => setEditing(false)}
+          onSave={async (change) => {
+            const ok = await run(() => apiFetch(`/v1/orders/${id}`, { method: 'PATCH', body: JSON.stringify(change) }));
+            if (ok) setEditing(false);
+          }}
+        />
+      )}
+      {asking === 'cancel' && (
+        <ConfirmDialog
+          title="Cancel this order?"
+          text="For an order that the buyer withdrew or sent twice. It is not carried out, and the buyer is not told. You can reopen it later."
+          action="Cancel the order"
+          onClose={() => setAsking(null)}
+          onConfirm={async () => {
+            const ok = await post('cancel');
+            setAsking(null);
+            if (ok) notify('success', 'Order cancelled');
+          }}
+        />
+      )}
+      {asking === 'quote' && (
+        <ConfirmDialog
+          title="Is this a request for a quote?"
+          text="The email is read again as a request, and a quote is drafted. This order goes away."
+          action="Draft a quote"
+          onClose={() => setAsking(null)}
+          onConfirm={askForQuote}
+        />
+      )}
 
       {letter && (
         <EmailTextDialog

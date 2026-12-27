@@ -44,6 +44,9 @@ const SourcingPage = page(phase3, 'SourcingPage');
 const ApprovalsPage = page(() => import('./routes/ApprovalsPage'), 'ApprovalsPage');
 const SetPasswordPage = page(() => import('./routes/SetPasswordPage'), 'SetPasswordPage');
 const SignInCallbackPage = page(() => import('./routes/SignInCallbackPage'), 'SignInCallbackPage');
+const updates = () => import('./routes/UpdatesPages');
+const ConfirmUpdatesPage = page(updates, 'ConfirmUpdatesPage');
+const LeaveUpdatesPage = page(updates, 'LeaveUpdatesPage');
 const QuotePreviewPage = page(() => import('./routes/QuotePreviewPage'), 'QuotePreviewPage');
 
 const answered = (err: unknown) => err instanceof ApiError && err.status < 500;
@@ -153,6 +156,8 @@ export function App() {
           <Suspense fallback={null}>
             <Routes>
               <Route path="/super-admin/*" element={<SuperAdmin />} />
+              <Route path="/updates/confirm" element={<ConfirmUpdatesPage />} />
+              <Route path="/updates/leave" element={<LeaveUpdatesPage />} />
               <Route path="*" element={<CustomerApp />} />
             </Routes>
           </Suspense>

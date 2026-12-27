@@ -78,6 +78,8 @@ export interface RfqDetail {
   buyer: { name: string | null; address: string | null };
   customerName: string | null;
   failureReason: string | null;
+  /** The purchase order this email became. */
+  orderId?: string | null;
   /** The earlier quote this email answers. */
   about: { quotationId: string; quoteNumber: string; rfqId: string | null } | null;
   rfq: {

@@ -1,7 +1,7 @@
 import { Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
 import { getConfig } from '../../common/config.js';
 import { logJson } from '../../common/logger.js';
-import { IntakeService } from '../intake/intake.service.js';
+import { IntakeService, type RecoverOptions } from '../intake/intake.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RequeueService } from './requeue.service.js';
 
@@ -39,7 +39,7 @@ export class RecoveryService implements OnApplicationBootstrap, OnApplicationShu
     }
   }
 
-  async recover(tenantId: string, now = Date.now()): Promise<number> {
-    return (await this.intake.resumeLostMail(tenantId, now)) + (await this.requeue.resumeStuck(tenantId, now));
+  async recover(tenantId: string, opts: RecoverOptions = {}): Promise<number> {
+    return (await this.intake.resumeLostMail(tenantId, opts)) + (await this.requeue.resumeStuck(tenantId, opts.now));
   }
 }

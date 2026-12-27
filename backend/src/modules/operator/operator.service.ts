@@ -15,13 +15,12 @@ import { PlatformService, type PlatformWorkspace } from '../platform/platform.se
 import { RedisService } from '../redis/redis.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
-import { HELD } from '../understanding/final-error.js';
 import { RecoveryService } from '../admin/recovery.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { type NewWorkspace, provisionWorkspace } from '../workspace/provision.js';
 import type { Operator } from './operator-auth.service.js';
-import { ATTENTION_ORDER, attentionFor, workspaceDetail, workspaceState, type WorkspaceState } from './workspace-state.js';
+import { ATTENTION_ORDER, attentionFor, FAILED, workspaceDetail, workspaceState, type WorkspaceState } from './workspace-state.js';
 
 /** Workspaces looked at side by side, so the page does not use up the connections customers need. */
 const AT_ONCE = 4;
@@ -175,7 +174,11 @@ export class OperatorService {
 
   async resume(by: Operator, id: string): Promise<void> {
     await this.find(id);
-    if (await this.platform.setTenantSuspended(id, false)) await this.log(by, 'workspace.resumed', id);
+    if (!(await this.platform.setTenantSuspended(id, false))) return;
+    await this.log(by, 'workspace.resumed', id);
+    // What came in meanwhile was kept and is read now.
+    const paused = (await this.platform.listOperatorEvents(id, 200)).find((e) => e.action === 'workspace.suspended');
+    await this.recovery.recover(id, { since: paused ? new Date(paused.at) : new Date(Date.now() - 90 * 86_400_000) });
   }
 
   async setNote(by: Operator, id: string, note: string): Promise<void> {
@@ -201,9 +204,9 @@ export class OperatorService {
   async retryFailed(by: Operator, id: string): Promise<{ started: number }> {
     await this.find(id);
     const failed = await this.tenancy.withTenant(id, (tx) =>
-      tx.rfq.findMany({ where: { status: 'failed', NOT: { failure_code: { in: [...HELD] } } }, select: { id: true }, take: 200 }),
+      tx.rfq.findMany({ where: FAILED, select: { id: true }, take: 200 }),
     );
-    let started = await this.recovery.recover(id);
+    let started = await this.recovery.recover(id, { failed: true });
     for (const f of failed) {
       try {
         await this.requeue.retry({ tenantId: id, userId: null }, f.id);
