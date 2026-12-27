@@ -6,6 +6,7 @@ import { unitCode } from '@cd/contracts';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
+import { removeExample, SAMPLE } from '../workspace/example.js';
 import { sha256Hex } from '../../common/crypto.js';
 import { AtMost, letOthersRun } from '../../common/turns.js';
 import { plainNumber } from '../lists/list-reading.js';
@@ -326,6 +327,7 @@ export class CatalogService {
         `;
       }
 
+      if (validRows.some((v) => !v.erpItemId.startsWith(SAMPLE))) await removeExample(tx);
       if (imp.mode === 'full' && validRows.length > 0) {
         await tx.$executeRaw`
           UPDATE public.catalog_items SET is_active = false, updated_at = now()

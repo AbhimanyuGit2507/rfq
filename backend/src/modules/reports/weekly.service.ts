@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { MONEY_KINDS, MONEY_WORDS, type MoneyKind } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
+import { localTime } from '../../common/local-time.js';
 import { planEnded } from '../billing/plan.service.js';
 import { systemMail } from '../mail/system-mail.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
@@ -9,15 +10,6 @@ import { type Results, ResultsService } from './results.service.js';
 
 const FROM_HOUR = 8;
 const WEEK_MS = 7 * 86_400_000;
-
-/** The date, weekday and hour on the wall where the workspace is. */
-function localTime(now: Date, timeZone: string) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', hourCycle: 'h23',
-  }).formatToParts(now);
-  const of = (type: string) => parts.find((p) => p.type === type)!.value;
-  return { date: `${of('year')}-${of('month')}-${of('day')}`, monday: of('weekday').startsWith('Mon'), hour: Number(of('hour')) };
-}
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const inMoney = (currency: string) => (v: string) => Number(v).toLocaleString('en-US', { style: 'currency', currency });

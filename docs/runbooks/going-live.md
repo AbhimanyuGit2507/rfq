@@ -122,6 +122,35 @@ The automatic checks then build the images, start them the way this page says, l
 
 Another provider can post the raw message to `/v1/webhooks/inbound-mail` instead, signed with the same secret.
 
+### Mail going out
+
+Counterdesk itself sends invitations, new passwords, alerts, setup reminders and product updates. Quotes go out from the rep's own
+mailbox and are not affected. Any mail account works through `SMTP_URL`. With Amazon SES Counterdesk also learns which addresses do
+not exist and who marked a mail as spam, and stops sending them alerts, reminders and updates. To set up SES, all in one region:
+
+1. **Domain.** Add your domain as an identity with Easy DKIM and put the three CNAME records in your DNS. Set a custom MAIL FROM domain
+   too, such as `bounce.your-domain`, and add a DMARC record (`v=DMARC1; p=none; rua=mailto:...`) if there is none.
+2. **Production access.** A new account is in the sandbox and may only write to addresses you verified. Ask Amazon for production
+   access in the SES console. Describe both kinds of mail: account mail, and updates that people confirm from their own mailbox.
+3. **Topic.** In SNS, make a standard topic, for example `counterdesk-mail`, and put its ARN in `SES_SNS_TOPIC_ARN`.
+4. **Configuration set.** Make one, and add an event destination that sends **Bounce**, **Complaint** and **Delivery** events to the topic.
+   Do not choose Open or Click: they put tracking into the mails, and the privacy page says that there is none. Put its name in
+   `SES_CONFIGURATION_SET`.
+5. **Sending.** Make an IAM user, or a role for the server, that may only do `ses:SendEmail` and `ses:SendRawEmail`, and set `SES_REGION`, the two keys (not for a
+   role) and `MAIL_FROM`. Restart.
+6. **Events.** Now add an HTTPS subscription to the topic with the address `https://<SITE_ADDRESS>/v1/webhooks/ses`. Counterdesk confirms it
+   by itself: within a minute the subscription has to say "Confirmed". Messages of another topic or without Amazon's signature are refused.
+7. **Try it.** Invite a user with the address `bounce@simulator.amazonses.com`. The Team page has to say that the mail came back. Then invite
+   a real address of yours and look at the mail's headers: SPF, DKIM and DMARC have to say "pass".
+
+This has been tested against a server that behaves like SES and SNS, not against Amazon itself yet. Steps 6 and 7 are that test.
+
+**Product updates.** People ask for them in the footer of the site, on the pilot form (the box is empty until they tick it) or under
+**Email** in their account, and get them only after they confirm from their own mailbox. Write and send them under **Updates** in the super admin
+panel. That page says what is missing: the law in the US asks for a postal address in each, so nothing goes out without `COMPANY_NAME` and
+`COMPANY_ADDRESS`. Each has a link and a button to stop, which work at once. Use a subdomain of its own for `UPDATES_FROM`, verified in SES
+as well, so that complaints about updates do not harm invitations and new passwords. Keep complaints below 0.1 percent.
+
 ## 4. The super admin panel
 
 It is at `/super-admin` and has its own sign-in. Customers' accounts do not open it, and its accounts do not open a customer's
@@ -165,9 +194,13 @@ sh scripts/server.sh exec api \
   --admin-email lee@boltbarn.example --buyer-address quotes@boltbarn.example --timezone America/Chicago --plan pilot
 ```
 
-It prints the intake address. The admin gets an invitation by email, or the command prints the link when `SMTP_URL` is empty.
+It prints the intake address. The admin gets an invitation by email, or the command prints the link when no mail
+account is set.
 The invitation works for seven days. From there the app leads them through **Setup**: company details, items, an old email to
-try, customers and their reps, approval rules, the team, buyer mail, first quote.
+try, customers and their reps, approval rules, the team, buyer mail, first quote. Before they have a file at hand, they can open a made-up
+example with one click. It goes away when their own items come in. Steps they do not need can be skipped. If a step is still open on
+the second and on the seventh day, the admins get an email about it, on a working day, and no more than these two. They can turn it off on the
+Setup page.
 
 **Buyer mail.** The customer keeps their mailbox and has a copy sent to the intake address. Setup has text to pass on to whoever
 looks after their email:
@@ -183,7 +216,7 @@ Mail to an intake address that no customer has is kept for 30 days. The panel li
 people who can open the panel get an email, at most once a day.
 
 **Alerts.** Assignments, approvals and buyer answers that nobody has seen after ten minutes are emailed, at most once an hour for
-each person. That needs `SMTP_URL`.
+each person. That needs a mail account, see "Mail going out" in section 3.
 
 ## 6. The public site
 
@@ -198,7 +231,7 @@ The same web container serves the home page, `/pricing`, `/security` and `/priva
   the privacy and the security page. There are no terms of service, no data processing agreement and no support promise yet. A business will ask for them
   before it signs.
 - `frontend/src/site/SecurityPage.tsx` describes what the code does. Change the page when the code changes. It says that a link for a new
-  password only goes to the person's own email, which is true once `SMTP_URL` is set.
+  password only goes to the person's own email, which is true once a mail account is set.
 - The photos and where they come from: `docs/photo-credits.md`.
 
 ## 7. Backups
@@ -237,7 +270,7 @@ again. Sign-ins and reminders to buyers are kept in the database and go on.
   - requests have waited for more than half an hour, or ten have failed within an hour,
   - a customer, or all of them together, have used up the AI limit of the day.
 
-  Each comes at most once a day. That needs `SMTP_URL`, and an API that runs, so it does not replace the uptime check.
+  Each comes at most once a day. That needs a mail account, and an API that runs, so it does not replace the uptime check.
 - Once a day these are deleted: sign-ins that ended 30 days ago, the AI's answers after 90 days, records of AI calls after 13 months,
   and mail to unknown addresses after 30 days. Customers' own mail, requests and quotes stay until they delete their workspace.
 - **System** in the super admin panel shows the database, queues, storage, document reader and AI of all customers.

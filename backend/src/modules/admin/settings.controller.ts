@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
-import { FreightSchema, NonNegativeDecimalSchema, hasPermission } from '@cd/contracts';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import { FreightSchema, NonNegativeDecimalSchema, OPTIONAL_STEPS, hasPermission } from '@cd/contracts';
 import { z } from 'zod';
 import { getRegionPack } from '@cd/vertical-packs';
 import { AppError } from '../../common/errors.js';
@@ -11,6 +11,8 @@ import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { setupSteps } from './setup-steps.js';
+import { ExampleService } from '../workspace/example.service.js';
+import { onboardingOf, saveOnboarding } from '../workspace/example.js';
 import { newIntakeAddress } from '../workspace/provision.js';
 
 const text = z.string().trim().max(2000).nullable().optional();
@@ -45,6 +47,11 @@ const PatchSettingsSchema = z.object({
   weeklyEmail: z.boolean().optional(),
   requireTwoStep: z.boolean().optional(),
   featureFlags: z.record(z.string(), z.boolean()).optional(),
+});
+
+const SetupSchema = z.object({
+  skip: z.object({ id: z.enum(OPTIONAL_STEPS), skipped: z.boolean() }).optional(),
+  reminders: z.boolean().optional(),
 });
 
 const share = (label: string) =>
@@ -86,6 +93,7 @@ export class SettingsController {
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
     private readonly audit: AuditService,
+    private readonly example: ExampleService,
   ) {}
 
   @Get('settings')
@@ -98,7 +106,39 @@ export class SettingsController {
   @Get('settings/setup')
   @RequirePermission('admin:users')
   async setupStatus(@CurrentSession() session: AuthenticatedSession) {
-    return { steps: await this.tenancy.withTenant(session.tenantId, setupSteps) };
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const { example, remindersOff } = await onboardingOf(tx);
+      return { steps: await setupSteps(tx), example: example ? 'open' : example === null ? 'gone' : 'none', reminders: !remindersOff };
+    });
+  }
+
+  @Patch('settings/setup')
+  @RequirePermission('admin:users')
+  async changeSetup(@CurrentSession() session: AuthenticatedSession, @Body(new ZodValidationPipe(SetupSchema)) body: z.infer<typeof SetupSchema>) {
+    await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      // One after another, or the second of two quick clicks would write over the first.
+      await tx.$executeRaw`SELECT 1 FROM public.tenant_settings FOR UPDATE`;
+      const { skipped = [] } = await onboardingOf(tx);
+      await saveOnboarding(tx, {
+        ...(body.skip ? { skipped: [...skipped.filter((id) => id !== body.skip!.id), ...(body.skip.skipped ? [body.skip.id] : [])] } : {}),
+        ...(body.reminders === undefined ? {} : { remindersOff: !body.reminders }),
+      });
+    });
+    return this.setupStatus(session);
+  }
+
+  /** A made-up request to look at. */
+  @Post('settings/example')
+  @RequirePermission('admin:users')
+  startExample(@CurrentSession() session: AuthenticatedSession) {
+    return this.example.start(session);
+  }
+
+  @Delete('settings/example')
+  @RequirePermission('admin:users')
+  async removeExample(@CurrentSession() session: AuthenticatedSession) {
+    await this.example.remove(session.tenantId);
+    return { ok: true };
   }
 
   @Patch('settings')

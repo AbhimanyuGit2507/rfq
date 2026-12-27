@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../api/client';
-import { ColumnChoice, FileButton, problemText, readFile, Sample } from '../components/ListImport';
+import { ColumnChoice, FileButton, problemText, readFile, Sample, SampleFile } from '../components/ListImport';
 import { SectionCard, useToast } from '../components/ui';
 
 const FIELDS = [
@@ -20,6 +20,12 @@ const FIELDS = [
   ['upc', 'UPC'],
   ['erp_item_id', 'Item id in your ERP'],
 ].map(([key, label]) => ({ key: key!, label: label!, needed: key === 'sku' || key === 'name' }));
+
+const SAMPLE_ITEMS = [
+  ['SKU', 'Name', 'Manufacturer part number', 'Unit', 'Pack unit', 'Pieces in a pack', 'List price', 'Cost', 'In stock'],
+  ['HCS-38-150-G8', 'Hex Cap Screw 3/8-16 x 1-1/2 Grade 8 Zinc', '', 'EA', 'BX', '100', '0.41', '0.26', '4200'],
+  ['FW-38-Z', 'Flat Washer 3/8 Zinc', '', 'EA', 'BX', '500', '0.04', '0.02', '12000'],
+];
 
 interface Import {
   importId: string;
@@ -77,7 +83,10 @@ export function CatalogImport({ onDone }: { onDone: () => void }) {
   const missing = found ? FIELDS.some((f) => f.needed && found.chosen[f.key] === null) : false;
   return (
     <div className="space-y-4 text-sm">
-      <FileButton label={found ? 'Choose another file' : 'Choose a CSV or Excel file'} busy={busy} onFile={(f) => void choose(f)} />
+      <div className="flex flex-wrap items-center gap-3">
+        <FileButton label={found ? 'Choose another file' : 'Choose a CSV or Excel file'} busy={busy} onFile={(f) => void choose(f)} />
+        {!found && <SampleFile name="sample-items.csv" rows={SAMPLE_ITEMS} />}
+      </div>
       {error && (
         <p role="alert" className="font-medium text-red-700">
           {error}

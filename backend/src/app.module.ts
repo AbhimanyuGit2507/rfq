@@ -95,6 +95,8 @@ import { RfqsController } from './modules/quotations/rfqs.controller.js';
 import { RedisService } from './modules/redis/redis.service.js';
 import { ResultsService } from './modules/reports/results.service.js';
 import { WeeklyService } from './modules/reports/weekly.service.js';
+import { SetupReminders } from './modules/admin/setup-reminders.service.js';
+import { ExampleService } from './modules/workspace/example.service.js';
 import { ReplayService } from './modules/reports/replay.service.js';
 import { ReportsController } from './modules/reports/reports.controller.js';
 import { SourcingController } from './modules/sourcing/sourcing.controller.js';
@@ -219,6 +221,8 @@ BullModule.queueClass = AnsweringQueue;
     ReplayService,
     ResultsService,
     WeeklyService,
+    SetupReminders,
+    ExampleService,
     AlertsService,
     PeopleService,
     OrdersService,

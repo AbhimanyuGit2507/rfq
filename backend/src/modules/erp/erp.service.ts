@@ -33,6 +33,7 @@ import { loadDefaultPack } from '@cd/vertical-packs';
 import { getConfig } from '../../common/config.js';
 import { decryptAesGcm, encryptAesGcm, sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
+import { removeExample } from '../workspace/example.js';
 import { quoteWritten } from '../orders/acceptance.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -580,6 +581,7 @@ export class ErpService {
     const soldTwice = new Set<string>();
     for (const i of all) if (i.isActive) (sold.has(i.sku) ? soldTwice : sold).add(i.sku);
 
+    if (all.length > 0) await this.tenancy.withTenant(tenantId, (tx) => removeExample(tx));
     for (let from = 0; from < all.length; from += STORE_AT_ONCE) {
       const items = all.slice(from, from + STORE_AT_ONCE);
       const prepared = items.map((it) => {

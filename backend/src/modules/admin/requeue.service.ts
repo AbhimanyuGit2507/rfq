@@ -7,6 +7,7 @@ import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { SET_ASIDE } from '../understanding/final-error.js';
 import { DEFAULT_JOB_OPTS, ON_ITS_WAY, PARSED_INTENTS, QUEUES } from '../understanding/pipeline.constants.js';
 
 export const REPLAY_STAGES = [
@@ -63,8 +64,6 @@ const WORKING = {
 /** Who asks for it. Null is Counterdesk itself. */
 type Actor = { tenantId: string; userId: string | null };
 
-/** A request that a person closed without a quote. */
-export const SET_ASIDE = 'set_aside';
 
 /** Colons are allowed in a custom job id only as exactly three parts. One email can hold several requests, so reading one again has an id of its own. */
 const jobIdOf = (s: { prefix: string }, tenantId: string, rfq: { id: string }): string =>

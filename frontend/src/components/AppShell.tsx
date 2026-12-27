@@ -33,6 +33,7 @@ import { AssistantPanel } from './AssistantPanel';
 import { Logo } from './HexMark';
 import { NotificationBell } from './Notifications';
 import { SearchPalette } from './SearchPalette';
+import { SetupBar } from './SetupBar';
 
 interface NavItem {
   to: string;
@@ -313,6 +314,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         <SearchPalette open={searchOpen} onOpen={openSearch} onClose={() => setSearchOpen(false)} screens={screens} />
         <DeletionNotice />
         <PlanNotice />
+        {can('admin:users') && <SetupBar />}
         <main tabIndex={0} className="flex-1 overflow-auto bg-slate-50 -outline-offset-2">
           <Suspense fallback={null}>
             {children ?? <Outlet />}

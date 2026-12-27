@@ -41,7 +41,7 @@ export async function workspaceState(tx: TenantTx, w: PlatformWorkspace) {
     kept,
     strangers,
     aiCost30Days: Number(ai._sum.cost_usd ?? 0),
-    setupDone: steps.filter((s) => s.done).length,
+    setupDone: steps.filter((s) => s.done || s.skipped).length,
     setupTotal: steps.length,
   };
 }
