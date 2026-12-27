@@ -1,4 +1,5 @@
 import type { Customer, QuoteLine, QuoteVersion } from '@prisma/client';
+import { assertInErp } from '../customers/new-customer.js';
 import type { TenantTx } from '../tenancy/tenancy.service.js';
 import { buildQuoteDocument, type DocumentHead, type Target } from './erp-document.js';
 
@@ -13,6 +14,7 @@ export async function documentFromQuote(
   },
 ) {
   const { version, customer, target } = params;
+  if (target.needsErpItems) assertInErp(customer);
   const itemIds = version.lines.map((l) => l.catalog_item_id).filter((id): id is string => Boolean(id));
   const items = await tx.catalogItem.findMany({ where: { id: { in: itemIds } }, select: { id: true, erp_item_id: true } });
   const erpIds = new Map(items.map((i) => [i.id, i.erp_item_id]));

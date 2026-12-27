@@ -12,6 +12,12 @@ describe('what a request needs next', () => {
     expect(nextStep({ ...row, quoteStatus: 'approved' })).toEqual({ text: 'Approved, ready to send', state: 'settled' });
   });
 
+  it('is nothing once the buyer has accepted, or the request is closed', () => {
+    expect(nextStep({ ...row, quoteStatus: 'approved', quoteOutcome: 'won' })?.text).toBe('Accepted');
+    expect(nextStep({ ...row, quoteStatus: 'sent', quoteOutcome: 'lost' })?.text).toBe('Lost');
+    expect(nextStep({ ...row, status: 'closed', failureCode: 'set_aside' })?.text).toBe('Closed');
+  });
+
   it('does not ask anything of someone who can only look', () => {
     const open = { ...row, openLineCount: 1, customerName: null };
     expect(nextStep(open)?.text).toBe('Select a customer, 1 of 2 lines needs review');

@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 
 WORKDIR /app
 
@@ -12,8 +12,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Every package at one version, so that the same code always makes the same image. How to renew it: docs/runbooks/going-live.md.
+COPY requirements.lock .
+RUN pip install --no-cache-dir -r requirements.lock
 
 # The model that puts suggested items in order: ettin-reranker-17m-v1, Apache 2.0, one fixed version, each file
 # checked against its fingerprint. It is part of the image, so nothing is fetched while the service runs.

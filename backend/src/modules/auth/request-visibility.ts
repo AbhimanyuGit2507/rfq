@@ -54,7 +54,8 @@ const OWNERS: Record<RequestKind, Prisma.Sql> = {
     SELECT q.id, coalesce(q.owner_user_id, qr.owner_user_id) AS owner, q.created_at AS at, q.status
     FROM public.quotations q ${QUOTE_OWNER}`,
   order: Prisma.sql`
-    SELECT o.id, coalesce(r.owner_user_id, q.owner_user_id, qr.owner_user_id) AS owner, o.created_at AS at, o.status
+    SELECT o.id, coalesce(r.owner_user_id, q.owner_user_id, qr.owner_user_id) AS owner, o.created_at AS at,
+      CASE WHEN o.status = 'pending_review' OR (o.status = 'approved' AND o.exported_at IS NULL) THEN 'open' ELSE o.status END AS open_status, o.status
     FROM public.inbound_orders o
     LEFT JOIN public.rfqs r ON r.tenant_id = o.tenant_id AND r.id = o.rfq_id
     LEFT JOIN public.quotations q ON q.tenant_id = o.tenant_id AND q.id = o.quote_id ${QUOTE_OWNER}`,
@@ -87,13 +88,14 @@ export async function visiblePage(
   tx: TenantTx,
   who: Who,
   kind: RequestKind,
+  /** `open` is for orders: to be checked, or approved and not in the ERP yet. */
   opts: { limit: number; oldestFirst?: boolean; status?: string },
 ): Promise<string[] | undefined> {
   if (!(await isLimitedToOwn(tx, who))) return undefined;
   const rows = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT x.id FROM (${OWNERS[kind]}) x
     WHERE (x.owner IS NULL OR x.owner = ${who.userId}::uuid)
-      ${opts.status ? Prisma.sql`AND x.status = ${opts.status}` : Prisma.empty}
+      ${!opts.status ? Prisma.empty : kind === 'order' && opts.status === 'open' ? Prisma.sql`AND x.open_status = 'open'` : Prisma.sql`AND x.status = ${opts.status}`}
     ORDER BY x.at ${opts.oldestFirst ? Prisma.sql`ASC` : Prisma.sql`DESC`}
     LIMIT ${opts.limit}
   `;

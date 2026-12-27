@@ -4,10 +4,12 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { type Attachment, type ParsedMail, simpleParser } from 'mailparser';
 import sanitizeHtml from 'sanitize-html';
+import { getConfig } from '../../common/config.js';
 import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { keyName, storable } from '../../common/storable.js';
+import { knownToQuote } from '../customers/quote-sender.js';
 import { BUYER_REPLIED, FollowupsService } from '../followups/followups.service.js';
 import { htmlToText } from './html-text.js';
 import { OperatorAlarms } from '../operator/alarms.service.js';
@@ -17,8 +19,9 @@ import { StorageService } from '../storage/storage.service.js';
 import { assertUploadKey } from '../storage/tenant-keys.js';
 import { assertCustomer } from '../tenancy/belongs.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
-import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
+import { DEFAULT_JOB_OPTS, ON_ITS_WAY, QUEUES } from '../understanding/pipeline.constants.js';
 import { inTurn } from '../understanding/turns.js';
+import { senderCheck } from './sender-check.js';
 
 /** What a message is about, however often it was answered or passed on. */
 const topicOf = (subject: string | null | undefined) =>
@@ -76,6 +79,8 @@ async function unfold(mail: ParsedMail, depth = 0): Promise<{ text: string; file
 
 const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 
+const LOST_AFTER_MS = 10 * 60_000;
+
 /** The same words again within this time are the same request sent twice. */
 const SAME_CONTENT_HOURS = 24;
 
@@ -121,23 +126,62 @@ export class IntakeService {
       return { status: 'quarantined', rawKey: quarantineKey };
     }
 
-    const rawKey = `raw/${route.tenant_id}/${yyyy}/${mm}/${id}.eml`;
+    const rawKey = `raw/${route.tenant_id}/${yyyy}/${mm}/${id}.${route.mailbox_id}.eml`;
     await this.storage.putObject(rawKey, params.rawMime, 'message/rfc822');
-
-    const jobId = `intake:${route.tenant_id}:${sha256Hex(params.rawMime).slice(0, 24)}`;
-    await this.intakeQueue.add(
-      'intake.receive',
-      {
-        tenantId: route.tenant_id,
-        mailboxId: route.mailbox_id,
-        channel: 'REDIRECT',
-        rawKey,
-        requestId: params.requestId,
-      },
-      { ...DEFAULT_JOB_OPTS, jobId, priority: await this.arrivalTurn(route.tenant_id) },
-    );
+    await this.enqueueRaw(route.tenant_id, route.mailbox_id, rawKey, params.rawMime, params.requestId);
 
     return { status: 'accepted', tenantId: route.tenant_id, rawKey };
+  }
+
+  /** The id comes from the email itself, so the same one delivered twice is one job. */
+  private async enqueueRaw(tenantId: string, mailboxId: string, rawKey: string, mime: Buffer, requestId: string): Promise<boolean> {
+    const jobId = `intake:${tenantId}:${sha256Hex(mime).slice(0, 24)}`;
+    const job = await this.intakeQueue.getJob(jobId);
+    if (job) {
+      // It was read, but the database that knew it is an older copy now. Another file is the same email delivered twice.
+      const forgotten = job.data.rawKey === rawKey && (await job.getState()) === 'completed';
+      if (!forgotten) return false;
+      await job.remove();
+    }
+    await this.intakeQueue.add(
+      'intake.receive',
+      { tenantId, mailboxId, channel: 'REDIRECT', rawKey, requestId },
+      { ...DEFAULT_JOB_OPTS, jobId, priority: await this.arrivalTurn(tenantId) },
+    );
+    return true;
+  }
+
+  /**
+   * Mail that was accepted and has no job any more. An email that was not opened yet is only a file in the
+   * storage, and one that was has a row without a request. Looks back three days.
+   */
+  async resumeLostMail(tenantId: string, now = Date.now()): Promise<number> {
+    const from = new Date(now - 3 * 86_400_000);
+    const to = new Date(now - LOST_AFTER_MS);
+    const months = new Set([from, to].map((d) => d.toISOString().slice(0, 7).replace('-', '/')));
+    let resumed = 0;
+    for (const month of months) {
+      const keys = await this.storage.listBetween(`raw/${tenantId}/${month}/`, from, to);
+      if (!keys.length) continue;
+      const known = await this.tenancy.withTenant(tenantId, (tx) => tx.message.findMany({ where: { raw_key: { in: keys } }, select: { raw_key: true } }));
+      const opened = new Set(known.map((m) => m.raw_key));
+      for (const key of keys.filter((k) => !opened.has(k))) {
+        const mailboxId = key.match(/\.([0-9a-f-]{36})\.eml$/)?.[1];
+        if (mailboxId && (await this.enqueueRaw(tenantId, mailboxId, key, await this.storage.getObjectBuffer(key), crypto.randomUUID()))) resumed++;
+      }
+    }
+    const unread = await this.tenancy.withTenant(tenantId, (tx) =>
+      tx.message.findMany({ where: { received_at: { gte: from, lt: to }, rfqs: { none: {} } }, select: { id: true }, orderBy: { received_at: 'asc' }, take: 500 }),
+    );
+    for (const m of unread) {
+      const job = await this.understandQueue.getJob(`classify:${tenantId}:${m.id}`);
+      if (job && ON_ITS_WAY.has(await job.getState())) continue;
+      await job?.remove();
+      await this.resumeOriginal(tenantId, m.id, crypto.randomUUID());
+      resumed++;
+    }
+    if (resumed) logJson('warn', 'Mail had lost its place in the queue and is read now', { tenantId, emails: resumed });
+    return resumed;
   }
 
   async createUploadSession(params: {
@@ -386,6 +430,14 @@ export class IntakeService {
     return (await tx.quotation.findFirst({ where: { quote_number: mentioned } }))?.id ?? null;
   }
 
+  /** Each email costs money to read. A customer's purchasing system may send many; a stranger has no reason to. */
+  private async isFlood(tx: TenantTx, sender: string): Promise<boolean> {
+    const count = await tx.message.count({ where: { sender_address: sender, created_at: { gt: new Date(Date.now() - 3_600_000) } } });
+    if (count <= getConfig().SENDER_HOURLY_LIMIT) return false;
+    const known = await tx.customer.count({ where: { OR: [{ email_domains: { has: sender.split('@')[1] ?? '' } }, { contacts: { some: { email_norm: sender.toLowerCase() } } }] } });
+    return known === 0;
+  }
+
   /** A rep who copies the intake address on their own reply is not the buyer answering. */
   private async isColleague(tx: TenantTx, sender: string): Promise<boolean> {
     const same = { equals: sender, mode: 'insensitive' as const };
@@ -503,6 +555,7 @@ export class IntakeService {
 
     let duplicateOfMessageId: string | null = null;
     let relatedQuoteId: string | null = null;
+    let flood = false;
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const mailbox = await tx.mailbox.findUnique({ where: { id: params.mailboxId } });
@@ -536,6 +589,7 @@ export class IntakeService {
           body_text: bodyText,
           body_html_key: bodyHtmlKey,
           raw_key: params.rawKey,
+          sender_check: senderCheck(parsed.headerLines),
           received_at: receivedAt,
         },
       });
@@ -581,7 +635,9 @@ export class IntakeService {
       });
 
       // Any answer from the buyer stops the reminders (§19), whatever the message turns out to say.
-      if (relatedQuoteId && !duplicateOfMessageId && !isAutoReply && !(await this.isColleague(tx, senderAddress))) {
+      // Only from them: a stranger who writes a quote number must not be able to stop anything.
+      const from = { sender_address: senderAddress, in_reply_to: inReplyTo, references_ids: references };
+      if (relatedQuoteId && !duplicateOfMessageId && !isAutoReply && !(await this.isColleague(tx, senderAddress)) && (await knownToQuote(tx, relatedQuoteId, from))) {
         await this.followups.cancelAllForQuotation(tx, relatedQuoteId, BUYER_REPLIED);
       }
 
@@ -611,12 +667,38 @@ export class IntakeService {
             received_at: receivedAt,
           },
         });
+      } else if (await this.isFlood(tx, senderAddress)) {
+        flood = true;
+        const rfq = await tx.rfq.create({
+          data: {
+            tenant_id: params.tenantId,
+            message_id: msgId,
+            intent: 'NEW_RFQ',
+            status: 'failed',
+            stage: 'intake.receive',
+            failure_code: 'sender.limit',
+            header: { summary: subject ?? 'Unread message' },
+            received_at: receivedAt,
+          },
+        });
+        await tx.stageRun.create({
+          data: {
+            tenant_id: params.tenantId,
+            rfq_id: rfq.id,
+            stage: 'understand.classify',
+            attempt: 1,
+            status: 'failed',
+            error: { reason: `This sender is not one of your customers and sent more than ${getConfig().SENDER_HOURLY_LIMIT} emails within an hour, so this one was not read.` },
+            started_at: now,
+            finished_at: now,
+          },
+        });
       }
     });
 
     if (duplicateOfMessageId) {
       await this.resumeOriginal(params.tenantId, duplicateOfMessageId, params.requestId);
-    } else if (!isAutoReply) {
+    } else if (!isAutoReply && !flood) {
       await this.enqueueClassify({ tenantId: params.tenantId, messageId: msgId, requestId: params.requestId, relatedQuoteId });
     }
 

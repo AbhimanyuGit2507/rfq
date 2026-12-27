@@ -913,7 +913,7 @@ export class ErpService {
               status: 'SUCCESS',
               erp_external_id: ref.erpExternalId,
               erp_reference: ref.erpReference,
-              response_payload: raw as object,
+              response_payload: { ...(raw as object), ...(differences.length > 0 ? { differences } : {}) },
               updated_at: new Date(),
             },
           });

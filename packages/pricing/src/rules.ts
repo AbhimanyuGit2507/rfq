@@ -90,6 +90,7 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
     out.push({ code: 'OVER_APPROVAL_TOTAL', severity: 'critical', message: `Quotes over ${limit} go to a manager` });
   }
 
+  if (live?.live && live.priceNote) out.push({ code: 'PRICES_NOT_LIVE', severity: 'warning', message: live.priceNote });
   if (!live || !live.live) {
     out.push({
       code: 'PRICES_NOT_LIVE',
@@ -102,12 +103,12 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
 
   if ((thresholds.requireShipTo && !header.shipTo) || (thresholds.requireDueDate && !header.requestedDate)) {
     const missing: string[] = [];
-    if (thresholds.requireShipTo && !header.shipTo) missing.push('ship-to');
-    if (thresholds.requireDueDate && !header.requestedDate) missing.push('requested date');
+    if (thresholds.requireShipTo && !header.shipTo) missing.push('the ship-to address');
+    if (thresholds.requireDueDate && !header.requestedDate) missing.push('the date you need it by');
     out.push({
       code: 'MISSING_REQUIRED_FIELDS',
       severity: 'warning',
-      message: `Missing required header fields: ${missing.join(', ')}`,
+      message: `The request does not say ${missing.join(' or ').replace('you need', 'they need')}. Add it under Edit details, or ask the buyer.`,
       data: { missing },
     });
   }
@@ -378,6 +379,7 @@ export const BLOCKING_CODES: ReadonlySet<string> = new Set([
   'ITEM_INACTIVE',
   'UNMATCHED_LINE',
   'MISSING_QTY',
+  'FILE_NOT_READ',
 ]);
 
 const REQUIRES_MANAGER_APPROVAL = new Set([

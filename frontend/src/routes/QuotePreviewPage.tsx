@@ -86,6 +86,7 @@ export function QuotePreviewPage() {
             unit_price: string;
             extended_price: string;
             note: string | null;
+            differs: string | null;
             lead_time_days: number | null;
           }>;
         };
@@ -115,9 +116,22 @@ export function QuotePreviewPage() {
     return res.url;
   };
 
+  const approved = data?.version.status === 'approved';
+
+  const makeLink = async () => {
+    const res = await apiFetch<{ token: string }>(`/v1/quotes/${id}/buyer-link`, { method: 'POST' });
+    const url = `${window.location.origin}/q/${res.token}`;
+    setBuyerLinkUrl(url);
+    void qc.invalidateQueries({ queryKey: ['quote', id, 'buyer-link'] });
+    return url;
+  };
+
   const handleCopyReply = async () => {
     try {
       const reply = await apiFetch<{ text: string; html: string }>(`/v1/quotes/${id}/reply-text`);
+      const url = buyerLinkUrl ?? (await makeLink());
+      reply.text += `\n\nYou can also see and accept the quote online: ${url}`;
+      reply.html += `<p>You can also <a href="${url}">see and accept the quote online</a>.</p>`;
       try {
         await navigator.clipboard.write([
           new ClipboardItem({
@@ -128,7 +142,7 @@ export function QuotePreviewPage() {
       } catch {
         await navigator.clipboard.writeText(reply.text);
       }
-      notify('success', 'Reply copied. Paste it into your email.');
+      notify('success', approved ? 'Reply copied, with a link to the quote. Paste it into your email, attach the PDF, and mark the quote as sent.' : 'Reply copied, with a link to the quote.');
     } catch (e) {
       notify('error', e instanceof ApiError ? e.message : 'The reply could not be copied. Try again.');
     }
@@ -192,16 +206,13 @@ export function QuotePreviewPage() {
 
   const handleCreateBuyerLink = async () => {
     try {
-      const res = await apiFetch<{ token: string }>(`/v1/quotes/${id}/buyer-link`, { method: 'POST' });
-      const fullUrl = `${window.location.origin}/q/${res.token}`;
-      setBuyerLinkUrl(fullUrl);
-      void qc.invalidateQueries({ queryKey: ['quote', id, 'buyer-link'] });
+      const fullUrl = await makeLink();
       try {
         await navigator.clipboard.writeText(fullUrl);
       } catch {
         // Optional in headless contexts
       }
-      notify('success', 'Link copied');
+      notify('success', approved ? 'Link copied. Once the buyer has it, mark the quote as sent, so that follow-ups start.' : 'Link copied');
     } catch (e) {
       notify('error', e instanceof ApiError ? e.message : 'The link could not be made. Try again.');
     }
@@ -236,7 +247,6 @@ export function QuotePreviewPage() {
   const { quotation, version } = data;
   const currency = version.header.currency ?? undefined;
   const emlEnabled = Boolean(session?.settings?.featureFlags?.eml_draft);
-  const approved = version.status === 'approved';
   const final = approved || version.status === 'sent';
 
   return (
@@ -300,6 +310,11 @@ export function QuotePreviewPage() {
               </a>
             )}
           </p>
+          {approved && canSend && (
+            <button type="button" className="btn btn-primary" onClick={() => void handleMarkSent()}>
+              I have sent it
+            </button>
+          )}
           {canSend && (
             <button type="button" className="btn" onClick={() => void handleWithdrawLink()}>
               Withdraw the link
@@ -348,6 +363,7 @@ export function QuotePreviewPage() {
                 <td className="py-2.5 pr-3">
                   <div className="font-semibold">{l.sku_snapshot ?? (Number(l.unit_price) > 0 ? l.description_snapshot : 'Item not chosen')}</div>
                   {(l.sku_snapshot || Number(l.unit_price) === 0) && <div className="text-slate-600">{l.description_snapshot}</div>}
+                  {l.differs && <div className="font-medium text-amber-800">{l.differs}</div>}
                   {l.note && <div className="whitespace-pre-line text-slate-600">{l.note}</div>}
                   {Boolean(l.lead_time_days) && <div className="text-slate-600">Ships in about {l.lead_time_days === 1 ? '1 day' : `${l.lead_time_days} days`}</div>}
                   <div className="tabular-nums sm:hidden">

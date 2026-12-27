@@ -1,3 +1,9 @@
+/** Kinds of email that a quote or an order is drafted from. */
+export const PARSED_INTENTS: readonly string[] = ['NEW_RFQ', 'QUOTE_REVISION', 'PURCHASE_ORDER'];
+
+/** A job in one of these states is still going to run. */
+export const ON_ITS_WAY: ReadonlySet<string> = new Set(['waiting', 'prioritized', 'active', 'delayed', 'waiting-children', 'paused']);
+
 export const QUEUES = {
   INTAKE: 'intake',
   UNDERSTAND: 'understand',
@@ -7,7 +13,6 @@ export const QUEUES = {
   RULES: 'rules',
   NOTIFY: 'notify',
   ORDERS: 'orders',
-  SOURCING: 'sourcing',
   FOLLOWUPS: 'followups',
   ERP_SYNC: 'erp-sync',
   MAINTENANCE: 'maintenance',

@@ -1,6 +1,9 @@
 import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { NonNegativeDecimalSchema, PaginationQuerySchema } from '@cd/contracts';
+import { hasPermission } from '@cd/contracts';
 import { z } from 'zod';
+import { FREE_MAIL_DOMAINS } from './free-mail.js';
+import { newCustomerNumber } from './new-customer.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { isLimitedToOwn } from '../auth/request-visibility.js';
@@ -17,20 +20,21 @@ const AddContactSchema = z.object({
   phoneE164: z.string().optional(),
 });
 
-const CreateCustomerSchema = z.object({
-  erpCustomerId: z.string().min(1),
-  name: z.string().min(1),
-  emailDomains: z.array(z.string()).default([]),
-  priceLevel: z.string().nullable().optional(),
-  terms: z.string().nullable().optional(),
-  creditLimit: NonNegativeDecimalSchema.nullable().optional(),
-});
-
 /** "Theirs.com", or the address of somebody there. */
 const DomainSchema = z
   .string()
   .transform((v) => v.trim().toLowerCase().replace(/^.*@/, ''))
   .refine((v) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v), 'Write an email domain, such as theircompany.com');
+
+const CreateCustomerSchema = z.object({
+  /** Left out for a customer the ERP does not know yet. */
+  erpCustomerId: z.string().trim().min(1).max(200).optional(),
+  name: z.string().trim().min(1, 'Fill in the name').max(200),
+  emailDomains: z.array(DomainSchema).max(50).default([]),
+  priceLevel: z.string().nullable().optional(),
+  terms: z.string().nullable().optional(),
+  creditLimit: NonNegativeDecimalSchema.nullable().optional(),
+});
 
 const PatchCustomerSchema = z.object({
   ownerUserId: z.string().uuid().nullable().optional(),
@@ -92,27 +96,47 @@ export class CustomersController {
     });
   }
 
+  /** A rep adds who a request is from. What decides prices and credit is a manager's to fill in. */
   @Post()
-  @RequirePermission('rules:manage')
+  @RequirePermission('quote:edit')
   async create(
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(CreateCustomerSchema)) body: z.infer<typeof CreateCustomerSchema>,
   ) {
+    const forManagers = body.erpCustomerId ?? body.priceLevel ?? body.terms ?? body.creditLimit;
+    if (forManagers !== undefined && forManagers !== null && !hasPermission(session.role, 'rules:manage')) {
+      throw new AppError('FORBIDDEN', 'A manager fills in the customer number, price level, terms and credit limit', HttpStatus.FORBIDDEN);
+    }
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      if (await tx.customer.findFirst({ where: { erp_customer_id: body.erpCustomerId } })) {
-        throw new AppError('VERSION_CONFLICT', `There is already a customer with number ${body.erpCustomerId}`, HttpStatus.CONFLICT);
+      const same = await tx.customer.findFirst({
+        where: body.erpCustomerId ? { erp_customer_id: body.erpCustomerId } : { name: { equals: body.name, mode: 'insensitive' } },
+        select: { name: true },
+      });
+      if (same) {
+        const what = body.erpCustomerId ? `with number ${body.erpCustomerId}` : `named ${same.name}`;
+        throw new AppError('VERSION_CONFLICT', `There is already a customer ${what}`, HttpStatus.CONFLICT);
       }
-      return tx.customer.create({
+      const made = await tx.customer.create({
         data: {
           tenant_id: session.tenantId,
-          erp_customer_id: body.erpCustomerId,
+          erp_customer_id: body.erpCustomerId ?? newCustomerNumber(),
           name: body.name,
-          email_domains: body.emailDomains.map((d) => d.toLowerCase()),
+          email_domains: [...new Set(body.emailDomains)].filter((d) => !FREE_MAIL_DOMAINS.has(d)),
           price_level: body.priceLevel ?? null,
           terms: body.terms ?? null,
           credit_limit_cache: body.creditLimit ?? null,
         },
       });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'customer.created',
+        entity: 'customer',
+        entityId: made.id,
+        after: { name: made.name, emailDomains: made.email_domains },
+      });
+      return made;
     });
   }
 

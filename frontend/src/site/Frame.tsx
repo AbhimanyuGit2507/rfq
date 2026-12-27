@@ -1,5 +1,6 @@
 import React from 'react';
 import { Logo } from '../components/HexMark';
+import { COMPANY } from './company';
 
 const LINKS = [
   ['/#how', 'How it works'],
@@ -46,6 +47,17 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
               <span className="wide font-semibold">Counterdesk</span>
             </div>
             <p className="mt-3 text-sm">Priced quotes from buyers’ emails, for industrial distributors.</p>
+            {COMPANY.name && (
+              <address className="mt-4 text-sm not-italic">
+                {COMPANY.name}
+                {COMPANY.address && <span className="block">{COMPANY.address}</span>}
+                {COMPANY.email && (
+                  <a href={`mailto:${COMPANY.email}`} className="block py-1 underline hover:text-white">
+                    {COMPANY.email}
+                  </a>
+                )}
+              </address>
+            )}
           </div>
           <nav aria-label="Footer" className="-my-2 grid grid-cols-2 gap-x-12 text-sm">
             {[...LINKS, ['/#questions', 'Questions'], ['/#pilot', 'Request a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (

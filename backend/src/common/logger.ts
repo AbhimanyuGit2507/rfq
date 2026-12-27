@@ -27,11 +27,14 @@ function redact(value: unknown): unknown {
   return out;
 }
 
+const LEVELS = ['debug', 'info', 'warn', 'error'];
+
 export function logJson(
   level: 'debug' | 'info' | 'warn' | 'error',
   message: string,
   meta: Record<string, unknown> = {},
 ): void {
+  if (LEVELS.indexOf(level) < LEVELS.indexOf(process.env.LOG_LEVEL ?? 'info')) return;
   const line = JSON.stringify({
     ts: new Date().toISOString(),
     level,

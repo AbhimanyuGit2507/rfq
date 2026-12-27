@@ -14,8 +14,8 @@ export function SecurityPage() {
       </Part>
       <Part title="Roles and permissions">
         <p>Reps, managers and admins each see and change what their work needs. Managers approve quotes below the margin you set, or above the total you set. A fourth role can look and change nothing.</p>
-        <p>An admin invites people, takes an invitation back, and blocks somebody who leaves. A block ends their open sign-ins at once, and their work goes to a colleague first.</p>
-        <p>Everyone can turn on two-factor authentication with an authenticator app, and an admin can require it for the whole company. People can sign in with a Google or Microsoft account instead of a password, and two-factor authentication still applies if it is on. We get your name and email address from them, and no access to mail or files. A company cannot yet require this for everyone, and SAML is not available. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
+        <p>An admin invites people, takes an invitation back, and blocks somebody who leaves. A block ends their open sign-ins within a minute, and their work goes to a colleague first.</p>
+        <p>Everyone can turn on two-factor authentication with an authenticator app, and an admin can require it for the whole company. Turning it on asks for your password. People can sign in with a Google or Microsoft account instead of a password, and two-factor authentication still applies if it is on. We get your name and email address from them, and no access to mail or files. A company cannot yet require this for everyone, and SAML is not available. A sign-in ends after seven days at most. Sign-ins, approvals, sent quotes and changed settings are logged with the name and the time.</p>
       </Part>
       <Part title="What we can see of your company">
         <p>To run the service, the people at Counterdesk see your company’s name, plan, how many requests came in, what failed, when it was last used, and the names and work emails of your team. The panel they use has no requests, quotes, customers or prices in it. Reading those would take access to the database, which only whoever looks after the servers has.</p>
@@ -35,11 +35,14 @@ export function SecurityPage() {
         <p>The assistant cannot change anything by itself. It shows you the old and the new value, and you confirm. It cannot approve or send a quote, or change prices and rights. Your conversations with it are yours: colleagues do not see them, and you can delete them.</p>
         <p>AI never sets a price or a total. Those are calculated from your price lists and rules. Before a pilot starts we tell you which provider it is and on what terms.</p>
       </Part>
+      <Part title="Mail and files from strangers">
+        <p>Anybody can write to a quoting address. When the mail server could not confirm the sender of an email, the request says so, and it is never filed as an order without a person. Attachments are opened in a separate part of the system that has no access to your records, and a web page in an attachment is never opened in your browser.</p>
+      </Part>
       <Part title="What your buyers can open">
         <p>A quote link opens that one quote and nothing else. It stops working after its end date, and search engines are told to leave it out.</p>
       </Part>
       <Part title="Data export and deletion">
-        <p>An admin can download everything as spreadsheets, together with the original files.</p>
+        <p>An admin can download your requests, quotes, orders, items, customers, prices, people and the log as spreadsheets, together with the original files. Left out are the copy of your ERP’s invoices, bills and orders, which you have there, and each person’s own conversations with the assistant.</p>
         <p>An admin can also delete the whole workspace. Everyone in it sees a notice for seven days and any admin can stop it. After that it is removed. Backups hold it until they expire.</p>
         <p>Until then your emails, requests and quotes stay. The raw answers of the AI provider are deleted after 90 days, and the list of calls to it, with their time and cost, after 13 months.</p>
       </Part>

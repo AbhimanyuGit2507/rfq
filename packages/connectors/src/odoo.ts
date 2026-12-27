@@ -232,7 +232,7 @@ export class OdooConnector implements ErpConnector {
       const codes = units(p).map((u) => u.code);
       items[id] = {
         erpItemId: id,
-        ...prices.get(p.id),
+        ...prices.of.get(p.id),
         priceUom: codes[0] ?? 'EA',
         unitCost: p.standard_price ? decimal(p.standard_price) : undefined,
         qtyAvailable: isStocked(p) ? optional(p.free_qty) : undefined,
@@ -243,6 +243,7 @@ export class OdooConnector implements ErpConnector {
     return {
       at,
       live: true,
+      ...(prices.note ? { priceNote: prices.note } : {}),
       items,
       customer: partner
         ? {
@@ -258,10 +259,10 @@ export class OdooConnector implements ErpConnector {
    * What Odoo itself would put on an order for this customer, at one piece and from every quantity where one of
    * its price lists changes. Nothing is saved: it is the call Odoo's own order screen makes while someone types.
    */
-  private async prices(odoo: OdooClient, products: Product[], partner: Partner | null): Promise<Map<number, Partial<LiveItem>>> {
+  private async prices(odoo: OdooClient, products: Product[], partner: Partner | null): Promise<{ of: Map<number, Partial<LiveItem>>; note?: string }> {
     const list = partner?.property_product_pricelist || null;
     const standard = (p: Product) => ({ unitPrice: decimal(p.lst_price), priceKind: 'standard' as const });
-    if (!partner || !list) return new Map(products.map((p) => [p.id, standard(p)]));
+    if (!partner || !list) return { of: new Map(products.map((p) => [p.id, standard(p)])) };
 
     const [[own], companies] = await Promise.all([
       odoo.search<{ currency_id: Ref }>('product.pricelist', [['id', '=', list[0]]], ['currency_id'], { limit: 1 }),
@@ -271,8 +272,11 @@ export class OdooConnector implements ErpConnector {
     const [company] = companyId
       ? await odoo.search<{ currency_id: Ref }>('res.company', [['id', '=', companyId]], ['currency_id'], { limit: 1 })
       : [];
-    // The app quotes in one currency. A price in another one is left out, not taken for dollars.
-    if (own && company && (own.currency_id || [0])[0] !== (company.currency_id || [0])[0]) return new Map();
+    // The app quotes in one currency. A price in another one is left out, not taken for dollars, and that is said.
+    const theirs = (own && company && own.currency_id) || null;
+    if (theirs && theirs[0] !== ((company?.currency_id || [0])[0])) {
+      return { of: new Map(), note: `This customer’s price list in Odoo, “${list[1]}”, is in ${theirs[1]}. Its prices are not used here, so check every price before you send this.` };
+    }
 
     const breaks = await this.breakQuantities(odoo, list[0], products);
     const asks = products.flatMap((p) => [1, ...(breaks.get(p.id) ?? [])].map((qty) => ({ p, qty })));
@@ -289,7 +293,7 @@ export class OdooConnector implements ErpConnector {
         entry.priceBreaks = [...(entry.priceBreaks ?? []), { minQty: decimal(qty), unitPrice, priceKind }];
       }
     });
-    return out;
+    return { of: out };
   }
 
   /** Quantities above one from which a rule on this list, or on a list it is built on, may apply to a product. */

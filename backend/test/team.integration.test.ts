@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AlertsService } from '../src/modules/notifications/alerts.service.js';
 import { TenancyService, type TenantTx } from '../src/modules/tenancy/tenancy.service.js';
 import { type FakeSmtp, fakeSmtp } from './fake-smtp.js';
-import { type Stack, startStack, TENANT } from './harness.js';
+import { type Stack, startStack, TENANT, PASSWORD } from './harness.js';
 
 let s: Stack;
 let smtp: FakeSmtp;
@@ -266,17 +266,17 @@ describe('two-factor authentication for everyone', () => {
   it('leave someone without them only the way to set them up', async () => {
     const rep = await join('codes@acme.test');
     await s.api('patch', '/v1/settings', { requireTwoStep: true }).expect(400);
-    const addCodes = async (api: Signed['api'] | Stack['api']) => {
+    const addCodes = async (api: Signed['api'] | Stack['api'], password: string) => {
       const { secretBase32 } = (await api('post', '/v1/auth/mfa/setup').expect(201)).body;
       const code = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secretBase32) }).generate();
-      await api('post', '/v1/auth/mfa/confirm', { secretBase32, code }).expect(201);
+      await api('post', '/v1/auth/mfa/confirm', { secretBase32, code, password }).expect(201);
     };
-    await addCodes(s.api);
+    await addCodes(s.api, PASSWORD);
     await s.api('patch', '/v1/settings', { requireTwoStep: true }).expect(200);
     expect((await rep.api('get', '/v1/auth/me').expect(200)).body.user.mustAddTwoStep).toBe(true);
     const refused = await rep.api('get', '/v1/rfqs').expect(403);
     expect(refused.body.error.message).toMatch(/two-factor authentication/i);
-    await addCodes(rep.api);
+    await addCodes(rep.api, PASS);
     await rep.api('get', '/v1/rfqs').expect(200);
     expect(await person('codes@acme.test')).toMatchObject({ two_step: true });
     await s.api('patch', '/v1/settings', { requireTwoStep: false }).expect(200);

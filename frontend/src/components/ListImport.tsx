@@ -14,7 +14,7 @@ export interface ListCheck<R = never> {
   problemCount: number;
   /** What was read but could not be used, though the rows are added. */
   notes: string[];
-  saved: { added: number; updated: number } | null;
+  saved: { added: number; updated: number; removed?: number } | null;
   records?: R[];
 }
 
@@ -162,7 +162,7 @@ export function ListImport<R = never>({
       if (!save) return setCheck(res);
       setFile(null);
       setCheck(null);
-      if (res.saved) notify('success', `${said(res.saved.added)} added, ${res.saved.updated.toLocaleString()} updated`);
+      if (res.saved) notify('success', `${said(res.saved.added)} added, ${res.saved.updated.toLocaleString()} updated${res.saved.removed ? `, ${res.saved.removed.toLocaleString()} from an earlier file removed` : ''}`);
       onDone(res);
     } catch (err) {
       setError(problemText(err, 'The file could not be read.'));

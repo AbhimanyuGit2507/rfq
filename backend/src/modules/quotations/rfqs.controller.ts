@@ -4,16 +4,20 @@ import { BLOCKING_CODES } from '@cd/pricing';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { RequeueService } from '../admin/requeue.service.js';
+import { RequeueService, SET_ASIDE } from '../admin/requeue.service.js';
+import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { assertVisible, isLimitedToOwn } from '../auth/request-visibility.js';
+import { buyerOf } from '../customers/buyer-of.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { giveRequests } from '../workspace/ownership.js';
 import { QuotationsService } from './quotations.service.js';
 
 const AssignSchema = z.object({ ownerUserId: z.string().uuid().nullable() });
+/** Why it is not quoted: for the log. */
+const CloseSchema = z.object({ reason: z.enum(['not_a_request', 'no_quote', 'answered']).optional() }).default({});
 const AssignManySchema = AssignSchema.extend({ ids: z.array(z.string().uuid()).min(1).max(100) });
 
 /** Work can only be given to someone who can do it. */
@@ -24,6 +28,7 @@ export class RfqsController {
     private readonly storage: StorageService,
     private readonly quotes: QuotationsService,
     private readonly requeue: RequeueService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get()
@@ -51,12 +56,13 @@ export class RfqsController {
           AND (${mine !== 'true'} OR r.owner_user_id = ${session.userId}::uuid)
           AND (${search === ''} OR m.subject ILIKE ${like} OR m.sender_address ILIKE ${like} OR q.quote_number ILIKE ${like})
           AND CASE ${tab}::text
-            WHEN 'to_review' THEN r.failure_code IS NOT DISTINCT FROM 'plan.ended'
+            WHEN 'to_review' THEN coalesce(r.failure_code, '') IN ('plan.ended', 'limit.reached')
               OR (r.status NOT IN ('failed', 'closed', 'needs_buyer') AND coalesce(q.status, 'draft') IN ('draft', 'in_review', 'approved'))
             WHEN 'awaiting_approval' THEN q.status = 'awaiting_approval'
             WHEN 'sent' THEN q.status = 'sent'
             WHEN 'needs_buyer' THEN r.status = 'needs_buyer'
-            WHEN 'failed' THEN r.status = 'failed' AND r.failure_code IS DISTINCT FROM 'plan.ended'
+            WHEN 'failed' THEN r.status = 'failed' AND coalesce(r.failure_code, '') NOT IN ('plan.ended', 'limit.reached')
+            WHEN 'closed' THEN r.status = 'closed' AND r.failure_code IS DISTINCT FROM 'duplicate'
             WHEN 'duplicates' THEN r.status = 'closed' AND r.failure_code = 'duplicate'
             ELSE true
           END
@@ -135,6 +141,8 @@ export class RfqsController {
             quotationId: q?.id ?? null,
             quoteNumber: q?.quote_number ?? null,
             quoteStatus: q?.status ?? null,
+            /** Won when the buyer accepted it. */
+            quoteOutcome: q?.outcome ?? null,
             aboutQuote: r.related_quote_id ? aboutMap.get(r.related_quote_id) ?? null : null,
             /** Changes the buyer asked for on that quote. null when the email is not such an answer. */
             changeCount: (r.header as { changes?: unknown[] }).changes?.length ?? null,
@@ -207,6 +215,8 @@ export class RfqsController {
       },
       quote: quoteBundle,
       customerName: res.customerName,
+      /** Whom to write to. Empty when a colleague pasted the request and it does not say. */
+      buyer: buyerOf(res.rfq.message, res.rfq.header),
       /** The earlier quote this email answers. */
       about: res.about && { quotationId: res.about.id, quoteNumber: res.about.quote_number, rfqId: res.about.rfq_id },
       failureReason:
@@ -232,7 +242,9 @@ export class RfqsController {
       return found;
     });
 
-    const url = await this.storage.getPresignedGetUrl(att.storage_key, 900);
+    // A page or a drawing with a script in it would run in the rep's browser.
+    const shown = /^(application\/pdf|image\/(png|jpe?g|gif|webp|bmp))$/i.test(att.mime_type);
+    const url = await this.storage.getPresignedGetUrl(att.storage_key, 900, shown ? undefined : att.filename);
     return { url, filename: att.filename, mimeType: att.mime_type, kind: att.kind };
   }
 
@@ -263,11 +275,33 @@ export class RfqsController {
     });
   }
 
+  /** Puts away a request nobody will quote. `retry` takes it back as it was. */
   @Post(':id/close')
   @RequirePermission('quote:edit')
-  async close(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+  async close(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(CloseSchema)) body: z.infer<typeof CloseSchema>,
+  ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      return tx.rfq.update({ where: { id }, data: { status: 'closed' } });
+      const quote = await tx.quotation.findFirst({ where: { rfq_id: id }, select: { status: true } });
+      if (quote?.status === 'sent') {
+        throw new AppError('INVALID_TRANSITION', 'The buyer has a quote for this. Open the quote and mark it won or lost.', HttpStatus.CONFLICT);
+      }
+      if (quote?.status === 'awaiting_approval') {
+        throw new AppError('INVALID_TRANSITION', 'A manager is looking at this quote. Ask them to return it first.', HttpStatus.CONFLICT);
+      }
+      const rfq = await tx.rfq.update({ where: { id }, data: { status: 'closed', failure_code: SET_ASIDE } });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'rfq.closed',
+        entity: 'rfq',
+        entityId: id,
+        after: { reason: body.reason ?? null },
+      });
+      return rfq;
     });
   }
 

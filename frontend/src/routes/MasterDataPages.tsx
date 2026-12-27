@@ -650,7 +650,7 @@ export function PriceRulesPage() {
         open={open === 'file'}
         onClose={() => setOpen(null)}
         title="Contract prices"
-        subtitle="One row for each customer and item. Leave the customer empty for a price everyone gets. A price already here is replaced."
+        subtitle="One row for each customer and item. Leave the customer empty for a price everyone gets. A file replaces the whole earlier price list of each customer in it, so include every price that still applies."
         maxWidthClass="max-w-3xl"
       >
         <ListImport

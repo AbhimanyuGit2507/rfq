@@ -176,7 +176,7 @@ export class MockLlmProvider implements LlmProviderAdapter {
               lineRef: rl.lineRef,
               description: rl.description,
               unitPrice: price,
-              uom: rl.uom || 'EA',
+              uom: said.match(/\$[\d.]+\s*(?:\/|per\b)?\s*(ea|each|c|m|ft|bx|lb|cs|pk)\b/i)?.[1]?.toUpperCase() ?? null,
               leadTimeDays: lead ? Number(lead[1]) : null,
               moq: null,
             },

@@ -15,6 +15,8 @@ import { PlatformService, type PlatformWorkspace } from '../platform/platform.se
 import { RedisService } from '../redis/redis.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { HELD } from '../understanding/final-error.js';
+import { RecoveryService } from '../admin/recovery.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { type NewWorkspace, provisionWorkspace } from '../workspace/provision.js';
@@ -70,6 +72,7 @@ export class OperatorService {
     private readonly mail: SystemMailService,
     private readonly health: HealthService,
     private readonly module: ModuleRef,
+    private readonly recovery: RecoveryService,
     @InjectQueue(QUEUES.INTAKE) intake: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) understand: Queue,
     @InjectQueue(QUEUES.CUSTOMERS) customers: Queue,
@@ -198,9 +201,9 @@ export class OperatorService {
   async retryFailed(by: Operator, id: string): Promise<{ started: number }> {
     await this.find(id);
     const failed = await this.tenancy.withTenant(id, (tx) =>
-      tx.rfq.findMany({ where: { status: 'failed', NOT: { failure_code: 'plan.ended' } }, select: { id: true }, take: 200 }),
+      tx.rfq.findMany({ where: { status: 'failed', NOT: { failure_code: { in: [...HELD] } } }, select: { id: true }, take: 200 }),
     );
-    let started = 0;
+    let started = await this.recovery.recover(id);
     for (const f of failed) {
       try {
         await this.requeue.retry({ tenantId: id, userId: null }, f.id);

@@ -8,11 +8,17 @@ import fitz  # PyMuPDF
 import pdfplumber
 from PIL import Image
 
+# Our own limit below says no; Pillow's would refuse a large photo before it is read small.
+Image.MAX_IMAGE_PIXELS = None
+
 MAX_PDF_PAGES = 300
 MIN_DIGITAL_CHARS = 200
 MIN_TEXT_AREA_RATIO = 0.30
 RENDER_DPI = 200
 MAX_IMAGE_LONG_SIDE = 2000
+# A few kilobytes can unpack to a picture that fills the memory. A 200-megapixel phone photo is the largest real one,
+# and it comes as a JPEG, which is read at a fraction of its size.
+MAX_PIXELS = 100_000_000
 
 
 # Only drawn lines make a table. Guessing columns from the gaps between words cuts words in two
@@ -105,7 +111,10 @@ def render_pdf_page_png(data: bytes, page_num_1based: int, dpi: int = RENDER_DPI
     doc = fitz.open(stream=data, filetype="pdf")
     try:
         page = doc[page_num_1based - 1]
-        zoom = dpi / 72.0
+        if any(i["width"] * i["height"] > MAX_PIXELS for i in page.get_image_info()):
+            raise ValueError("A picture in the file is larger than can be read")
+        # A page can be any size. More than what is sent on is only memory.
+        zoom = min(dpi / 72.0, MAX_IMAGE_LONG_SIDE / max(page.rect.width, page.rect.height, 1.0))
         pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
         img = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
         if max(img.width, img.height) > MAX_IMAGE_LONG_SIDE:
@@ -118,7 +127,11 @@ def render_pdf_page_png(data: bytes, page_num_1based: int, dpi: int = RENDER_DPI
 
 
 def normalise_image_to_png(data: bytes) -> bytes:
-    img = Image.open(io.BytesIO(data)).convert("RGB")
+    opened = Image.open(io.BytesIO(data))
+    opened.draft("RGB", (MAX_IMAGE_LONG_SIDE, MAX_IMAGE_LONG_SIDE))
+    if opened.width * opened.height > MAX_PIXELS:
+        raise ValueError("The picture is larger than can be read")
+    img = opened.convert("RGB")
     if max(img.width, img.height) > MAX_IMAGE_LONG_SIDE:
         img.thumbnail((MAX_IMAGE_LONG_SIDE, MAX_IMAGE_LONG_SIDE), Image.Resampling.LANCZOS)
     buf = io.BytesIO()

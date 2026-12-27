@@ -85,7 +85,6 @@ describe('M0 Tenancy, Forced RLS, Catalog Assertions & Auth (Testcontainers)', (
     process.env.INTERNAL_API_KEY = 'test-internal-api-key-123456';
     process.env.INTAKE_DOMAIN = 'in.test.local';
     process.env.INBOUND_MAIL_WEBHOOK_SECRET = 'test-webhook-secret';
-    process.env.DISABLE_SINGLETON_GUARD = 'true';
     loadConfig();
 
     const moduleRef = await Test.createTestingModule({
@@ -304,7 +303,7 @@ describe('M0 Tenancy, Forced RLS, Catalog Assertions & Auth (Testcontainers)', (
       .post('/v1/auth/mfa/confirm')
       .set('Cookie', cookies)
       .set('X-CSRF-Token', csrf)
-      .send({ secretBase32: secret, code: totp.generate() })
+      .send({ secretBase32: secret, code: totp.generate(), password: 'SecretPass123!' })
       .expect(201);
 
     // Login again -> MFA required -> verify

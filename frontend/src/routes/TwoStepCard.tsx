@@ -10,9 +10,11 @@ export function TwoStepCard() {
   const [setup, setSetup] = useState<{ secretBase32: string; otpauthUri: string } | null>(null);
   const [code, setCode] = useState('');
   const [currentCode, setCurrentCode] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const on = session?.user.twoStep ?? false;
+  const askPassword = !on && (session?.user.signIn.password ?? false);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -31,11 +33,12 @@ export function TwoStepCard() {
     void run(async () => {
       await apiFetch('/v1/auth/mfa/confirm', {
         method: 'POST',
-        body: JSON.stringify({ secretBase32: setup!.secretBase32, code, ...(on ? { currentCode } : {}) }),
+        body: JSON.stringify({ secretBase32: setup!.secretBase32, code, ...(on ? { currentCode } : {}), ...(askPassword ? { password } : {}) }),
       });
       setSetup(null);
       setCode('');
       setCurrentCode('');
+      setPassword('');
       notify('success', 'Two-factor authentication is on');
       await refetch();
     });
@@ -77,6 +80,14 @@ export function TwoStepCard() {
           <p className="break-all rounded-lg bg-slate-100 px-3 py-2 font-mono">{setup.secretBase32.match(/.{1,4}/g)!.join(' ')}</p>
           {on && codeField('current-code', 'Code from the phone you use now', currentCode, setCurrentCode)}
           {codeField('new-code', on ? 'Code from the new phone' : 'Code the app shows', code, setCode)}
+          {askPassword && (
+            <div>
+              <label className="label" htmlFor="two-step-password">
+                Your password
+              </label>
+              <input id="two-step-password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="field max-w-64" />
+            </div>
+          )}
           <div className="flex gap-2">
             <button type="submit" className="btn btn-primary" disabled={busy}>
               Turn on

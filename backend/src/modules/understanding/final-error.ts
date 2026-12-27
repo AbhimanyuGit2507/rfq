@@ -3,6 +3,16 @@ import { UnrecoverableError } from 'bullmq';
 /** Trying again would change nothing. The message is shown to the rep. */
 export class FinalError extends UnrecoverableError {}
 
+/** Requests that are kept, and read by themselves later. */
+export const HELD = ['plan.ended', 'limit.reached'] as const;
+
+/** The day's limit for the AI is used up. The request is kept, and read when there is room again. */
+export class LimitReachedError extends FinalError {
+  constructor() {
+    super('Today’s limit for reading requests is used up. This one is kept and will be read within a day.');
+  }
+}
+
 /** The plan of the workspace has ended. The request is kept, and read when the plan runs again. */
 export class PlanEndedError extends FinalError {
   constructor() {

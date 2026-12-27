@@ -2,6 +2,8 @@ import { Body, Controller, Delete, Get, HttpStatus, Param, Post } from '@nestjs/
 import { z } from 'zod';
 import { sha256Hex } from '../../common/crypto.js';
 import { lastDayOver, mintBuyerLink } from './buyer-link.js';
+import { differsFromRequest } from './line-words.js';
+import { QuotationsService } from './quotations.service.js';
 import { newWords } from './new-words.js';
 import { createAcceptanceOrder } from '../orders/acceptance.js';
 import { AppError } from '../../common/errors.js';
@@ -56,6 +58,7 @@ export class BuyerLinksController {
     private readonly followups: FollowupsService,
     private readonly audit: AuditService,
     private readonly events: EventsGateway,
+    private readonly quotes: QuotationsService,
   ) {}
 
   @Post('quotes/:id/buyer-link')
@@ -215,6 +218,7 @@ export class BuyerLinksController {
           extendedPrice: l.extended_price.toString(),
           leadTimeDays: l.lead_time_days,
           note: l.note,
+          differs: differsFromRequest(l),
         })),
       };
     });
@@ -245,9 +249,10 @@ export class BuyerLinksController {
           owner_user_id: string | null;
           rfq_id: string | null;
           outcome: string | null;
+          status: string;
         }>
       >`
-        SELECT current_version, quote_number, owner_user_id, rfq_id, outcome FROM public.quotations
+        SELECT status, current_version, quote_number, owner_user_id, rfq_id, outcome FROM public.quotations
         WHERE id = ${link.quotation_id}::uuid FOR UPDATE`;
       if (!q) throw new AppError('NOT_FOUND', 'Quote not found', HttpStatus.NOT_FOUND);
       const { status } = await tx.buyerQuoteLink.findUniqueOrThrow({
@@ -301,6 +306,8 @@ export class BuyerLinksController {
           note,
         },
       });
+      // An answer is proof that the link was sent, also when nobody said so.
+      if (q.status === 'approved') await this.quotes.sentInTx(tx, route.tenant_id, { id: link.quotation_id, current_version: q.current_version }, null);
       if (body.action === 'accept') {
         await tx.quotation.update({ where: { id: link.quotation_id }, data: { outcome: 'won' } });
         await this.followups.cancelAllForQuotation(tx, link.quotation_id, 'buyer_accepted_link');

@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { firstName, inMoney, longDate } from '../../common/buyer-words.js';
 import { reportError } from '../../common/error-tracking.js';
 import { AppError } from '../../common/errors.js';
 import { planEnded } from '../billing/plan.service.js';
@@ -158,8 +159,9 @@ export class FollowupsService {
         // Deterministic fallback opener
       }
 
+      const name = firstName(hdr.contactName);
       const subject = `Follow-up: Quote ${quote.q.quote_number}`;
-      const body = `Hi ${hdr.contactName ?? 'there'},\n\n${opener}\n\nQuote ${quote.q.quote_number} total: ${hdr.currency ?? 'USD'} ${Number(quote.v.total ?? 0).toFixed(2)} (valid until ${hdr.validUntil ?? 'TBD'}).\n\nPlease let us know if we can help move this forward.`;
+      const body = `${name ? `Hi ${name}` : 'Hello'},\n\n${opener}\n\nQuote ${quote.q.quote_number} is ${inMoney(quote.v.total, hdr.currency)} in total${hdr.validUntil ? `, and its prices are good until ${longDate(hdr.validUntil)}` : ''}.\n\nIf you would like to order, or if anything has changed, please reply to this email.`;
 
       const wonRace = await this.tenancy.withTenant(tenantId, async (tx) => {
         const claimed = await tx.followup.updateMany({

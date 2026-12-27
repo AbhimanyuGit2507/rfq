@@ -125,6 +125,17 @@ def _score_header_row(rows: list[list[str]], idx: int) -> float:
     return score
 
 
+def _within_width(row: list[Any], sheet_name: str, warnings: list[str]) -> list[Any]:
+    """Every row is made as wide as the widest, so one endless row would fill the memory."""
+    if len(row) <= MAX_COLS:
+        return row
+    if any(str(c).strip() for c in row[MAX_COLS:] if c is not None):
+        said = f"“{sheet_name}” has more than {MAX_COLS} columns; the columns after that were not read"
+        if said not in warnings:
+            warnings.append(said)
+    return row[:MAX_COLS]
+
+
 def _extract_table_from_rows(
     attachment_id: str,
     sheet_name: str,
@@ -253,7 +264,7 @@ def parse_xlsx(attachment_id: str, data: bytes) -> dict[str, Any]:
             raw_rows: list[list[str]] = []
             sheet.reset_dimensions()
             for row in sheet.iter_rows(max_row=MAX_ROWS_PER_SHEET + 35, values_only=True):
-                raw_rows.append([_normalise_cell(v) for v in row[:MAX_COLS]])
+                raw_rows.append([_normalise_cell(v) for v in _within_width(row, sheet.title, warnings)])
                 cells_left -= len(raw_rows[-1])
                 if cells_left < 0:
                     raise ValueError("Workbook has more cells than can be read")
@@ -286,10 +297,15 @@ def parse_xls(attachment_id: str, data: bytes) -> dict[str, Any]:
         warnings.append(f"Workbook exceeded {MAX_SHEETS} sheets; truncated")
         targets = targets[:MAX_SHEETS]
 
+    cells_left = MAX_CELLS
     for sh in targets:
         raw_rows: list[list[str]] = []
         for r_idx in range(min(sh.nrows, MAX_ROWS_PER_SHEET + 35)):
-            raw_rows.append([_normalise_cell(sh.cell_value(r_idx, c_idx)) for c_idx in range(sh.ncols)])
+            row = sh.row_values(r_idx, 0, MAX_COLS + 1)
+            raw_rows.append([_normalise_cell(v) for v in _within_width(row, sh.name, warnings)])
+            cells_left -= len(raw_rows[-1])
+            if cells_left < 0:
+                raise ValueError("Workbook has more cells than can be read")
         tbl = _extract_table_from_rows(attachment_id, sh.name, raw_rows, warnings)
         if tbl:
             tables.append(tbl)
@@ -318,7 +334,7 @@ def parse_csv(attachment_id: str, data: bytes) -> dict[str, Any]:
     reader = csv.reader(io.StringIO(text), dialect)
     raw_rows: list[list[str]] = []
     for row in reader:
-        raw_rows.append([c.strip() for c in row])
+        raw_rows.append([c.strip() for c in _within_width(row, "CSV", warnings)])
         if len(raw_rows) >= MAX_ROWS_PER_SHEET + 35:
             warnings.append(f"CSV exceeded {MAX_ROWS_PER_SHEET} rows; truncated")
             break

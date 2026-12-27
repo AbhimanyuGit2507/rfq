@@ -18,6 +18,7 @@ const TABS = [
   { id: 'sent', label: 'Sent' },
   { id: 'failed', label: 'Failed to read' },
   { id: 'duplicates', label: 'Duplicates' },
+  { id: 'closed', label: 'Closed' },
 ] as const;
 
 export function InboxPage() {
@@ -230,6 +231,7 @@ export function InboxPage() {
             <label className="label" htmlFor="upload-body">
               What the buyer wrote
             </label>
+            <p className="mb-1 text-xs text-slate-600">Include the line with their name and address if you have it.</p>
             <textarea id="upload-body" rows={7} value={uploadBody} onChange={(e) => setUploadBody(e.target.value)} className="field" />
           </div>
           <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 focus-within:outline-2 focus-within:outline-blue-600 hover:border-blue-500">

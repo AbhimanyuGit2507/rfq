@@ -42,8 +42,12 @@ it('quotes with the prices, breaks and part numbers of the lists', async () => {
   expect(version.lines.map((l: any) => [l.sku_snapshot, Number(l.unit_price)])).toEqual([['HB-1', 1.2], ['HB-2', 0.8]]);
 
   // A newer file replaces that customer's prices and leaves everyone else's.
-  const again = (await send('prices', csv('Customer,Item,Price', 'C-1,HB-1,1.40'))).body;
-  expect(again.saved).toEqual({ added: 0, updated: 1 });
+  await send('prices', csv('Customer,Item,Price', 'C-1,HB-1,1.30', 'C-1,HB-2,0.70'));
+  const newer = csv('Customer,Item,Price', 'C-1,HB-1,1.40');
+  // Said before anything is saved: a short file would otherwise quietly end the prices it leaves out.
+  expect((await send('prices', newer, { save: false })).body.notes).toEqual([expect.stringMatching(/^1 price from an earlier file is not in this one/)]);
+  const again = (await send('prices', newer)).body;
+  expect(again.saved).toEqual({ added: 0, updated: 1, removed: 1 });
   const rules = (await s.api('get', '/v1/price-rules').expect(200)).body;
   expect(rules.fromFile).toBe(2);
 });

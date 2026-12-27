@@ -32,6 +32,7 @@ import {
   ThresholdConfig,
 } from '@cd/pricing';
 import { loadDefaultPack } from '@cd/vertical-packs';
+import { asItemName } from '../quotations/line-words.js';
 import { TenantTx } from '../tenancy/tenancy.service.js';
 
 export interface RecomputeLineInput {
@@ -39,6 +40,8 @@ export interface RecomputeLineInput {
   lineNo: number;
   rfqLineId?: string | null;
   rawBuyerText: string | null;
+  /** What a line that is not in the catalog is called on the quote. Left out: what the buyer wrote. */
+  description?: string | null;
   catalogItemId: string | null;
   requestedQty: string | null;
   requestedUom: string | null;
@@ -243,7 +246,7 @@ export class QuotePricingService {
           priced,
           skuSnapshot: null,
           mpnSnapshot: null,
-          descriptionSnapshot: l.rawBuyerText,
+          descriptionSnapshot: l.description ?? asItemName(l.rawBuyerText, l.requestedQty, l.requestedUom),
           stockAvailable: null,
         });
         lineContexts.push({

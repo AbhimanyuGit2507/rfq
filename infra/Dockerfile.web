@@ -1,4 +1,4 @@
-FROM node:22-slim AS build
+FROM node:22.24.0-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/
@@ -14,9 +14,11 @@ COPY packages/vertical-packs ./packages/vertical-packs
 COPY frontend ./frontend
 # https://www.example.com: puts the full address into the public pages, for search engines and link previews.
 ARG SITE_URL=
-RUN npm run build -w @cd/contracts -w @cd/vertical-packs && SITE_URL=$SITE_URL npm run build -w @cd/frontend
+# Who runs the site: shown in the footer and on the privacy page.
+ARG COMPANY_NAME= COMPANY_ADDRESS= COMPANY_EMAIL=
+RUN npm run build -w @cd/contracts -w @cd/vertical-packs && SITE_URL=$SITE_URL VITE_COMPANY_NAME=$COMPANY_NAME VITE_COMPANY_ADDRESS=$COMPANY_ADDRESS VITE_COMPANY_EMAIL=$COMPANY_EMAIL npm run build -w @cd/frontend
 
-FROM caddy:2-alpine
+FROM caddy:2.11.9-alpine
 COPY infra/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/frontend/dist /srv
 # Certificates are kept in /data. A new volume takes its owner from the image.

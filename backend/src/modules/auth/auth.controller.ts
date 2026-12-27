@@ -20,6 +20,8 @@ const MfaConfirmSchema = z.object({
   code: z.string().length(6),
   /** Code from the authenticator already in use; required when there is one. */
   currentCode: z.string().length(6).optional(),
+  /** Required the first time, by whoever has one: a screen left open is not enough to lock its owner out. */
+  password: z.string().max(200).optional(),
 });
 
 const LinkTokenSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
@@ -308,12 +310,7 @@ export class AuthController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(MfaConfirmSchema)) body: z.infer<typeof MfaConfirmSchema>,
   ) {
-    await this.auth.confirmMfa({
-      userId: session.userId,
-      tenantId: session.tenantId,
-      email: session.email,
-      ...body,
-    });
+    await this.auth.confirmMfa(session, body);
     return { ok: true };
   }
 }

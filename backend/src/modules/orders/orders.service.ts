@@ -1,11 +1,18 @@
+import { isDeepStrictEqual } from 'node:util';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { type ExtractedHeader, type FreightConfig, inCurrency, type ItemPricingData, type MatchResult, type UomConversion } from '@cd/contracts';
 import { compareOrder, dec, OrderDiffItem, roundHalfUp } from '@cd/pricing';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
+import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { visiblePage } from '../auth/request-visibility.js';
+import { firstName } from '../../common/buyer-words.js';
+import { buyerOf } from '../customers/buyer-of.js';
+import { assertInErp } from '../customers/new-customer.js';
+import { askedForQuote, type Sender } from '../customers/quote-sender.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
-import { buildOrderDocument, convertOrderLine } from '../erp/erp-document.js';
+import { type BuiltDocument, buildOrderDocument, convertOrderLine } from '../erp/erp-document.js';
 import { buildOrderErpReference, DocumentSource, DocumentTarget, ErpService } from '../erp/erp.service.js';
 import { normId } from '../catalog/normalise.js';
 import { QuotePricingService } from '../pricing/quote-pricing.service.js';
@@ -13,7 +20,7 @@ import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { documentFromQuote } from '../erp/quote-document.js';
-import { assertNotAlreadyWritten, isAcceptance, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
+import { acceptedSince, assertNotAlreadyWritten, isAcceptance, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
 
 /**
  * How a difference was settled. Other values (such as `waive`) only acknowledge it: the order then
@@ -25,6 +32,8 @@ const REMOVE_LINE = 'remove_line';
 const CHOOSE_ITEM = 'choose_item';
 
 const LINKABLE = ['approved', 'sent'];
+/** Versions a buyer may have been given. One that was replaced since still is what they ordered from. */
+const WAS_APPROVED = { OR: [{ status: { in: LINKABLE } }, { approved_at: { not: null } }] };
 
 /** The buyer's own price for a line, when extraction found one. */
 function readPoPrice(attributes: unknown): { price: string | null; uom: string | null } {
@@ -52,6 +61,9 @@ function sameDifference(a: OrderDifference, b: OrderDiffItem): boolean {
   );
 }
 
+const isUnchanged = (a: OrderDifference, b: OrderDiffItem) =>
+  sameDifference(a, b) && a.severity === b.severity && isDeepStrictEqual(a.data ?? {}, JSON.parse(JSON.stringify(b.data ?? {})));
+
 @Injectable()
 export class OrdersService {
   constructor(
@@ -68,7 +80,7 @@ export class OrdersService {
     const orderId = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const rfq = await tx.rfq.findUnique({
         where: { id: params.rfqId },
-        include: { lines: { orderBy: { line_no: 'asc' } } },
+        include: { lines: { orderBy: { line_no: 'asc' } }, message: { select: { sender_address: true, channel: true, in_reply_to: true, references_ids: true } } },
       });
       if (!rfq) return null;
 
@@ -130,29 +142,45 @@ export class OrdersService {
     return new Map(((run?.output ?? []) as unknown as MatchResult[]).map((m) => [m.lineNo, m]));
   }
 
-  /** The quote a PO answers: the one it names, or one to the same customer with at least 60% of the items. */
+  /** The quote an order says it answers, whoever sent it. */
+  private async namedQuote(tx: TenantTx, number: string | null | undefined, relatedId: string | null) {
+    if (number) {
+      const named = await tx.quotation.findFirst({ where: { quote_number: number } });
+      if (named) return named;
+      // The buyer may quote the document number they saw on the QuickBooks estimate
+      const log = await tx.erpWritebackLog.findFirst({ where: { erp_reference: number, status: 'SUCCESS' } });
+      if (log) return tx.quotation.findUnique({ where: { id: log.quotation_id } });
+      return null;
+    }
+    return relatedId ? tx.quotation.findUnique({ where: { id: relatedId } }) : null;
+  }
+
+  /**
+   * The quote a PO answers: the one it names, or one to the same customer with at least 60% of the items.
+   * Quote numbers can be guessed and carry a customer's prices, so naming one is not enough: it has to be
+   * theirs, or a colleague put the order in.
+   */
   private async findQuote(
     tx: TenantTx,
-    rfq: { customer_id: string | null; related_quote_id: string | null },
+    rfq: { customer_id: string | null; related_quote_id: string | null; message: Sender & { channel: string } },
     hdr: Partial<ExtractedHeader>,
     poItemIds: Set<string>,
   ) {
-    if (hdr.quoteReference) {
-      const named = await tx.quotation.findFirst({ where: { quote_number: hdr.quoteReference } });
-      if (named) return { quote: named, named: true };
-      // The buyer may quote the document number they saw on the QuickBooks estimate
-      const log = await tx.erpWritebackLog.findFirst({ where: { erp_reference: hdr.quoteReference, status: 'SUCCESS' } });
-      if (log) return { quote: await tx.quotation.findUnique({ where: { id: log.quotation_id } }), named: true };
-    } else if (rfq.related_quote_id) {
-      const related = await tx.quotation.findUnique({ where: { id: rfq.related_quote_id } });
-      if (related) return { quote: related, named: true };
+    const named = await this.namedQuote(tx, hdr.quoteReference, rfq.related_quote_id);
+    if (named) {
+      const theirs =
+        rfq.customer_id && named.customer_id
+          ? named.customer_id === rfq.customer_id
+          : rfq.message.channel === 'UPLOAD' || (await askedForQuote(tx, named, rfq.message));
+      return theirs ? { quote: named, named: true } : { quote: null, named: false };
     }
     if (!rfq.customer_id || poItemIds.size === 0) return { quote: null, named: false };
 
     const candidates = await tx.quotation.findMany({
       where: {
         customer_id: rfq.customer_id,
-        status: 'sent',
+        // Also one that is being revised: the buyer has the version before.
+        OR: [{ status: 'sent' }, { versions: { some: { sent_at: { not: null } } } }],
         created_at: { gte: new Date(Date.now() - 120 * 86_400_000) },
       },
       orderBy: { created_at: 'desc' },
@@ -167,13 +195,15 @@ export class OrdersService {
     return { quote: alike, named: false };
   }
 
-  /** The version the buyer has seen: the latest one approved or sent, not a draft made since. */
+  /** The version the buyer has: the latest one sent to them, or else the latest approved. Never a draft made since. */
   private async quotedVersion(tx: TenantTx, quotationId: string): Promise<number | null> {
-    const seen = await tx.quoteVersion.findFirst({
-      where: { quotation_id: quotationId, status: { in: LINKABLE } },
+    const approved = await tx.quoteVersion.findMany({
+      where: { quotation_id: quotationId, ...WAS_APPROVED },
       orderBy: { version: 'desc' },
-      select: { version: true },
+      select: { version: true, sent_at: true },
     });
+    const links = await tx.buyerQuoteLink.findMany({ where: { quotation_id: quotationId }, select: { version: true } });
+    const seen = approved.find((v) => v.sent_at || links.some((l) => l.version === v.version)) ?? approved[0];
     if (seen) return seen.version;
     const q = await tx.quotation.findUnique({ where: { id: quotationId }, select: { current_version: true } });
     return q?.current_version ?? null;
@@ -186,7 +216,8 @@ export class OrdersService {
     // stated prices are not the order's.
     const rfqLines = isAcceptance(order.header)
       ? []
-      : await tx.rfqLine.findMany({ where: { rfq_id: order.rfq_id }, select: { line_no: true, attributes: true } });
+      : await tx.rfqLine.findMany({ where: { rfq_id: order.rfq_id }, select: { line_no: true, attributes: true, description_raw: true } });
+    const descriptions = new Map(rfqLines.map((l) => [l.line_no, l.description_raw]));
     const attributes = new Map(rfqLines.map((l) => [l.line_no, l.attributes]));
     const settings = await tx.tenantSettings.findFirst({ select: { vertical_pack: true } });
     const uomSynonyms = loadDefaultPack(settings?.vertical_pack ?? 'fasteners').spec.uom_synonyms;
@@ -222,11 +253,19 @@ export class OrdersService {
           })
         : null;
 
+    // Quoted lines the catalog has no item for can only be told by their words.
+    const unlisted = (quote?.lines ?? []).filter((ql) => !ql.is_freight && !ql.catalog_item_id);
+    const textOf = (ql: (typeof unlisted)[number]) => ql.description_snapshot ?? ql.raw_buyer_text ?? `Line ${ql.line_no}`;
+
     return {
       quote,
       uomSynonyms,
+      unlisted: unlisted.map((ql) => ({ quoteLineId: ql.id, text: textOf(ql) })),
       lines: lines.map((l) => {
         const item = l.catalog_item_id ? (items.get(l.catalog_item_id) ?? null) : null;
+        const said = normId(descriptions.get(l.line_no) ?? '');
+        const same = item ? undefined : unlisted.find((ql) => ql.id === l.quote_line_id) ?? unlisted.find((ql) => said && normId(textOf(ql)) === said);
+        const offCatalog = same ? { id: same.id, text: textOf(same), uom: same.uom, unitPrice: same.unit_price.toFixed(), qty: same.qty.toFixed() } : null;
         const qty = l.qty?.toFixed() ?? null;
         const conv = item ? convertOrderLine({ lineNo: l.line_no, qty, uom: l.uom }, item.pricing, uomSynonyms) : null;
         // A price stated for another unit ("per C") is brought to the line's own unit when it can be
@@ -240,6 +279,7 @@ export class OrdersService {
         return {
           row: l,
           item,
+          offCatalog,
           qty,
           conv,
           poPrice,
@@ -255,15 +295,15 @@ export class OrdersService {
    * settled is kept, unless what they settled has changed.
    */
   private async refreshDifferences(tx: TenantTx, order: InboundOrder): Promise<void> {
-    const { quote, lines } = await this.loadOrder(tx, order);
-    const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { received_at: true } });
+    const { quote, lines, unlisted } = await this.loadOrder(tx, order);
+    const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { received_at: true, related_quote_id: true } });
     const matches = await this.matchesOf(tx, order.rfq_id);
     const hdr = (order.header ?? {}) as Partial<ExtractedHeader>;
     const quoteHdr = (quote?.header ?? {}) as Record<string, string | null>;
-    const quoteLines = (quote?.lines ?? []).filter((l) => !l.is_freight && l.catalog_item_id);
+    const quoteLines = (quote?.lines ?? []).filter((l) => !l.is_freight);
 
     for (const l of lines) {
-      const quoteLineId = quoteLines.find((ql) => ql.catalog_item_id === l.row.catalog_item_id)?.id ?? null;
+      const quoteLineId = l.item ? (quoteLines.find((ql) => ql.catalog_item_id === l.item!.id)?.id ?? null) : (l.offCatalog?.id ?? null);
       if (quoteLineId !== l.row.quote_line_id) {
         await tx.inboundOrderLine.update({ where: { id: l.row.id }, data: { quote_line_id: quoteLineId } });
       }
@@ -277,15 +317,19 @@ export class OrdersService {
       orderShipTo: hdr.shipTo?.raw ?? null,
       quoteLines: quoteLines.map((ql) => ({
         quoteLineId: ql.id,
-        catalogItemId: ql.catalog_item_id!,
-        sku: ql.sku_snapshot,
-        baseQty: ql.base_qty.toFixed(),
+        catalogItemId: ql.catalog_item_id ?? ql.id,
+        sku: ql.sku_snapshot ?? unlisted.find((u) => u.quoteLineId === ql.id)?.text ?? null,
+        baseQty: ql.catalog_item_id ? ql.base_qty.toFixed() : ql.qty.toFixed(),
         unitPrice: ql.unit_price.toFixed(),
         uom: ql.uom,
-        unitFactor: ql.conversion_factor.toFixed(),
+        unitFactor: ql.catalog_item_id ? ql.conversion_factor.toFixed() : null,
       })),
       orderLines: lines.map((l) => {
         const match = matches.get(l.row.line_no);
+        if (l.offCatalog) {
+          const sameUnit = !l.row.uom || l.row.uom.trim().toUpperCase() === l.offCatalog.uom.toUpperCase();
+          return { orderLineId: l.row.id, lineNo: l.row.line_no, catalogItemId: l.offCatalog.id, baseQty: sameUnit ? l.qty : null, unitPrice: l.poPrice, uom: l.row.uom ?? l.offCatalog.uom };
+        }
         return {
           orderLineId: l.row.id,
           lineNo: l.row.line_no,
@@ -296,11 +340,13 @@ export class OrdersService {
           unitFactor: l.priceFactor,
           matchReason: match?.reason ?? null,
           alternatives: match?.alternatives ?? [],
+          quoteLines: unlisted.filter((u) => !lines.some((other) => other.offCatalog?.id === u.quoteLineId)),
         };
       }),
     }).map((d) => ({ ...d, message: inCurrency(d.message, currency) }));
     // Without a quote there is nothing to differ from, but an uncertain item still needs a person
     const wanted = quote ? all : all.filter((d) => d.data?.needsChoice);
+    wanted.push(...(await this.quoteDoubts(tx, order, hdr.quoteReference, rfq?.related_quote_id ?? null)));
     const twice = await this.samePurchaseOrder(tx, order);
     if (twice) {
       wanted.push({
@@ -313,9 +359,11 @@ export class OrdersService {
 
     const stored = await tx.orderDifference.findMany({ where: { order_id: order.id } });
     const settled = stored.filter((d) => d.resolved_at);
-    await tx.orderDifference.deleteMany({ where: { order_id: order.id, resolved_at: null } });
+    // One that is still true is kept as it is: somebody may have it open.
+    const kept = stored.filter((s) => !s.resolved_at && wanted.some((d) => isUnchanged(s, d)));
+    await tx.orderDifference.deleteMany({ where: { order_id: order.id, resolved_at: null, id: { notIn: kept.map((s) => s.id) } } });
     for (const d of wanted) {
-      if (settled.some((s) => sameDifference(s, d))) continue;
+      if (settled.some((s) => sameDifference(s, d)) || kept.some((s) => isUnchanged(s, d))) continue;
       await tx.orderDifference.create({
         data: {
           tenant_id: order.tenant_id,
@@ -329,6 +377,45 @@ export class OrdersService {
         },
       });
     }
+  }
+
+  /** What is uncertain about the quote itself: whose it is, and which version of it was ordered. */
+  private async quoteDoubts(tx: TenantTx, order: InboundOrder, number: string | null | undefined, relatedId: string | null): Promise<OrderDiffItem[]> {
+    if (isAcceptance(order.header)) return [];
+    if (!order.quote_id) {
+      const named = await this.namedQuote(tx, number, relatedId);
+      if (!named) return [];
+      const owner = named.customer_id ? (await tx.customer.findUnique({ where: { id: named.customer_id }, select: { name: true } }))?.name : null;
+      return [
+        {
+          kind: 'QUOTE_NOT_THEIRS',
+          severity: 'critical',
+          message: `This order names quote ${named.quote_number}, which was made for ${owner ?? 'somebody else'}. ${order.customer_id ? 'It came from another customer' : 'We do not know this sender'}, so its prices are not used`,
+          data: { quoteId: named.id },
+        },
+      ];
+    }
+    const doubts: OrderDiffItem[] = [];
+    const [newest] = await tx.quoteVersion.findMany({
+      where: { quotation_id: order.quote_id, version: { gt: order.quote_version ?? 0 } },
+      orderBy: { version: 'desc' },
+      take: 1,
+      select: { version: true, status: true, approved_at: true },
+    });
+    if (newest) {
+      const ready = LINKABLE.includes(newest.status) || newest.approved_at !== null;
+      doubts.push({
+        kind: 'NEWER_VERSION',
+        severity: ready ? 'critical' : 'warning',
+        message: ready
+          ? `This is checked against version ${order.quote_version} of the quote. There is a version ${newest.version} too. Which one did they order from?`
+          : `This is checked against version ${order.quote_version}, which the buyer has. Version ${newest.version} is still being prepared`,
+        data: ready ? { version: newest.version, quoteId: order.quote_id } : undefined,
+      });
+    }
+    const accepted = await acceptedSince(tx, order);
+    if (accepted) doubts.push(accepted);
+    return doubts;
   }
 
   /** An earlier order from this customer with the same number, however it was typed. */
@@ -357,7 +444,7 @@ export class OrdersService {
   async resolveDifference(
     tenantId: string,
     orderId: string,
-    input: { diffId: string; resolution: string; catalogItemId?: string },
+    input: { diffId: string; resolution: string; catalogItemId?: string; quoteLineId?: string },
     userId: string,
     /** Whether this person may agree to a price under the lowest margin. */
     canApprove: boolean,
@@ -369,10 +456,11 @@ export class OrdersService {
       const invalid = (message: string) => new AppError('VALIDATION_FAILED', message, HttpStatus.BAD_REQUEST);
 
       const chosenItemId = input.catalogItemId;
-      const resolution = chosenItemId ? CHOOSE_ITEM : input.resolution;
-      if (chosenItemId || needsChoice(diff)) {
+      const chosen = chosenItemId ?? input.quoteLineId;
+      const resolution = chosen ? CHOOSE_ITEM : input.resolution;
+      if (chosen || needsChoice(diff)) {
         if (!diff.order_line_id) throw invalid('This difference is not about one line');
-        if (!chosenItemId && resolution !== REMOVE_LINE) {
+        if (!chosen && resolution !== REMOVE_LINE) {
           throw invalid('Choose the item for this line, or remove the line from the order');
         }
       }
@@ -398,6 +486,11 @@ export class OrdersService {
         if (!item?.is_active) throw invalid('That catalog item does not exist or is inactive');
         await tx.inboundOrderLine.update({ where: { id: diff.order_line_id! }, data: { catalog_item_id: item.id } });
         await this.refreshDifferences(tx, order);
+      } else if (input.quoteLineId) {
+        const { unlisted } = await this.loadOrder(tx, order);
+        if (!unlisted.some((u) => u.quoteLineId === input.quoteLineId)) throw invalid('That line is not on the quote, or it has a catalog item');
+        await tx.inboundOrderLine.update({ where: { id: diff.order_line_id! }, data: { catalog_item_id: null, quote_line_id: input.quoteLineId } });
+        await this.refreshDifferences(tx, order);
       }
       return updated;
     });
@@ -420,7 +513,7 @@ export class OrdersService {
   }
 
   /** Links an order to the quote it answers and compares the two. */
-  async linkQuote(tenantId: string, orderId: string, quotationId: string, userId: string) {
+  async linkQuote(tenantId: string, orderId: string, quotationId: string, userId: string, version?: number) {
     return this.tenancy.withTenant(tenantId, async (tx) => {
       const order = await this.editableOrder(tx, orderId);
       const quote = await tx.quotation.findUnique({ where: { id: quotationId } });
@@ -428,11 +521,14 @@ export class OrdersService {
       if (order.customer_id && quote.customer_id && order.customer_id !== quote.customer_id) {
         throw new AppError('VALIDATION_FAILED', 'That quote was made for another customer', HttpStatus.BAD_REQUEST);
       }
+      if (version !== undefined && !(await tx.quoteVersion.count({ where: { quotation_id: quote.id, version, ...WAS_APPROVED } }))) {
+        throw new AppError('VALIDATION_FAILED', `Version ${version} of this quote was never approved`, HttpStatus.BAD_REQUEST);
+      }
       const linked = await tx.inboundOrder.update({
         where: { id: order.id },
         data: {
           quote_id: quote.id,
-          quote_version: await this.quotedVersion(tx, quote.id),
+          quote_version: version ?? (await this.quotedVersion(tx, quote.id)),
           customer_id: order.customer_id ?? quote.customer_id,
           updated_at: new Date(),
         },
@@ -453,6 +549,18 @@ export class OrdersService {
   }
 
   async approveOrder(tenantId: string, orderId: string, userId: string) {
+    // Compared once more: the quote may have been revised, or accepted online, since the order came in.
+    const news = await this.tenancy.withTenant(tenantId, async (tx) => {
+      const order = await tx.inboundOrder.findUnique({ where: { id: orderId } });
+      if (order?.status !== 'pending_review' || isAcceptance(order.header)) return 0;
+      const unsettled = { where: { order_id: orderId, resolved_at: null }, select: { message: true } };
+      const before = new Set((await tx.orderDifference.findMany(unsettled)).map((d) => d.message));
+      await this.refreshDifferences(tx, order);
+      return (await tx.orderDifference.findMany(unsettled)).filter((d) => !before.has(d.message)).length;
+    });
+    if (news > 0) {
+      throw new AppError('BLOCKING_EXCEPTIONS', 'There is a new difference since you opened this order. Look at it first.', HttpStatus.BAD_REQUEST);
+    }
     return this.tenancy.withTenant(tenantId, async (tx) => {
       const ord = await tx.inboundOrder.findUnique({
         where: { id: orderId },
@@ -496,13 +604,90 @@ export class OrdersService {
       docType: 'SALES_ORDER',
       build: (tx, target) => this.buildSalesOrder(tx, tenantId, orderId, target),
     });
-    // An export is a file for someone to import. The order is not in an ERP, so it stays open.
-    if (res.status === 'SUCCESS') {
-      await this.tenancy.withTenant(tenantId, (tx) =>
-        tx.inboundOrder.update({ where: { id: orderId }, data: { status: 'written', updated_at: new Date() } }),
-      );
+    // An export is a file for someone to import. That is not the same as being in an ERP.
+    const data = res.status === 'SUCCESS' ? { status: 'written' } : res.status === 'EXPORTED' ? { exported_at: new Date() } : null;
+    if (data) {
+      await this.tenancy.withTenant(tenantId, (tx) => tx.inboundOrder.update({ where: { id: orderId }, data: { ...data, updated_at: new Date() } }));
     }
     return res;
+  }
+
+  /** For an order somebody typed into the ERP themselves, so that it does not wait here and is not written twice. */
+  async markEntered(tenantId: string, orderId: string, userId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const { count } = await tx.inboundOrder.updateMany({ where: { id: orderId, status: 'approved' }, data: { status: 'written', updated_at: new Date() } });
+      if (count === 0) throw new AppError('INVALID_TRANSITION', 'Only an approved order can be marked as entered', HttpStatus.CONFLICT);
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'order.entered_by_hand', entity: 'inbound_order', entityId: orderId });
+      return { ok: true };
+    });
+  }
+
+  /** The order as a person checks it: what was ordered beside what it will cost, before and after approval. */
+  async view(tenantId: string, orderId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const order = await tx.inboundOrder.findUnique({ where: { id: orderId }, include: { lines: { orderBy: { line_no: 'asc' } }, differences: true } });
+      if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
+      const linkedQuote = order.quote_id
+        ? await tx.quotation.findUnique({ where: { id: order.quote_id }, select: { id: true, quote_number: true, rfq_id: true, status: true } })
+        : null;
+      const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id }, select: { id: true, name: true } }) : null;
+      const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { header: true, message: { select: { channel: true, sender_name: true, sender_address: true, sender_check: true } } } });
+      const { quote, lines } = await this.loadOrder(tx, order);
+      const built = quote && customer ? await this.documentOf(tx, order, { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false }) : null;
+      const amounts = new Map(
+        built?.lineNos.map((no, i) => {
+          const l = built.doc.lines[i]!;
+          return [no, { price: l.unitPrice, priceQty: l.qty, priceUom: l.uom, amount: roundHalfUp(dec(l.qty).mul(l.unitPrice), 2) }];
+        }),
+      );
+      const written = await tx.erpWritebackLog.findUnique({
+        where: { tenant_id_idempotency_key: { tenant_id: tenantId, idempotency_key: orderWriteKey(tenantId, order.id) } },
+        select: { status: true, erp_reference: true, response_payload: true },
+      });
+      const header = (quote?.header ?? {}) as Record<string, string | null>;
+      return {
+        ...order,
+        linkedQuote,
+        customer,
+        // An accepted quote hangs off the request it was made for, so its sender is the buyer too.
+        sender: rfq ? buyerOf(rfq.message, rfq.header) : null,
+        senderDoubted: rfq?.message.sender_check === 'fail',
+        lines: order.lines.map((l) => {
+          const read = lines.find((x) => x.row.id === l.id);
+          return { ...l, sku: read?.item?.sku ?? null, name: read?.item?.name ?? read?.offCatalog?.text ?? null, ...(amounts.get(l.line_no) ?? { price: null, amount: null }) };
+        }),
+        freight: built?.doc.freight?.amount ?? null,
+        total: built ? [...amounts.values()].reduce((sum, a) => sum.add(a.amount), dec(built.doc.freight?.amount ?? 0)).toFixed(2) : null,
+        /** What still keeps lines out of the total. */
+        problems: built?.problems.map((p) => p.message) ?? [],
+        shipTo: built?.doc.shipToRef ?? null,
+        paymentTerms: header.terms ?? null,
+        currency: header.currency ?? null,
+        erp: written ? { status: written.status, reference: written.erp_reference, differences: (written.response_payload as { differences?: string[] } | null)?.differences ?? [] } : null,
+      };
+    });
+  }
+
+  /** The quotes this order can be tied to: the customer's own when we know who ordered, the newest first. */
+  async linkableQuotes(who: Pick<AuthenticatedSession, 'tenantId' | 'userId' | 'role'>, orderId: string) {
+    return this.tenancy.withTenant(who.tenantId, async (tx) => {
+      const order = await tx.inboundOrder.findUnique({ where: { id: orderId }, select: { customer_id: true } });
+      if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
+      const seen = await visiblePage(tx, who, 'quotation', { limit: 5_000 });
+      const quotes = await tx.quotation.findMany({
+        where: {
+          versions: { some: WAS_APPROVED },
+          ...(order.customer_id ? { customer_id: order.customer_id } : {}),
+          ...(seen ? { id: { in: seen } } : {}),
+        },
+        orderBy: { created_at: 'desc' },
+        take: 500,
+        select: { id: true, quote_number: true, customer_id: true },
+      });
+      const names = await tx.customer.findMany({ where: { id: { in: quotes.flatMap((q) => q.customer_id ?? []) } }, select: { id: true, name: true } });
+      const nameOf = new Map(names.map((c) => [c.id, c.name]));
+      return { items: quotes.map((q) => ({ id: q.id, quoteNumber: q.quote_number, customerName: q.customer_id ? (nameOf.get(q.customer_id) ?? null) : null })) };
+    });
   }
 
   /** An email telling the buyer what their order was taken as, from the same lines the sales order gets. */
@@ -514,7 +699,7 @@ export class OrdersService {
       const items = await tx.catalogItem.findMany({ where: { erp_item_id: { in: doc.lines.map((l) => l.erpItemId) } }, select: { erp_item_id: true, sku: true } });
       const sku = new Map(items.map((i) => [i.erp_item_id, i.sku]));
       const quote = order.quote_id
-        ? await tx.quoteVersion.findFirst({ where: { quotation_id: order.quote_id }, orderBy: { version: 'desc' }, select: { header: true } })
+        ? await tx.quoteVersion.findFirst({ where: { quotation_id: order.quote_id, version: order.quote_version ?? undefined }, select: { header: true } })
         : null;
       const currency =
         (quote?.header as { currency?: string } | undefined)?.currency ?? (await tx.tenantSettings.findFirst({ select: { currency: true } }))?.currency ?? 'USD';
@@ -526,10 +711,11 @@ export class OrdersService {
         total = total.add(extended);
         return `- ${[`${dec(l.qty).toFixed()} ${l.uom}`, sku.get(l.erpItemId), l.description].filter(Boolean).join('  ')} at ${money(dec(l.unitPrice), 6)}, ${money(extended)}`;
       });
-      const name = rfq?.message.sender_name?.trim().split(/\s+/)[0];
+      const buyer = rfq ? buyerOf(rfq.message, rfq.header) : null;
+      const name = firstName(buyer?.name);
       const number = order.buyer_po_number;
       return {
-        to: rfq?.message.sender_address ?? null,
+        to: buyer?.address ?? null,
         subject: number ? `Your order ${number} is confirmed` : 'Your order is confirmed',
         body: [
           `Hello${name ? ` ${name}` : ''},`,
@@ -563,7 +749,7 @@ export class OrdersService {
       const why = order.status === 'written' ? 'This order is already in the ERP' : 'Approve the order first';
       throw new AppError('INVALID_TRANSITION', why, HttpStatus.CONFLICT);
     }
-    const { quote, lines, uomSynonyms } = await this.loadOrder(tx, order);
+    const { quote } = await this.loadOrder(tx, order);
     if (!order.quote_id || !quote) {
       const candidates = order.customer_id
         ? await tx.quotation.findMany({
@@ -580,7 +766,7 @@ export class OrdersService {
         { reason: 'ORDER_NOT_LINKED', candidates },
       );
     }
-    if (!LINKABLE.includes(quote.status) && quote.status !== 'superseded') {
+    if (!LINKABLE.includes(quote.status) && quote.status !== 'superseded' && !quote.approved_at) {
       throw new AppError('INVALID_TRANSITION', 'The linked quote was never approved', HttpStatus.CONFLICT);
     }
     if (!toRead) await assertNotAlreadyWritten(tx, tenantId, order);
@@ -588,10 +774,19 @@ export class OrdersService {
     if (!customer) {
       throw new AppError('VALIDATION_FAILED', 'Customer is required for ERP write-back', HttpStatus.BAD_REQUEST);
     }
+    const built = await this.documentOf(tx, order, target);
+    return { ...built, quotationId: order.quote_id, version: quote.version, idempotencyKey: orderWriteKey(tenantId, order.id) };
+  }
+
+  /** The order as a sales order: its lines at the agreed prices, with what a person decided about each difference. */
+  private async documentOf(tx: TenantTx, order: InboundOrder & { differences: OrderDifference[] }, target: DocumentTarget): Promise<BuiltDocument> {
+    const { quote, lines, uomSynonyms } = await this.loadOrder(tx, order);
+    const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id } }) : null;
+    if (!quote || !order.quote_id || !customer) throw new Error('An order without a quote and a customer has no document');
     const quoteNumber = (await tx.quotation.findUnique({ where: { id: order.quote_id }, select: { quote_number: true } }))?.quote_number;
     // An accepted quote is written exactly as the buyer saw it, line by line.
     if (isAcceptance(order.header)) {
-      const built = await documentFromQuote(tx, {
+      return documentFromQuote(tx, {
         version: quote,
         customer,
         target,
@@ -602,7 +797,6 @@ export class OrdersService {
           buyerPo: (order.header as { buyerReference?: string | null }).buyerReference ?? undefined,
         },
       });
-      return { ...built, quotationId: order.quote_id, version: quote.version, idempotencyKey: orderWriteKey(tenantId, order.id) };
     }
 
     const settled = (kind: string, lineId: string | null, resolution: string) =>
@@ -615,8 +809,9 @@ export class OrdersService {
       ? quoteHdr.shipTo
       : (hdr.shipTo?.raw ?? quoteHdr.shipTo);
     const freight = quote.freight as FreightConfig | null;
+    if (target.needsErpItems) assertInErp(customer);
 
-    const built = buildOrderDocument({
+    return buildOrderDocument({
       head: {
         docType: 'SALES_ORDER',
         reference: buildOrderErpReference(order.id),
@@ -636,8 +831,9 @@ export class OrdersService {
         rawText: l.row.raw_text,
         qty: l.qty,
         uom: l.row.uom,
-        poPrice: l.priceFactor ? l.poPrice : null,
+        poPrice: l.priceFactor || l.offCatalog ? l.poPrice : null,
         item: l.item?.pricing ?? null,
+        offCatalog: l.offCatalog,
         erpItemId: l.item?.erp_item_id ?? null,
         description: l.item?.name ?? null,
         quoted: quote.lines
@@ -661,11 +857,5 @@ export class OrdersService {
       uomSynonyms,
       target: { ...target, currency: quoteHdr.currency ?? undefined },
     });
-    return {
-      ...built,
-      quotationId: order.quote_id,
-      version: quote.version,
-      idempotencyKey: orderWriteKey(tenantId, order.id),
-    };
   }
 }

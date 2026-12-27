@@ -147,7 +147,7 @@ export class MailService {
       return { sender: address, isColleague: Boolean(colleague) };
     });
     const to = replyTo(sender, header.contactEmail ?? null, isColleague);
-    return { to, subject: reply.subject, body: `${reply.text}\n\nSee and accept it online: ${LINK_PLACEHOLDER}` };
+    return { to, subject: reply.subject, body: `${reply.text}\n\nYou can also see and accept the quote online: ${LINK_PLACEHOLDER}` };
   }
 
   /**

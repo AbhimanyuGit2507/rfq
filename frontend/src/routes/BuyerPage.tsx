@@ -46,6 +46,8 @@ interface BuyerQuote {
     extendedPrice: string;
     leadTimeDays: number | null;
     note: string | null;
+    /** Where the item is not what they asked for. */
+    differs: string | null;
   }>;
 }
 
@@ -163,6 +165,7 @@ export function BuyerQuoteLinkPage() {
               <div className="min-w-0 flex-1 basis-56">
                 <p className="font-semibold">{l.sku ?? l.description}</p>
                 {l.sku && <p className="text-sm text-slate-600">{l.description}</p>}
+                {l.differs && <p className="text-sm font-medium text-amber-800">{l.differs}</p>}
                 {l.note && <p className="text-sm text-slate-600">{l.note}</p>}
                 {l.leadTimeDays !== null && l.leadTimeDays > 0 && (
                   <p className="text-sm text-amber-700">Ships in about {l.leadTimeDays === 1 ? '1 day' : `${l.leadTimeDays} days`}</p>

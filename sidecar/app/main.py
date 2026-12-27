@@ -125,11 +125,15 @@ async def render_pages(req: RenderPagesRequest) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=60.0) as client:
         for p in req.pages:
-            png = await (
-                run_in_threadpool(render_pdf_page_png, data, p, req.dpi)
-                if is_pdf
-                else run_in_threadpool(normalise_image_to_png, data)
-            )
+            try:
+                png = await (
+                    run_in_threadpool(render_pdf_page_png, data, p, req.dpi)
+                    if is_pdf
+                    else run_in_threadpool(normalise_image_to_png, data)
+                )
+            except Exception as err:  # noqa: BLE001 - as in parse_attachment
+                logger.warning("Could not render a page: %s", type(err).__name__)
+                raise HTTPException(status_code=422, detail="The page could not be read") from err
             upload_url = (req.uploadUrls or {}).get(str(p))
             if upload_url:
                 put_resp = await client.put(upload_url, content=png, headers={"Content-Type": "image/png"})

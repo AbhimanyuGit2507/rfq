@@ -105,7 +105,7 @@ export const WIRE_SCHEMAS: Record<TaskName, Schema> = {
         lineRef: nstr,
         description: nstr,
         unitPrice: str,
-        uom: str,
+        uom: nstr,
         leadTimeDays: nint,
         moq: nstr,
       }),

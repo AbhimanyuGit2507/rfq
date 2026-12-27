@@ -1,21 +1,25 @@
 # Pilot Operational Runbooks (§28.2)
 
-## 1. Stuck Queue / DLQ Recovery
-- Check `GET /v1/admin/health` and `GET /v1/admin/failed-jobs`.
-- Inspect `stage_runs` and `llm_calls` for the failed `rfq_id`.
-- Fix root cause (e.g., transient sidecar/provider timeout), then trigger `POST /v1/admin/rfqs/:id/replay { "fromStage": "..." }`.
+## 1. Requests That Are Stuck or Failed
+- Every ten minutes the worker looks for requests and mail that no job is left for, and queues them again. After three tries in a day
+  a request is shown as failed.
+- System in the super admin panel shows the queues and the reasons. "Read them again" on a customer's page runs failed requests again and
+  looks for lost ones at once.
+- A rep can run one again on its page. What the AI had already read is reused, so a retry of a long document is not paid twice.
+- One request in detail: `stage_runs` and `llm_calls` for its `rfq_id`, then `POST /v1/admin/rfqs/:id/replay { "fromStage": "..." }`.
 
 ## 2. Model Provider Outage
 - Verify `llm` fallback provider triggers in `llm_calls` (`outcome = 'fallback'`).
-- If both providers fail, pause `catalog.enrich` and inspect `LLM_PRIMARY_*` / `LLM_FALLBACK_*` status.
+- Without an answer a request is tried again for about 85 minutes, then shown as failed. When the provider refuses the key or the account has
+  no credit, everybody with the panel gets an email. Afterwards use "Read them again" on each customer's page.
 
 ## 3. Inbound Mail Silence
 - Check `mailboxes.last_message_at` and `mailboxes.status` (`needs_redirect_fix`).
 - Confirm customer's mailbox rule is a **Redirect** (preserving `From` and `Message-ID`), not a Forward, and check Microsoft 365 outbound auto-forward policy.
 
 ## 4. Bad Release Rollback
-- Start the previous `VERSION` again with `--no-build`, see [going-live.md](going-live.md), section 2. Database migrations are
-  expand-then-contract, so they stay applied.
+- `sh scripts/server.sh back <version>`, see [going-live.md](going-live.md), section 2. Migrations stay applied: they may only add, and what
+  they make unnecessary is removed by a later version.
 
 ## 5. Backup & Restore Drill
 - PostgreSQL managed PITR (≥ 7-day window, RPO ≤ 15 min, RTO ≤ 4 h) + daily `scripts/backup-db.sh` as `cd_backup`.

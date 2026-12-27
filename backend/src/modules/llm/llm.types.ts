@@ -128,7 +128,7 @@ export const ParseVendorReplyOutputSchema = z.object({
       lineRef: z.string().nullable(),
       description: z.string().nullable(),
       unitPrice: DecimalStringSchema,
-      uom: z.string().default('EA'),
+      uom: z.string().nullable().default(null),
       leadTimeDays: z.number().int().nullable().default(null),
       moq: DecimalStringSchema.nullable().default(null),
     }),

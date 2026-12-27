@@ -1,0 +1,13 @@
+# Only for scripts/check-production.sh: what a provider gives you in production, as containers.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_PASSWORD: check, POSTGRES_DB: counterdesk }
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U postgres'], interval: 2s, retries: 30 }
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    healthcheck: { test: ['CMD', 'redis-cli', 'ping'], interval: 2s, retries: 30 }
+  storage:
+    image: rustfs/rustfs:latest
+    environment: { RUSTFS_ACCESS_KEY: check-storage, RUSTFS_SECRET_KEY: check-storage-secret, RUSTFS_ADDRESS: ':9000' }

@@ -74,3 +74,11 @@ jobs:
           curl -sf localhost:8088/security | grep -q 'data-page="security"'
           curl -sf localhost:8088/privacy | grep -q 'data-page="privacy"'
           curl -sf localhost:8088/q/some-link | grep -q 'noindex'
+
+  production-start:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      # Builds all three images and starts them as docs/runbooks/going-live.md says.
+      - run: sh scripts/check-production.sh

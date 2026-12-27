@@ -17,17 +17,19 @@ import {
   ReadChangesOutput,
   ReadScanOutput,
 } from '../llm/llm.types.js';
+import { pastedFrom } from '../customers/buyer-of.js';
+import { knownToQuote, type Sender } from '../customers/quote-sender.js';
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { checkChanges } from './buyer-changes.js';
 import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';
-import { QUEUES } from './pipeline.constants.js';
+import { PARSED_INTENTS, QUEUES } from './pipeline.constants.js';
 import { inTurn } from './turns.js';
 import { FinalError } from './final-error.js';
 import { chunks } from '../../common/chunks.js';
-import { readQuantity, sureQuantity } from './quantity.js';
+import { orderedQuantity, sureQuantity } from './quantity.js';
 import { SidecarClient } from './sidecar.client.js';
 import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
 import { asWritten, inOrderWritten, splitText } from './text-chunks.js';
@@ -37,7 +39,6 @@ const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
 const CLASSIFY_BODY_LIMIT = 24_000;
 /** An answer to a quote is short. Anything longer is read as a request. */
 const ANSWER_LIMIT = 8_000;
-const PARSED_INTENTS = new Set(['NEW_RFQ', 'QUOTE_REVISION', 'PURCHASE_ORDER']);
 
 function bodyForClassify(body: string): string {
   if (body.length <= CLASSIFY_BODY_LIMIT) return body;
@@ -117,7 +118,7 @@ export class UnderstandingService {
       // Classified on an earlier attempt that failed before every parse job was queued. Job ids are
       // fixed per request, so queueing one that is already there changes nothing.
       for (const rfq of loaded.existing) {
-        if (rfq.stage === 'understand.classify' && rfq.status !== 'closed' && PARSED_INTENTS.has(rfq.intent)) {
+        if (rfq.stage === 'understand.classify' && rfq.status !== 'closed' && PARSED_INTENTS.includes(rfq.intent)) {
           await this.enqueueParse(params.tenantId, rfq.id, params.requestId);
         }
       }
@@ -212,7 +213,7 @@ export class UnderstandingService {
         });
 
         createdRfqIds.push(rfqId);
-        if (PARSED_INTENTS.has(intent)) toParse.push(rfqId);
+        if (PARSED_INTENTS.includes(intent)) toParse.push(rfqId);
       }
     });
 
@@ -306,14 +307,24 @@ export class UnderstandingService {
           uploadUrls[String(sp.page)] = await this.storage.getPresignedPutUrl(imgKey, 'image/png', 600);
           imageKeys[sp.page] = imgKey;
         }
-        await this.sidecar.renderPages({
-          url: getUrl,
-          pages: parsed.scanPages.map((s) => s.page),
-          dpi: 200,
-          uploadUrls,
-        });
-        for (const sp of parsed.scanPages) {
-          sp.imageKey = imageKeys[sp.page] ?? '';
+        try {
+          await this.sidecar.renderPages({
+            url: getUrl,
+            pages: parsed.scanPages.map((s) => s.page),
+            dpi: 200,
+            uploadUrls,
+          });
+          for (const sp of parsed.scanPages) {
+            sp.imageKey = imageKeys[sp.page] ?? '';
+          }
+        } catch (err) {
+          if (!(err instanceof FinalError)) throw err;
+          const problem = new FinalError(`“${att.filename}”: ${err.message}`);
+          if (data.intent === 'PURCHASE_ORDER') throw problem;
+          // What could be read of it still counts.
+          unread = problem;
+          parsed.scanPages = [];
+          parsed.warnings.push(problem.message);
         }
       }
 
@@ -356,7 +367,7 @@ export class UnderstandingService {
   /** The quote an email answers in words alone. A file with it is a request to read like any other. */
   private async quoteAnsweredBy(
     tx: TenantTx,
-    rfq: { intent: string; message_id: string; related_quote_id: string | null; header: unknown },
+    rfq: { intent: string; message_id: string; related_quote_id: string | null; header: unknown; message: Sender },
   ) {
     if (!rfq.related_quote_id || rfq.intent === 'PURCHASE_ORDER' || (rfq.header as { separate?: boolean }).separate) return null;
     const files = await tx.attachment.count({
@@ -364,7 +375,8 @@ export class UnderstandingService {
     });
     if (files > 0) return null;
     const quote = await tx.quotation.findUnique({ where: { id: rfq.related_quote_id } });
-    if (!quote) return null;
+    // From somebody else it is a request of its own, which a person ties to a customer.
+    if (!quote || !(await knownToQuote(tx, quote.id, rfq.message))) return null;
     const lines = await tx.quoteLine.findMany({
       where: { version: { quotation_id: quote.id, version: quote.current_version }, is_freight: false },
       orderBy: { line_no: 'asc' },
@@ -570,12 +582,12 @@ export class UnderstandingService {
             .filter(Boolean)
             .join(' ');
 
-          const { qty, unit } = readQuantity(qtyCell);
+          const { qty, unit } = orderedQuantity(qtyCell, uomCell);
           extractedLines.push({
             lineNo: lineNoCounter++,
             rawText: [qtyCell, uomCell, pnRaw, custPnRaw, description].filter(Boolean).join(' '),
             qty,
-            uomRaw: uomCell || unit,
+            uomRaw: unit,
             partNumberRaw: pnRaw || custPnRaw || null,
             descriptionRaw: description || null,
             attributes: mergeAttributes(pack, pack.extract(`${pnRaw} ${description}`), {
@@ -684,8 +696,13 @@ export class UnderstandingService {
       }
     }
     for (const hdr of scanHeaders) extractedHeader = fillHeader(extractedHeader, hdr);
-    extractedHeader.contact.name ??= state.rfq.message.sender_name;
-    extractedHeader.contact.email ??= state.rfq.message.sender_address;
+    // A colleague who pastes a request is not the buyer. The text may say who is.
+    const from =
+      state.rfq.message.channel === 'UPLOAD'
+        ? pastedFrom(state.rfq.message.body_text)
+        : { name: state.rfq.message.sender_name, address: state.rfq.message.sender_address };
+    extractedHeader.contact.email ??= from.address;
+    extractedHeader.contact.name ??= from.name;
 
     // A tender describes its goods over many pages. Beside lines with quantities, those are rules and not items.
     const requirements: string[] = [];
@@ -740,6 +757,7 @@ export class UnderstandingService {
       });
     });
 
+    await this.llm.finished(params.rfqId);
     await this.enqueueCustomers(params);
   }
 }

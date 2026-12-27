@@ -60,7 +60,7 @@ afterAll(async () => s?.close());
 describe('input nobody planned for', () => {
   it('says what is wrong with a field, and not only that something is', async () => {
     const message = async (method: 'post' | 'patch', url: string, body: object) => (await s.api(method, url, body).expect(400)).body.error.message as string;
-    expect(await message('post', '/v1/customers', { name: 'Acme' })).toBe('Fill in the customer number');
+    expect(await message('post', '/v1/customers', { erpCustomerId: 'A-1' })).toBe('Fill in the name');
     expect(await message('patch', '/v1/settings', { quoteValidityDays: 900 })).toBe('Quote validity days: 365 at most');
     expect(await message('patch', '/v1/settings', { branding: { companyName: 'x'.repeat(3000) } })).toBe('Company name: 2000 characters at most');
     expect(await message('patch', '/v1/settings', { branding: { logoDataUrl: 'data:image/gif;base64,AAAA' } })).toBe('The logo has to be a PNG or JPEG picture');

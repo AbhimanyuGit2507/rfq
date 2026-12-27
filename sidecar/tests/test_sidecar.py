@@ -395,3 +395,79 @@ def test_a_file_with_nothing_in_it_is_reported():
     book = io.BytesIO()
     openpyxl.Workbook().save(book)
     assert parse_xlsx("a", book.getvalue())["warnings"] == ["There are no items in this file"]
+
+
+def _peak_mb(work):
+    import tracemalloc
+
+    tracemalloc.start()
+    try:
+        out = work()
+        return out, tracemalloc.get_traced_memory()[1] / 1024 / 1024
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_csv_with_one_very_wide_row_stays_small():
+    data = ("Item,Qty\n" + "a,1\n" * 20_000 + "," * 100_000 + "x\n").encode()
+    out, peak = _peak_mb(lambda: parse_csv("a", data))
+    assert peak < 200
+    assert len(out["tables"][0]["rows"]) == 20_000
+    assert len(out["tables"][0]["headers"]) <= 256
+
+
+def test_columns_that_were_not_read_are_reported():
+    data = ("Item,Qty\nBolt,5\n" + "a," * 400 + "x\n").encode()
+    assert any("columns" in w for w in parse_csv("a", data)["warnings"])
+
+
+def test_a_pdf_page_the_size_of_a_wall_is_rendered_at_the_size_we_use():
+    from app.parsers.pdf_parser import render_pdf_page_png
+
+    doc = fitz.open()
+    doc.new_page(width=14_000, height=14_000)
+    from PIL import Image
+
+    png = render_pdf_page_png(doc.tobytes(), 1)
+    assert max(Image.open(io.BytesIO(png)).size) <= 2000
+
+
+def test_a_picture_that_unpacks_to_far_more_than_it_weighs_is_refused():
+    import pytest
+    from PIL import Image
+
+    from app.parsers.pdf_parser import normalise_image_to_png, render_pdf_page_png
+
+    buf = io.BytesIO()
+    Image.new("1", (30_000, 30_000)).save(buf, format="PNG")
+    with pytest.raises(ValueError):
+        normalise_image_to_png(buf.getvalue())
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_image(page.rect, stream=buf.getvalue())
+    with pytest.raises(ValueError):
+        render_pdf_page_png(doc.tobytes(), 1)
+
+
+def test_a_large_photo_is_still_read():
+    from PIL import Image
+
+    from app.parsers.pdf_parser import normalise_image_to_png
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8_000, 6_000), "white").save(buf, format="JPEG")
+    assert Image.open(io.BytesIO(normalise_image_to_png(buf.getvalue()))).size == (2000, 1500)
+
+
+def test_a_page_that_cannot_be_rendered_is_the_files_fault(monkeypatch):
+    from app import main
+
+    async def fetched(_url):
+        return b"%PDF-broken"
+
+    monkeypatch.setattr(main, "_fetch_bytes", fetched)
+    r = TestClient(app).post(
+        "/v1/render-pages", json={"url": "http://x", "pages": [1]}, headers={"X-Internal-Key": os.environ["INTERNAL_API_KEY"]}
+    )
+    assert r.status_code == 422

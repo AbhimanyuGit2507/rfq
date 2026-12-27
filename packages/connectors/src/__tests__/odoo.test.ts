@@ -10,7 +10,7 @@ import { isPublicAddress, odooIdPrefix, OdooTransport } from '../odoo-client.js'
  * ODOO_RECORD_19=http://127.0.0.1:18069/bench19 (admin/admin). All items and names are made up.
  */
 interface Saved {
-  ids: Record<'bolt' | 'nut' | 'freight' | 'old' | 'buyer' | 'plain' | 'pack', number>;
+  ids: Record<'bolt' | 'nut' | 'freight' | 'old' | 'buyer' | 'plain' | 'pack' | 'abroad', number>;
   calls: Record<string, string[]>;
 }
 
@@ -74,7 +74,11 @@ async function setUp(base: string, database: string): Promise<Saved['ids']> {
   ]);
   await x('res.partner', 'write', [[buyer], { property_product_pricelist: list }]);
   const plain = await x('res.partner', 'create', [{ name: 'Lakeside Fabrication', is_company: true }]);
-  return { bolt, nut, freight, old, buyer, plain, pack };
+  const [euro] = await x('res.currency', 'search', [[['name', '=', 'EUR']]], { limit: 1, context: { active_test: false } });
+  await x('res.currency', 'write', [[euro], { active: true }]);
+  const abroad = await x('res.partner', 'create', [{ name: 'Rotterdam Marine', is_company: true }]);
+  await x('res.partner', 'write', [[abroad], { property_product_pricelist: await x('product.pricelist', 'create', [{ name: 'Europe', currency_id: euro }]) }]);
+  return { bolt, nut, freight, old, buyer, plain, pack, abroad };
 }
 
 describe.each(['18', '19'])('Odoo %s', (version) => {
@@ -201,7 +205,7 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
     expect(buyer).toMatchObject({ name: 'Harbor Marine', isActive: true, creditLimit: null });
     expect(buyer.emailDomains.sort()).toEqual(['harbor.test', 'yard.harbor.test']);
     // Not the people there, nor Odoo's own users and company.
-    expect(customers.map((c) => c.name).sort()).toEqual(['Harbor Marine', 'Lakeside Fabrication']);
+    expect(customers.map((c) => c.name).sort()).toEqual(['Harbor Marine', 'Lakeside Fabrication', 'Rotterdam Marine']);
   });
 
   it('gives the price Odoo would put on the order, at every quantity where it changes', async () => {
@@ -215,6 +219,13 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
     expect(snap.items[id('nut')]).toMatchObject({ unitPrice: '3', priceKind: 'standard', priceBreaks: [{ minQty: '50', unitPrice: '2.7', priceKind: 'contract' }] });
     expect(snap.items[id('nut')]!.qtyAvailable).toBeUndefined();
     expect(snap.items[id('old')]).toMatchObject({ isActive: false });
+  });
+
+  it('says when a price list is in another currency, and uses none of its prices', async () => {
+    const snap = await live('abroad', 'bolt');
+    expect(snap.items[id('bolt')]!.unitPrice).toBeUndefined();
+    expect(snap.priceNote).toMatch(/Europe.*EUR/);
+    expect((await live('buyer', 'bolt')).priceNote).toBeUndefined();
   });
 
   it('calls the list price what it is for everyone else', async () => {

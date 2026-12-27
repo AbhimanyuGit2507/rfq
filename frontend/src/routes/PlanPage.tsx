@@ -76,10 +76,10 @@ export function PlanPage() {
           <Meter label="Requests used" value={(p.used / Math.max(1, p.included)) * 100} warn={p.used >= p.included * 0.8} />
           {p.state !== 'ended' && <p className="mt-2 text-slate-600">
             {p.extra > 0 && p.extraCharge > 0
-              ? `${p.extra.toLocaleString()} above your plan, which adds ${formatMoney(p.extraCharge)} this month. Nothing stops.`
+              ? `${p.extra.toLocaleString()} above your plan, which adds ${formatMoney(p.extraCharge)} this month. They are read as usual.`
               : perExtra > 0
-                ? `Nothing stops when they are used up. Each further request costs ${formatMoney(perExtra)}.`
-                : 'Nothing stops when they are used up, and nothing is charged for more.'}
+                ? `Further requests are read as usual. Each costs ${formatMoney(perExtra)}.`
+                : 'Further requests are read as usual, and nothing is charged for them.'}
           </p>}
           {p.lastMonth && (
             <p className="mt-2 text-slate-600">

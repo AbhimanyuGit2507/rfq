@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../api/client';
 import { Modal, Problem } from '../../components/Modal';
-import { formatUnitPrice, usualSign } from '../../lib/format';
+import { formatQty, formatUnitPrice, usualSign } from '../../lib/format';
 import { typedNumber } from '../../lib/typed-number';
 import type { QuoteLine, QuoteVersion } from './types';
 
@@ -12,6 +12,7 @@ interface CatalogHit {
   name: string;
   base_uom: string;
   list_price: string | null;
+  qty_available_cache?: string | null;
   reason?: string;
 }
 
@@ -33,8 +34,15 @@ function HitList({ items, failed, empty, onPick }: { items: CatalogHit[] | undef
               <span className="block truncate text-xs text-slate-600">{item.name}</span>
               {item.reason && <span className="block text-xs text-slate-500">{item.reason}</span>}
             </span>
-            <span className="shrink-0 text-sm tabular-nums">
-              {formatUnitPrice(item.list_price)} / {item.base_uom}
+            <span className="shrink-0 text-right text-sm tabular-nums">
+              <span className="block">
+                {formatUnitPrice(item.list_price)} / {item.base_uom}
+              </span>
+              {item.qty_available_cache != null && (
+                <span className={`block text-xs ${Number(item.qty_available_cache) > 0 ? 'text-slate-600' : 'text-amber-700'}`}>
+                  {Number(item.qty_available_cache) > 0 ? `${formatQty(item.qty_available_cache)} in stock` : 'Out of stock'}
+                </span>
+              )}
             </span>
           </button>
         </li>
@@ -46,17 +54,22 @@ function HitList({ items, failed, empty, onPick }: { items: CatalogHit[] | undef
 /** Find an item, for an existing line or for a new one. */
 export function CatalogDialog({
   line,
+  title = line ? `Choose an item for line ${line.line_no}` : 'Add a line',
+  start = line?.raw_buyer_text ?? '',
   onPick,
   onOutside,
   onClose,
 }: {
   line: QuoteLine | null;
+  title?: string;
+  /** What to search for first: usually what the buyer wrote. */
+  start?: string;
   onPick: (item: CatalogHit) => void;
   /** For something that is not in the catalog. */
   onOutside?: () => void;
   onClose: () => void;
 }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(start.slice(0, 200));
   const { data, isError } = useQuery({
     queryKey: ['catalog', 'search', q],
     queryFn: () => apiFetch<{ items: CatalogHit[] }>(`/v1/catalog/search?q=${encodeURIComponent(q)}`),
@@ -66,7 +79,7 @@ export function CatalogDialog({
     <Modal
       open
       onClose={onClose}
-      title={line ? `Choose an item for line ${line.line_no}` : 'Add a line'}
+      title={title}
       subtitle={line?.raw_buyer_text ? `“${line.raw_buyer_text}”` : undefined}
       maxWidthClass="max-w-xl"
     >
@@ -77,6 +90,8 @@ export function CatalogDialog({
         placeholder="SKU, part number, size or description"
         value={q}
         onChange={(e) => setQ(e.target.value)}
+        // Typing replaces what the search began with.
+        onFocus={(e) => e.target.select()}
         className="field"
       />
       <HitList items={data?.items} empty="Nothing found. Try fewer words, or just the size." failed={isError} onPick={onPick} />
@@ -105,6 +120,7 @@ export interface HeaderPatch {
   shipTo: string | null;
   terms: string | null;
   notes: string | null;
+  requestedDate?: string | null;
   validUntil?: string;
   freight?: { mode: 'flat'; value: string; label: string };
 }
@@ -130,6 +146,7 @@ export function HeaderDialog({ version, problem, busy, onSave, onClose }: { vers
   const [shipTo, setShipTo] = useState(header.shipTo ?? '');
   const [terms, setTerms] = useState(header.terms ?? '');
   const [notes, setNotes] = useState(header.notes ?? '');
+  const [neededBy, setNeededBy] = useState(header.requestedDate ?? '');
   const [validUntil, setValidUntil] = useState(before.validUntil);
   const [freight, setFreight] = useState(before.freight);
   return (
@@ -143,6 +160,7 @@ export function HeaderDialog({ version, problem, busy, onSave, onClose }: { vers
             shipTo: shipTo || null,
             terms: terms || null,
             notes: notes.trim() || null,
+            ...(neededBy !== (header.requestedDate ?? '') ? { requestedDate: neededBy || null } : {}),
             ...(validUntil && validUntil !== before.validUntil ? { validUntil } : {}),
             // Freight may be worked out from a rule. Saving an address must not turn it into a fixed amount.
             ...(freight !== before.freight ? { freight: { mode: 'flat' as const, value: freight || '0.00', label: 'Freight' } } : {}),
@@ -155,7 +173,13 @@ export function HeaderDialog({ version, problem, busy, onSave, onClose }: { vers
           </label>
           <input id="ship-to" autoFocus value={shipTo} onChange={(e) => setShipTo(e.target.value)} className="field" />
         </div>
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="label" htmlFor="needed-by">
+              Needed by
+            </label>
+            <input id="needed-by" type="date" value={neededBy.slice(0, 10)} onChange={(e) => setNeededBy(e.target.value)} className="field" />
+          </div>
           <div>
             <label className="label" htmlFor="valid-until">
               Valid until
@@ -222,10 +246,12 @@ export function OwnPriceDialog({
   onSave: (p: OwnPrice & { text: string }) => void;
   onClose: () => void;
 }) {
-  const [text, setText] = useState('');
+  // Something from the catalog has its name there.
+  const named = !line?.catalog_item_id;
+  const [text, setText] = useState(named ? (line?.description_snapshot ?? line?.raw_buyer_text ?? '') : '');
   const [qty, setQty] = useState(String(Number(line?.requested_qty ?? line?.qty ?? 1)));
   const [uom, setUom] = useState((line?.requested_uom ?? line?.uom ?? 'EA').toUpperCase());
-  const [unitPrice, setUnitPrice] = useState('');
+  const [unitPrice, setUnitPrice] = useState(named && Number(line?.unit_price) > 0 ? String(Number(line!.unit_price)) : '');
   return (
     <Modal
       open
@@ -241,10 +267,10 @@ export function OwnPriceDialog({
           onSave({ text: text.trim(), qty: typedNumber(qty) ?? qty, uom: uom.trim(), unitPrice: typedNumber(unitPrice) ?? unitPrice });
         }}
       >
-        {!line && (
+        {named && (
           <label className="block">
-            <span className="label">Description</span>
-            <input autoFocus required value={text} onChange={(e) => setText(e.target.value)} className="field" />
+            <span className="label">Description on the quote</span>
+            <input autoFocus={!line} required maxLength={500} value={text} onChange={(e) => setText(e.target.value)} className="field" />
           </label>
         )}
         <div className="grid grid-cols-3 gap-4">
@@ -272,6 +298,40 @@ export function OwnPriceDialog({
         </div>
         {!line?.catalog_item_id && <p className="text-sm text-slate-600">Without a catalog item the cost is not known, so no margin is shown for this line.</p>}
         <Buttons save={line ? 'Use this price' : 'Add the line'} busy={busy} onClose={onClose} />
+      </form>
+    </Modal>
+  );
+}
+
+const WHY_CLOSED = [
+  ['not_a_request', 'It is not a quote request'],
+  ['no_quote', 'We will not quote it'],
+  ['answered', 'It was answered another way'],
+] as const;
+
+/** Puts away a request that gets no quote. */
+export function CloseRequestDialog({ problem, busy, onSave, onClose }: { problem: string | null; busy: boolean; onSave: (reason: string) => void; onClose: () => void }) {
+  const [reason, setReason] = useState<string>(WHY_CLOSED[0][0]);
+  return (
+    <Modal open onClose={onClose} title="Close this request?" subtitle="The buyer is not told. You can open it again under Requests, Closed." maxWidthClass="max-w-md">
+      <Problem text={problem} />
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSave(reason);
+        }}
+      >
+        <fieldset className="space-y-2 text-sm">
+          <legend className="label">Why</legend>
+          {WHY_CLOSED.map(([id, label]) => (
+            <label key={id} className="flex items-center gap-2">
+              <input type="radio" name="why" checked={reason === id} onChange={() => setReason(id)} />
+              {label}
+            </label>
+          ))}
+        </fieldset>
+        <Buttons save="Close request" busy={busy} onClose={onClose} />
       </form>
     </Modal>
   );
@@ -432,6 +492,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Q', 'Change quantity'],
   ['P', 'Change price'],
   ['Delete', 'Remove line'],
+  ['C', 'Choose the customer'],
   ['Ctrl Z', 'Undo the last quantity or price change'],
   ['Ctrl Enter', 'Approve the quote'],
 ];

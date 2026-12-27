@@ -135,6 +135,18 @@ export class StorageService {
     return removed;
   }
 
+  /** What was stored under a prefix in a stretch of time. */
+  async listBetween(prefix: string, from: Date, to: Date): Promise<string[]> {
+    const keys: string[] = [];
+    let next: string | undefined;
+    do {
+      const page = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: next }));
+      for (const o of page.Contents ?? []) if (o.LastModified && o.LastModified >= from && o.LastModified < to) keys.push(o.Key!);
+      next = page.NextContinuationToken;
+    } while (next);
+    return keys;
+  }
+
   /** Deletes what was stored under a prefix before a date. */
   async deleteOlderThan(prefix: string, before: Date): Promise<number> {
     let removed = 0;
@@ -152,12 +164,19 @@ export class StorageService {
     return removed;
   }
 
-  async getPresignedGetUrl(key: string, expiresInSec = 900): Promise<string> {
+  /** With `as`, the browser saves the file under that name and never opens it as a page. */
+  async getPresignedGetUrl(key: string, expiresInSec = 900, as?: string): Promise<string> {
     return getSignedUrl(
       this.s3,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
+        ...(as === undefined
+          ? {}
+          : {
+              ResponseContentType: 'application/octet-stream',
+              ResponseContentDisposition: `attachment; filename="${as.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(as)}`,
+            }),
       }),
       { expiresIn: expiresInSec },
     );

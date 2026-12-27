@@ -1,6 +1,7 @@
-import { OnModuleDestroy } from '@nestjs/common';
+import { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import {
   OnGatewayConnection,
+  OnGatewayDisconnect,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
@@ -30,15 +31,20 @@ function parseCookies(header: string | undefined): Record<string, string> {
   return out;
 }
 
+const CHECK_MS = 60_000;
+
 @WebSocketGateway({
   namespace: '/events',
   cors: { origin: true, credentials: true },
 })
-export class EventsGateway implements OnGatewayConnection, OnModuleDestroy {
+export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy {
   @WebSocketServer()
   server?: Server;
 
   private readonly emitter: Emitter;
+  /** Who is connected to this process, with the sign-in they came in with. */
+  private readonly connected = new Map<Socket, string>();
+  private timer?: NodeJS.Timeout;
 
   constructor(
     private readonly auth: AuthService,
@@ -48,8 +54,33 @@ export class EventsGateway implements OnGatewayConnection, OnModuleDestroy {
     this.emitter = new Emitter(redis.getClient());
   }
 
+  onModuleInit(): void {
+    this.timer = setInterval(() => void this.checkConnections(), CHECK_MS);
+    this.timer.unref();
+  }
+
   onModuleDestroy(): void {
-    // Emitter reuses RedisService client
+    clearInterval(this.timer);
+  }
+
+  handleDisconnect(client: Socket): void {
+    this.connected.delete(client);
+  }
+
+  /** A connection stays open for as long as the tab does. Whoever was signed out or blocked since loses it here. */
+  async checkConnections(): Promise<void> {
+    for (const [client, token] of [...this.connected]) {
+      try {
+        const session = await this.auth.validateSession(token, true);
+        if (session && !session.mustAddTwoStep) continue;
+        this.connected.delete(client);
+        client.disconnect(true);
+      } catch (err) {
+        // The database is away. The connection is looked at again in a minute.
+        logJson('warn', 'A live connection could not be checked', { err: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+    }
   }
 
   /** Never throws: nothing awaits it, so an error here would stop the whole process. */
@@ -80,6 +111,7 @@ export class EventsGateway implements OnGatewayConnection, OnModuleDestroy {
     client.data.userName = session.name;
     await client.join(`tenant:${session.tenantId}`);
     await client.join(`user:${session.userId}`);
+    this.connected.set(client, token);
   }
 
   @SubscribeMessage('quote.viewing')
