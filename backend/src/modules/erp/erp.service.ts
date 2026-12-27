@@ -28,6 +28,7 @@ import {
   PriceRulePage,
   RulePayloadByType,
   type DraftErpDocument,
+  type NoticePayload,
 } from '@cd/contracts';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { getConfig } from '../../common/config.js';
@@ -300,6 +301,23 @@ export class ErpService {
     );
   }
 
+  /** Stops using the ERP. Its secret is deleted; which books they were is kept, so that connecting them again goes on where this ends. */
+  async disconnect(tenantId: string, userId: string): Promise<void> {
+    await this.tenancy.withTenant(tenantId, async (tx) => {
+      const row = await tx.erpConnection.findFirst({ where: { status: { not: 'disconnected' } }, orderBy: { updated_at: 'desc' } });
+      if (!row) throw new AppError('NOT_FOUND', 'No ERP is connected', HttpStatus.NOT_FOUND);
+      const { url, database, endUserId } = this.decryptCreds(row.credentials_enc);
+      const books = encryptAesGcm(JSON.stringify({ url, database, endUserId }), getConfig().TOKEN_ENCRYPTION_KEY);
+      await tx.erpConnection.update({ where: { id: row.id }, data: { status: 'disconnected', credentials_enc: Uint8Array.from(books), health: {}, updated_at: new Date() } });
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'erp.disconnect', entity: 'erp_connection', entityId: row.id, before: { provider: row.provider } });
+    });
+  }
+
+  /** The ERP turned the key away. That does not mend itself, so the admins hear of it, once a day at most. */
+  private async tellRefused(tenantId: string, provider: string, reason: string): Promise<void> {
+    await this.tenancy.withTenant(tenantId, (tx) => tellAdmins(tx, tenantId, { kind: 'erp.refused', since: new Date(Date.now() - 24 * 3_600_000), payload: { erp: erpName(provider), reason } }));
+  }
+
   /** Runs a connector call and keeps the connection's status true to what happened. */
   private async tracked<T>(tenantId: string, conn: ActiveConnection, call: () => Promise<T>): Promise<T> {
     try {
@@ -310,7 +328,8 @@ export class ErpService {
       }
       return value;
     } catch (err) {
-      if (err instanceof ErpConnectorError && err.errorClass === 'CONNECTION') {
+      if (err instanceof ErpConnectorError && (err.errorClass === 'CONNECTION' || err.errorClass === 'FATAL')) {
+        if (err.errorClass === 'FATAL') await this.tellRefused(tenantId, conn.provider, err.message);
         await this.recordHealth(tenantId, conn, false, {
           ok: false,
           status: 'offline',
@@ -339,12 +358,15 @@ export class ErpService {
     }
     const report = await this.getConnector(connRow.provider as ErpProvider, tenantId)
       .health({ tenantId, credentials: this.decryptCreds(connRow.credentials_enc) })
-      .catch((err: unknown) => ({
-        ok: false,
-        status: 'offline' as const,
-        message: err instanceof Error ? err.message : 'The ERP could not be reached',
-        checkedAt: new Date().toISOString(),
-      }));
+      .catch(async (err: unknown) => {
+        if (err instanceof ErpConnectorError && err.errorClass === 'FATAL') await this.tellRefused(tenantId, connRow.provider, err.message);
+        return {
+          ok: false,
+          status: 'offline' as const,
+          message: err instanceof Error ? err.message : 'The ERP could not be reached',
+          checkedAt: new Date().toISOString(),
+        };
+      });
     await this.recordHealth(tenantId, connRow, report.ok, report);
     return { provider: connRow.provider, ...report };
   }
@@ -710,6 +732,9 @@ export class ErpService {
       await this.tenancy.withTenant(
         tenantId,
         async (tx) => {
+          const known = new Map(
+            (await tx.customer.findMany({ where: { erp_customer_id: { in: customers.map((c) => c.erpCustomerId) } }, select: { erp_customer_id: true, email_domains: true, erp_email_domains: true } })).map((c) => [c.erp_customer_id, c]),
+          );
           for (const c of customers) {
             // `undefined` leaves a column alone: the ERP did not report it
             const data = {
@@ -720,6 +745,7 @@ export class ErpService {
               open_balance_cache: c.openBalance ?? null,
               credit_hold_cache: c.creditHold,
               is_active: c.isActive,
+              erp_email_domains: c.emailDomains,
             };
             const before = leftOver.get(c.erpCustomerId);
             if (before) {
@@ -731,13 +757,20 @@ export class ErpService {
             await tx.customer.upsert({
               where: { tenant_id_erp_customer_id: { tenant_id: tenantId, erp_customer_id: c.erpCustomerId } },
               create: { tenant_id: tenantId, erp_customer_id: c.erpCustomerId, email_domains: c.emailDomains, ...data },
-              update: data,
+              update: { ...data, email_domains: domainsAfter(known.get(c.erpCustomerId), c.emailDomains) },
             });
             stored++;
           }
         },
         { timeoutMs: 60_000 },
       );
+    }
+    const seen = pages.flatMap((p) => p.customers.map((c) => c.erpCustomerId));
+    if (isFull && seen.length > 0) {
+      // Deleted there, or merged into another one. Customers typed in here have no addresses from the ERP.
+      await this.tenancy.withTenant(tenantId, (tx) => tx.$executeRaw`
+        UPDATE public.customers SET is_active = false, updated_at = now()
+        WHERE is_active AND erp_email_domains IS NOT NULL AND erp_customer_id <> ALL(${seen}::text[])`);
     }
     return stored;
   }
@@ -1097,6 +1130,25 @@ function sameDocument(a: DraftErpDocument, b: DraftErpDocument): boolean {
 }
 
 /** Which books a set of credentials opens. A new key for the same ones is not a new connection. */
+const ERP_NAMES: Record<string, string> = { QBD_CONDUCTOR: 'QuickBooks Desktop', ODOO: 'Odoo' };
+
+/** Tells every admin, unless they were told the same since then. */
+export async function tellAdmins(tx: TenantTx, tenantId: string, n: { kind: string; since: Date; payload: NoticePayload }): Promise<void> {
+  if (await tx.notification.findFirst({ where: { kind: n.kind, created_at: { gt: n.since } }, select: { id: true } })) return;
+  const admins = await tx.user.findMany({ where: { role: 'admin', status: 'active' }, select: { id: true } });
+  await tx.notification.createMany({ data: admins.map((a) => ({ tenant_id: tenantId, user_id: a.id, kind: n.kind, payload: n.payload as object })) });
+}
+
+export const erpName = (provider: string) => ERP_NAMES[provider] ?? provider;
+
+/** What the ERP added is added, and what it dropped goes. Whatever was changed here since stays the way it is. */
+function domainsAfter(here: { email_domains: string[]; erp_email_domains: string[] } | undefined, now: string[]): string[] {
+  if (!here) return now;
+  const before = here.erp_email_domains;
+  const kept = here.email_domains.filter((d) => !before.includes(d) || now.includes(d));
+  return [...new Set([...kept, ...now.filter((d) => !before.includes(d))])];
+}
+
 function accountOf(credentials: Record<string, unknown>): string {
   return JSON.stringify(['url', 'database', 'endUserId'].map((k) => String(credentials[k] ?? '').trim().toLowerCase().replace(/\/+$/, '')));
 }

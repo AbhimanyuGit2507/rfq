@@ -10,7 +10,9 @@ import { isPublicAddress, odooIdPrefix, OdooTransport } from '../odoo-client.js'
  * ODOO_RECORD_19=http://127.0.0.1:18069/bench19 (admin/admin). All items and names are made up.
  */
 interface Saved {
-  ids: Record<'bolt' | 'nut' | 'freight' | 'old' | 'buyer' | 'plain' | 'pack' | 'abroad', number>;
+  ids: Record<'bolt' | 'nut' | 'freight' | 'old' | 'buyer' | 'plain' | 'pack' | 'abroad' | 'moved', number>;
+  /** After everything was entered and before the stock of `moved` changed. */
+  stockChangedAfter: string;
   calls: Record<string, string[]>;
 }
 
@@ -19,7 +21,7 @@ const real = async (url: URL, body: string) => {
   return { status: res.status, text: await res.text() };
 };
 
-async function setUp(base: string, database: string): Promise<Saved['ids']> {
+async function setUp(base: string, database: string): Promise<Pick<Saved, 'ids' | 'stockChangedAfter'>> {
   const rpc = async (service: string, method: string, args: unknown[]) => {
     const { text } = await real(new URL('/jsonrpc', base), JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { service, method, args } }));
     const json = JSON.parse(text);
@@ -78,7 +80,13 @@ async function setUp(base: string, database: string): Promise<Saved['ids']> {
   await x('res.currency', 'write', [[euro], { active: true }]);
   const abroad = await x('res.partner', 'create', [{ name: 'Rotterdam Marine', is_company: true }]);
   await x('res.partner', 'write', [[abroad], { property_product_pricelist: await x('product.pricelist', 'create', [{ name: 'Europe', currency_id: euro }]) }]);
-  return { bolt, nut, freight, old, buyer, plain, pack, abroad };
+  const moved = await item({ name: 'Flat Washer 1/2', default_code: 'FW-050', list_price: 1, is_storable: true });
+  await new Promise((r) => setTimeout(r, 3_000));
+  const stockChangedAfter = new Date().toISOString();
+  await new Promise((r) => setTimeout(r, 2_000));
+  const more = await x('stock.quant', 'create', [{ product_id: moved, location_id: stock, inventory_quantity: 35 }], { context: { inventory_mode: true } });
+  await x('stock.quant', 'action_apply_inventory', [[more]]).catch(() => undefined);
+  return { ids: { bolt, nut, freight, old, buyer, plain, pack, abroad, moved }, stockChangedAfter };
 }
 
 describe.each(['18', '19'])('Odoo %s', (version) => {
@@ -144,7 +152,7 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
       (
         await transport(
           new URL('https://odoo.test/jsonrpc'),
-          JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { service: 'object', method: 'execute_kw', args: [database, 2, 'admin', 'sale.order', 'read', [[Number(orderId)], ['name', 'state', 'amount_untaxed', 'client_order_ref', 'order_line']], {}] } }),
+          JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { service: 'object', method: 'execute_kw', args: [database, 2, 'admin', 'sale.order', 'read', [[Number(orderId)], ['name', 'state', 'amount_untaxed', 'client_order_ref', 'order_line', 'currency_id']], {}] } }),
           1000,
         )
       ).text,
@@ -161,7 +169,7 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
     ).result as Array<{ name: string; display_type: string | false; product_uom_qty: number; price_unit: number }>;
 
   beforeAll(async () => {
-    saved = from ? { ids: await setUp(server.origin, database), calls: {} } : JSON.parse(fs.readFileSync(file, 'utf8'));
+    saved = from ? { ...(await setUp(server.origin, database)), calls: {} } : JSON.parse(fs.readFileSync(file, 'utf8'));
     ours = odooIdPrefix(ctx.credentials);
   }, 60_000);
   afterAll(() => {
@@ -196,6 +204,12 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
     for await (const page of odoo.syncCatalog(ctx, { entity: 'catalog', cursor: '2099-01-01T00:00:00.000Z' })) {
       expect(page).toMatchObject({ items: [], isFullSync: false });
     }
+  });
+
+  it('reads an item again when only its stock changed', async () => {
+    const items: CatalogPage['items'] = [];
+    for await (const page of odoo.syncCatalog(ctx, { entity: 'catalog', cursor: saved.stockChangedAfter })) items.push(...page.items);
+    expect(items.map((i) => [i.sku, i.qtyAvailable])).toEqual([['FW-050', '35']]);
   });
 
   it('reads customers with the mail domains of the people there', async () => {
@@ -273,6 +287,14 @@ describe.each(['18', '19'])('Odoo %s', (version) => {
     expect(rows[3]!.name).toBe('Quote Q-2026-000001 v1\nShip to: Pier 4, Toledo OH');
     // 4 x 301.25 + 200 x 2.1234 + 45
     expect(order.amount_untaxed).toBeCloseTo(1674.68, 2);
+  });
+
+  it('writes the order in the currency it was quoted in, whatever the customer’s price list says', async () => {
+    const written = await odoo.write(ctx, doc({ erpCustomerId: id('abroad'), reference: 'Q26000009-1' }), 'key-abroad');
+    expect(written.differences).toEqual([]);
+    const order = await lines(written.erpExternalId);
+    expect(order.currency_id[1]).toBe('USD');
+    expect((await lineRows(order.order_line)).filter((l) => !l.display_type).map((l) => l.price_unit)).toEqual([301.25, 2.1234, 45]);
   });
 
   it('confirms a sales order, and finishes one that was cut off before that', async () => {

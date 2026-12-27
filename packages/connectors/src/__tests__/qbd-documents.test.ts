@@ -75,6 +75,37 @@ describe('reading QuickBooks bills, invoices and orders', () => {
     expect(documents[0]).toMatchObject({ expectedDate: '2026-10-20', openAmount: null, lines: [{ qtyReceived: '1', qtyBilled: '0' }] });
   });
 
+  it('counts what is sold over the counter as sold', async () => {
+    const receipt = { id: 'S1', customer: { id: 'C1', fullName: 'Acme' }, transactionDate: '2026-10-05', dueDate: '2026-10-05', refNumber: '77', subtotal: '25.00', salesTaxTotal: '2.00', totalAmount: '25.00', isPending: false, currency: null, exchangeRate: null, lines: [line({})], lineGroups: [] };
+    answer({ invoices: [], 'sales-receipts': [receipt, { ...receipt, id: 'S2', isPending: true }] });
+    const { documents, removed } = await read({ kind: 'INVOICE', from: '2026-10-01', to: '2026-10-31' });
+    expect(documents).toMatchObject([{ kind: 'INVOICE', erpDocumentId: 'S1', number: '77', total: '27', openAmount: '0', isOpen: false, lines: [{ erpItemId: 'I1', qty: '2' }] }]);
+    expect(removed).toEqual(['S2']);
+    // Conductor does not take this for sales receipts.
+    expect(asked.find((u) => u.pathname.endsWith('sales-receipts'))!.searchParams.has('includeLinkedTransactions')).toBe(false);
+    // Only something open is looked up again by its id, and a sales receipt never is.
+    answer({ invoices: [{ ...receipt, id: 'N1' }] });
+    await read({ kind: 'INVOICE', ids: ['N1'] });
+    expect(asked.map((u) => u.pathname.split('/').at(-1))).toEqual(['invoices']);
+  });
+
+  it('names the customer a job is for', async () => {
+    const invoice = { id: 'N1', customer: { id: 'J1', fullName: 'Acme:Dock 4:Phase 2' }, transactionDate: '2026-10-01', dueDate: null, refNumber: '1', subtotal: '25.00', salesTaxTotal: '0.00', balanceRemaining: '0.00', isPaid: true, isPending: false, lines: [], lineGroups: [] };
+    answer({ invoices: [invoice, { ...invoice, id: 'N2', customer: { id: 'C1', fullName: 'Acme' } }], bills: [{ ...bill, vendor: { id: 'V9', fullName: 'Odd: Name' } }] });
+    const { documents } = await read({ kind: 'INVOICE', from: '2026-10-01', to: '2026-10-31' });
+    expect(documents.map((d) => d.jobOf ?? null)).toEqual(['Acme', null]);
+    expect((await read({ kind: 'BILL', from: '2026-10-01', to: '2026-10-31' })).documents[0]!.jobOf).toBeUndefined();
+  });
+
+  it('waits for nothing more on an order line someone closed', async () => {
+    const po = { id: 'P1', vendor: { id: 'V1', fullName: 'Tri-State' }, transactionDate: '2026-10-01', expectedDate: '2026-10-20', refNumber: '88', totalAmount: '50.00', isManuallyClosed: false, isFullyReceived: false, linkedTransactions: [], lineGroups: [], lines: [
+      line({ quantity: 10, receivedQuantity: 4, unbilledQuantity: 6, isManuallyClosed: true }), line({ quantity: 10, receivedQuantity: 4, unbilledQuantity: 6, isManuallyClosed: false }),
+    ] };
+    answer({ 'purchase-orders': [po] });
+    const { documents } = await read({ kind: 'PURCHASE_ORDER', from: '2026-10-01', to: '2026-10-31' });
+    expect(documents[0]!.lines).toMatchObject([{ qty: '4', qtyReceived: '4', qtyBilled: '4' }, { qty: '10', qtyReceived: '4', qtyBilled: '4' }]);
+  });
+
   it('says which of the asked records are gone, although QuickBooks refuses the whole list', async () => {
     answer({ bills: [bill, { ...bill, id: 'B2' }, { ...bill, id: 'B3' }] });
     const { documents, removed } = await read({ kind: 'BILL', ids: ['B1', 'GONE', 'B2', 'B3'] });

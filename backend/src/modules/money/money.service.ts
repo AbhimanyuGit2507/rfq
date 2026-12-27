@@ -112,11 +112,22 @@ export class MoneyService {
           { timeoutMs: 120_000 },
         );
         isNews ||= isNew;
+        await this.noteFailure(tenantId, kind, null);
       } catch (err) {
+        await this.noteFailure(tenantId, kind, now);
         logJson('error', 'A money check failed', { tenantId, kind, err: err instanceof Error ? err.message : String(err) });
       }
     }
     return isNews;
+  }
+
+  /** A report that could not be finished must not look like one that found nothing. */
+  private async noteFailure(tenantId: string, kind: MoneyKind, at: Date | null): Promise<void> {
+    await this.tenancy.withTenant(tenantId, (tx) =>
+      at
+        ? tx.$executeRaw`UPDATE public.tenant_settings SET exception_failures = exception_failures || jsonb_build_object(${kind}::text, ${at.toISOString()}::text)`
+        : tx.$executeRaw`UPDATE public.tenant_settings SET exception_failures = exception_failures - ${kind}::text WHERE exception_failures ? ${kind}::text`,
+    );
   }
 
   private async store(tx: TenantTx, tenantId: string, kind: MoneyKind, all: Found[]): Promise<boolean> {
@@ -140,11 +151,12 @@ export class MoneyService {
 
   async overview(tenantId: string, userId: string | null = null) {
     const coverage = await this.documents.coverage(tenantId);
-    const { counts, stored } = await this.tenancy.withTenant(tenantId, async (tx) => ({
+    const { counts, stored, failures } = await this.tenancy.withTenant(tenantId, async (tx) => ({
       counts: await tx.$queryRaw<Array<{ kind: MoneyKind; status: FindingStatus; is_mine: boolean; n: number; amount: number }>>`
         SELECT kind, status, assigned_to IS NOT DISTINCT FROM ${userId}::uuid AS is_mine, count(*)::int AS n, sum(amount)::float8 AS amount
         FROM public.money_findings WHERE status <> 'gone' GROUP BY 1, 2, 3`,
       stored: await storedLimits(tx),
+      failures: ((await tx.tenantSettings.findFirst({ select: { exception_failures: true } }))?.exception_failures ?? {}) as Partial<Record<MoneyKind, string>>,
     }));
     const of = (kind: MoneyKind, status: FindingStatus, onlyMine = false) => {
       const some = counts.filter((x) => x.kind === kind && x.status === status && (x.is_mine || !onlyMine));
@@ -155,6 +167,7 @@ export class MoneyService {
       checks: MONEY_KINDS.map((kind) => ({
         kind,
         whyNot: coverage.on ? whyNot(kind, coverage) : null,
+        failedAt: failures[kind] ?? null,
         limits: limitsOf(kind, stored),
         open: of(kind, 'open'),
         mine: userId ? of(kind, 'open', true) : { count: 0, amount: '0.00' },

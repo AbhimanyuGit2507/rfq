@@ -190,6 +190,8 @@ export interface ErpDocument {
   /** The customer or supplier. */
   partyId: string | null;
   partyName: string | null;
+  /** The name of the customer, when the party is one of its jobs. */
+  jobOf?: string;
   number: string | null;
   /** The number the other side gave it: a supplier's invoice number, or a customer's purchase order number. */
   theirNumber: string | null;

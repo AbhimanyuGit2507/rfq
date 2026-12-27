@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Body, Controller, Get, Header, Headers, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Headers, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request } from 'express';
 import { DocTypeSchema, ErpProviderSchema } from '@cd/contracts';
@@ -66,6 +66,13 @@ export class ErpController {
     });
   }
 
+  @Delete('erp/connection')
+  @RequirePermission('admin:connectors')
+  async disconnect(@CurrentSession() session: AuthenticatedSession) {
+    await this.erp.disconnect(session.tenantId, session.userId);
+    return { ok: true };
+  }
+
   @Post('erp/sync')
   @RequirePermission('admin:connectors')
   async sync(
@@ -91,7 +98,10 @@ export class ErpController {
       const lastSuccess = conn
         ? await tx.syncCursor.findMany({ where: { connection_id: conn.id }, select: { entity: true, last_success_at: true } })
         : [];
-      return { items, lastSuccess };
+      return {
+        items: items.map(({ errors, ...run }) => ({ ...run, reason: ((errors ?? []) as Array<{ message?: string }>)[0]?.message ?? null })),
+        lastSuccess,
+      };
     });
   }
 

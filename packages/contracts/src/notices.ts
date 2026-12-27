@@ -24,6 +24,8 @@ export interface NoticePayload {
   used?: number;
   included?: number;
   extra?: number;
+  /** Name of the ERP. */
+  erp?: string;
 }
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -66,6 +68,10 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
       return (p.count ?? 1) > 1
         ? { title: `${p.by} assigned you ${p.count} exceptions`, detail: p.about, to: '/exceptions?show=mine' }
         : { title: `${p.by} assigned you an exception`, detail: p.about, to: '/exceptions?show=mine' };
+    case 'erp.refused':
+      return { title: `${p.erp} refused the connection`, detail: `${p.reason ?? ''} Until it is connected again, items, customers and prices stay as they were.`.trim(), to: '/settings' };
+    case 'erp.offline':
+      return { title: `${p.erp} has not answered since ${day(p.endsAt)}`, detail: 'Items, customers and prices are as old as that. Check that the computer it runs on is on.', to: '/settings' };
     case 'plan.ending':
       return { title: `Your ${p.pilot ? 'pilot' : `${p.plan} plan`} ends on ${day(p.endsAt)}`, detail: 'Tell us how you want to go on, so your quotes do not stop.', to: '/plan' };
     case 'plan.overdue':

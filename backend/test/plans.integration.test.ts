@@ -223,8 +223,14 @@ describe('payments', () => {
     const last = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
     const change = (c: object) => inTenant((tx) => tx.billingSubscription.update({ where: { tenant_id: TENANT }, data: c }));
     await inTenant((tx) => tx.usageMeter.create({ data: { tenant_id: TENANT, period: last, metric: 'document_units', value: 1120 } }));
-    await change({ plan: 'starter', status: 'active', included_units: 1000, units_before: 0, units_before_month: null });
+    await change({ plan: 'starter', status: 'active', included_units: 1000, units_before: 0, units_before_month: null, plan_before: null, included_before: null, plan_before_month: null });
     expect((await plan()).lastMonth).toEqual({ month: last, used: 1120, extra: 120, extraCharge: 150 });
+    // A larger plan from this month on changes nothing about the month before, however often it is changed now.
+    const plans = s.get(PlanService);
+    await plans.change(TENANT, () => ({ plan: 'growth', included_units: 3000 }));
+    await plans.change(TENANT, () => ({ plan: 'starter', included_units: 1100 }));
+    expect((await plan()).lastMonth).toEqual({ month: last, used: 1120, extra: 120, extraCharge: 150 });
+    await change({ plan: 'starter', included_units: 1000, plan_before: null, included_before: null, plan_before_month: null });
     // It became a paid plan during that month, after 100 requests as a pilot.
     await change({ units_before: 100, units_before_month: last });
     expect((await plan()).lastMonth).toMatchObject({ used: 1020, extra: 20, extraCharge: 25 });

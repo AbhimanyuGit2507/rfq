@@ -44,6 +44,7 @@ model TenantSettings {
   require_two_step    Boolean  @default(false)
   erp_records         Boolean  @default(false)
   exception_limits    Json     @default("{}")
+  exception_failures  Json     @default("{}")
   onboarding          Json     @default("{}")
   followup_days       Int[]    @default([3, 7, 14])
   region_pack         String   @default("us")
@@ -355,6 +356,7 @@ model Customer {
   erp_customer_id    String
   name               String
   email_domains      String[]  @default([])
+  erp_email_domains  String[]
   price_level        String?
   terms              String?
   tax_code           String?
@@ -507,6 +509,7 @@ model Quotation {
   status          String
   outcome         String?
   outcome_reason  String?
+  outcome_at      DateTime? @db.Timestamptz
   created_at      DateTime @default(now()) @db.Timestamptz
   updated_at      DateTime @default(now()) @db.Timestamptz
 
@@ -969,6 +972,9 @@ model BillingSubscription {
   last_event_at        DateTime? @db.Timestamptz
   units_before         Int       @default(0)
   units_before_month   String?   @db.Char(7)
+  plan_before          String?
+  included_before      Int?
+  plan_before_month    String?   @db.Char(7)
   updated_at           DateTime  @default(now()) @db.Timestamptz
 
   @@map("billing_subscriptions")

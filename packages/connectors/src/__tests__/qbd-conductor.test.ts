@@ -255,6 +255,13 @@ describe('catalog and customer sync', () => {
     expect(p.customers[0].creditHold).toBeUndefined();
     expect(p.customers[1]).toMatchObject({ creditLimit: null, emailDomains: [] });
   });
+
+  it('knows a customer by the addresses on its jobs, and does not let the jobs compete for them', async () => {
+    const job = { ...customer, id: 'J1', name: 'Dock 4', fullName: 'Acme:Dock 4', sublevel: 1, parent: { id: 'C1', fullName: 'Acme' }, email: 'foreman@site.test' };
+    stub(() => ({ body: page([{ ...customer, sublevel: 0, parent: null }, job, { ...job, id: 'J2', name: 'Phase 2', fullName: 'Acme:Dock 4:Phase 2', sublevel: 2, email: 'ann@acme.test' }]) }));
+    const [p] = await drain(new QbdConductorConnector().syncCustomers(ctx, null));
+    expect(p.customers.map((c: any) => [c.name, c.emailDomains])).toEqual([['Acme', ['acme.test', 'site.test']], ['Acme:Dock 4', []], ['Acme:Dock 4:Phase 2', []]]);
+  });
 });
 
 describe('live snapshot', () => {
@@ -353,6 +360,8 @@ describe('writing documents', () => {
     };
     expect(await write({})).toEqual([]);
     expect(await write({ customer: { id: 'C9' } })).toEqual(['It is for another customer']);
+    expect(await write({ currency: { id: 'CAD', fullName: 'Canadian Dollar' }, exchangeRate: 0.72 })).toEqual(['It is in Canadian Dollar, the currency of this customer in QuickBooks. The prices were agreed in your own currency']);
+    expect(await write({ currency: { id: 'USD', fullName: 'US Dollar' }, exchangeRate: 1 })).toEqual([]);
     expect(await write({ lines: [{ item: { id: 'I-BOLT' }, quantity: 3, amount: '721.50' }] })).toEqual(['It has 1 line, not 2']);
     expect(await write({ lines: [{ item: { id: 'I-BOLT' }, quantity: 3, amount: '700.00' }, { item: { id: 'I-PLAIN' }, quantity: 6, amount: '0.70' }] })).toEqual([
       'Line 1 comes to 700.00, not 721.50',

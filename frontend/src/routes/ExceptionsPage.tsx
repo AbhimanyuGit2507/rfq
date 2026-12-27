@@ -24,7 +24,7 @@ interface Overview {
     readAt: string | null;
     kinds: Array<{ kind: string; count: number; readBackTo: string | null; isComplete: boolean; unavailable: string | null }>;
   };
-  checks: Array<{ kind: MoneyKind; whyNot: string | null; limits: MoneyLimits } & Record<View, Sum>>;
+  checks: Array<{ kind: MoneyKind; whyNot: string | null; failedAt: string | null; limits: MoneyLimits } & Record<View, Sum>>;
 }
 interface Finding {
   id: string;
@@ -339,8 +339,8 @@ export function ExceptionsPage() {
   const checks = data?.checks ?? [];
   const count = (s: View) => checks.reduce((n, c) => n + c[s].count, 0);
   const shown = checks.filter((c) => c[view].count > 0);
-  const clear = checks.filter((c) => c.limits.on && c.open.count === 0 && !c.whyNot);
-  const silent = checks.filter((c) => c.limits.on && c.whyNot);
+  const clear = checks.filter((c) => c.limits.on && c.open.count === 0 && !c.whyNot && !c.failedAt);
+  const silent = checks.filter((c) => c.limits.on && (c.whyNot || c.failedAt));
   const off = checks.filter((c) => !c.limits.on);
   const limited = checks.find((c) => c.kind === limitsOf);
   const reading = data?.coverage.kinds.some((k) => !k.isComplete && !k.unavailable);
@@ -440,7 +440,7 @@ export function ExceptionsPage() {
                       {silent.map((c) => (
                         <li key={c.kind}>
                           {MONEY_WORDS[c.kind].name}
-                          <span className="block text-sm text-slate-600">{c.whyNot}</span>
+                          <span className="block text-sm text-slate-600">{c.whyNot ?? `The last check did not finish, on ${formatDateTime(c.failedAt!)}. It runs again with the next update.`}</span>
                         </li>
                       ))}
                     </ul>

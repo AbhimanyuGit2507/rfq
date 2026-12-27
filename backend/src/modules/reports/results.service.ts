@@ -36,7 +36,7 @@ export class ResultsService {
       SELECT count(*)::int AS n FROM public.quotations WHERE created_at >= ${since} AND created_at < ${to}`;
     const [decided] = await tx.$queryRaw<Array<{ n: number; won: number }>>`
       SELECT count(*)::int AS n, count(*) FILTER (WHERE outcome = 'won')::int AS won
-      FROM public.quotations WHERE outcome IS NOT NULL AND updated_at >= ${since} AND updated_at < ${to}`;
+      FROM public.quotations WHERE outcome IS NOT NULL AND outcome_at >= ${since} AND outcome_at < ${to}`;
     const [sent] = await tx.$queryRaw<Array<{ n: number; total: string; margin: number | null }>>`
       SELECT count(*)::int AS n, coalesce(sum(total), 0)::numeric(18,2)::text AS total, avg(blended_margin)::float8 AS margin
       FROM public.quote_versions
