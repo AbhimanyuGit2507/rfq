@@ -243,6 +243,7 @@ model LlmCall {
   created_at     DateTime @default(now()) @db.Timestamptz
 
   @@index([tenant_id, created_at(sort: Desc)])
+  @@index([tenant_id, rfq_id], map: "llm_calls_rfq")
   @@map("llm_calls")
 }
 

@@ -19,14 +19,18 @@ const tenancy = {
     fn({
       $queryRaw: async () => [used],
       billingSubscription: { findFirst: async () => plan },
-      llmCall: { create: async ({ data }: { data: Json }) => rows.push(data) },
+      llmCall: { create: async ({ data }: { data: Json }) => rows.push(data), count: async () => 0 },
     }),
 };
 const storage = { putObject: async () => undefined };
+const chain = { hset: () => chain, expire: () => chain, incrbyfloat: () => chain, exec: async () => [] };
+const redis = { getClient: () => ({ get: async () => null, hget: async () => null, set: async () => 'OK', multi: () => chain }) };
+const alarms = { raise: async () => undefined };
+const platform = { getWorkspace: async () => ({ name: 'Bolt Barn' }) };
 
 function service(env: Record<string, string | undefined>) {
   loadConfig(testEnv(env));
-  return new LlmService(tenancy as never, storage as never);
+  return new LlmService(tenancy as never, storage as never, redis as never, alarms as never, platform as never);
 }
 
 const ANTHROPIC = { LLM_PRIMARY_PROVIDER: 'anthropic', LLM_PRIMARY_API_KEY: 'key' };
@@ -85,7 +89,7 @@ describe('the daily limit of a workspace', () => {
 
   it.each([{ calls: 5_000, usd: 0 }, { calls: 1, usd: 50 }])('stops at %j before anything is sent', async (reached) => {
     used = reached;
-    await expect(run(service(ANTHROPIC), 'classify')).rejects.toThrow(/limit for today/);
+    await expect(run(service(ANTHROPIC), 'classify')).rejects.toThrow(/Today’s limit/);
     expect(calls).toHaveLength(0);
   });
 

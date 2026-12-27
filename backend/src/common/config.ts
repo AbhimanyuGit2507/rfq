@@ -94,13 +94,18 @@ const BaseEnvSchema = z.object({
   /** Most model calls and dollars one workspace may use in 24 hours. A flood of mail stops here, not on the bill. */
   LLM_DAILY_CALL_LIMIT: z.coerce.number().int().positive().default(5_000),
   LLM_DAILY_USD_LIMIT: z.coerce.number().positive().default(50),
+  /** The same for all workspaces and the assistant together. */
+  LLM_TOTAL_DAILY_USD_LIMIT: z.coerce.number().positive().default(300),
+  /** Most model calls for one request. */
+  LLM_REQUEST_CALL_LIMIT: z.coerce.number().int().positive().default(300),
+  /** Most emails read from one address within an hour, when it is not a customer's. */
+  SENDER_HOURLY_LIMIT: z.coerce.number().int().positive().default(60),
   // The assistant has a limit of its own, so that questions never use up what buyers' emails need.
   ASSISTANT_DAILY_CALL_LIMIT: z.coerce.number().int().positive().default(1_000),
   ASSISTANT_DAILY_USD_LIMIT: z.coerce.number().positive().default(10),
   EMBEDDING_DIMENSIONS: z.coerce.number().int().default(1024),
   ERROR_TRACKING_DSN: z.string().optional().default(''),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
-  FEATURE_FLAGS: z.string().optional().default(''),
   /** The mail account Counterdesk itself writes from: invitations and password links. Empty = links are shown to the admin. */
   SMTP_URL: z.string().optional().default(''),
   MAIL_FROM: z.string().optional().default(''),

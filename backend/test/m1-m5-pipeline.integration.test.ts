@@ -115,7 +115,6 @@ describe('M1–M5 Full End-to-End Pipeline, Quote Editing, PDF, Replay & Export 
     process.env.INBOUND_MAIL_WEBHOOK_SECRET = 'test-webhook-secret';
     process.env.LLM_PRIMARY_PROVIDER = 'mock';
     process.env.LLM_FALLBACK_PROVIDER = 'mock';
-    process.env.DISABLE_SINGLETON_GUARD = 'true';
     loadConfig();
 
     const moduleRef = await Test.createTestingModule({

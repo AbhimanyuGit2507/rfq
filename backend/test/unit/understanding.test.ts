@@ -105,6 +105,7 @@ async function extract(opts: {
       getObjectBuffer: async (key: string) => Buffer.from(key),
     } as never,
     {
+      finished: async () => undefined,
       run: async (task: string, input: Row, o: Row) => {
         asked.push({ task, input, images: o.imagesBase64 });
         return { output: task === 'extract_header' ? { ...HEADER, ...opts.answer(task, input) } : opts.answer(task, input) };

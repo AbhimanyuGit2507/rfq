@@ -1,6 +1,6 @@
 # Production on one server. PostgreSQL 16 with pgvector, Redis and S3 storage are yours to provide.
 #   cp infra/production.env.example infra/production.env   (fill it in, keep it out of git)
-#   VERSION=$(git rev-parse --short HEAD) docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --build
+#   sh scripts/server.sh start
 # VERSION names the images, so the earlier ones stay on the server to go back to.
 # See docs/runbooks/going-live.md.
 name: counterdesk

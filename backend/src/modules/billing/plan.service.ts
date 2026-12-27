@@ -3,9 +3,13 @@ import { Prisma, type BillingSubscription } from '@prisma/client';
 import { PLANS, extraCharge, planLocksAt, planName, planState, type PlanTerms } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
 import { logJson } from '../../common/logger.js';
+import { DEAREST } from '../llm/model-routing.js';
+import { totalLimitReached } from '../llm/spending.js';
+import { RedisService } from '../redis/redis.service.js';
 import { RequeueService } from '../admin/requeue.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
+import { HELD } from '../understanding/final-error.js';
 
 export type PlanRow = Pick<BillingSubscription, 'units_before' | 'units_before_month' | 'plan' | 'status' | 'included_units' | 'grace_until' | 'current_period_end' | 'monthly_price' | 'reading_factor'>;
 
@@ -63,7 +67,8 @@ export const assistantUsed = async (tx: TenantTx, factor: number, limit = getCon
 
 async function usedToday(tx: TenantTx, which: Prisma.Sql, calls: number, usd: number): Promise<number> {
   const [used] = await tx.$queryRaw<Array<{ calls: number; usd: number }>>`
-    SELECT count(*)::int AS calls, coalesce(sum(cost_usd), 0)::float AS usd
+    SELECT count(*)::int AS calls,
+      coalesce(sum(coalesce(cost_usd, (coalesce(input_tokens, 0) * ${DEAREST.input}::numeric + coalesce(output_tokens, 0) * ${DEAREST.output}::numeric) / 1000000)), 0)::float AS usd
     FROM public.llm_calls WHERE created_at > now() - interval '24 hours' AND ${which}`;
   return Math.max(used!.calls / calls, used!.usd / usd);
 }
@@ -109,6 +114,7 @@ export class PlanService {
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
     private readonly requeue: RequeueService,
+    private readonly redis: RedisService,
   ) {}
 
   async describe(tenantId: string) {
@@ -145,12 +151,16 @@ export class PlanService {
     return changed;
   }
 
-  /** Reads what came in while the plan had ended, a part each hour. Does nothing while it still is. */
+  /** Reads what came in while the plan had ended or the day's limit was used up, a part each hour. Does nothing while that lasts. */
   async readKeptMail(tenantId: string): Promise<void> {
+    if (await totalLimitReached(this.redis)) return;
     const kept = await this.tenancy.withTenant(tenantId, async (tx) => {
-      const waiting = await tx.rfq.findMany({ where: { status: 'failed', failure_code: 'plan.ended' }, select: { id: true }, orderBy: { received_at: 'asc' }, take: KEPT_AT_ONCE });
+      const waiting = await tx.rfq.findMany({ where: { status: 'failed', failure_code: { in: [...HELD] } }, select: { id: true, failure_code: true }, orderBy: { received_at: 'asc' }, take: KEPT_AT_ONCE });
       if (!waiting.length || (await planEnded(tx))) return [];
-      return (await readingUsed(tx, (await planRow(tx)).reading_factor)) < 0.5 ? waiting : [];
+      const used = await readingUsed(tx, (await planRow(tx)).reading_factor);
+      if (used < 0.5) return waiting;
+      // What the limit held back came in today, so it goes on as soon as there is some room.
+      return used < 0.9 ? waiting.filter((w) => w.failure_code === 'limit.reached').slice(0, KEPT_AT_ONCE / 10) : [];
     });
     for (const { id } of kept) {
       await this.requeue.retry({ tenantId, userId: null }, id).catch((err: unknown) =>

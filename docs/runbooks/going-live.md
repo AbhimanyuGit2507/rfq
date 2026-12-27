@@ -5,8 +5,22 @@ S3 storage come from a provider, because backups and failover are their job.
 
 ## 1. Before the first start
 
-1. Copy `infra/production.env.example` to `infra/production.env` and fill it in. Git ignores the file.
-2. Redis: persistence on, `maxmemory-policy noeviction`. Jobs live there.
+What to get:
+
+- **The server:** Linux with Docker Engine and its Compose plugin 2.24 or newer, git and curl. 4 processors, 8 GB of memory and 60 GB of
+  disk are a good start: the containers may use 5 GB together, and building a new version needs some more next to them.
+- **PostgreSQL 16 with pgvector:** the API and the worker open up to 20 connections each, and a release a few more. A plan with 60 or more
+  is enough. Switch on the provider's alarm for a full disk, because Counterdesk cannot see it.
+- **Redis 7** with persistence on and `maxmemory-policy noeviction`. Jobs live there. 1 GB is plenty.
+- **S3 storage** that browsers can reach.
+
+Then:
+
+1. Get the code onto the server with a key that can only read: make one with `ssh-keygen`, add the public half to the repository as a
+   deploy key, and `git clone` it. A new version is then `git pull` or `git checkout <version>`.
+2. Copy `infra/production.env.example` to `infra/production.env` and fill it in. Git ignores the file. A value with `$`, `#` or a space
+   goes in single quotes, or Docker cuts it off. In `DATABASE_URL` and the other addresses, write such characters of a password the way web
+   addresses do: `$` is `%24`, `#` is `%23`, `@` is `%40`, `/` is `%2F`.
 3. Storage: turn on object versioning. It is the backup of the emails and attachments. Add a lifecycle rule that removes
    older versions after 30 days, or what Counterdesk deletes stays there for good.
 4. DNS: `SITE_ADDRESS` points to the server. The web container gets its certificate itself, so ports 80 and 443 have to be open.
@@ -29,28 +43,76 @@ The app does not start when `DATABASE_URL` signs in as a superuser, or as any lo
 ## 2. Start, and every new version
 
 ```
-export VERSION=$(git rev-parse --short HEAD)
-docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --build
+sh scripts/server.sh start
 ```
 
-The `release` container runs first: roles (when `ADMIN_DATABASE_URL` is set), migrations, storage. The API and the worker
-wait for it. If it fails they do not start, and `docker compose logs release` says why.
+It builds the version that is checked out and prepares the database: roles (when `ADMIN_DATABASE_URL` is set), migrations, storage. Only
+then does it replace the containers, and it waits until each one answers. Until that moment the earlier version runs. If the database
+step fails, nothing is replaced.
+
+The script knows the files and the version, so other commands go through it too, from any shell:
+
+```
+sh scripts/server.sh ps
+```
+
+```
+sh scripts/server.sh logs --tail 100 worker
+```
+
+**There is a short gap.** One server runs one API, so for about 10 to 30 seconds the pages do not load while it is replaced. Mail is
+not lost: the mail provider delivers it again. The worker first finishes the request it is reading, two minutes at most. Do it outside
+the working hours of your customers.
 
 Building the images needs the internet, also `huggingface.co` for the 67 MB model that orders suggestions. Its checksum is
 fixed in `infra/Dockerfile.sidecar`. Running it needs no outside host: the model works on this server.
 
 After the first start, empty `ADMIN_DATABASE_URL`, `CD_APP_PASSWORD`, `CD_MIGRATOR_PASSWORD` and `CD_BACKUP_PASSWORD`.
 
-`VERSION` names the images, so every earlier version stays on the server. `docker images counterdesk-backend` lists them. To go back:
+None of the containers runs as root. Memory is limited: the API to 1 GB and the worker to 2 GB, or what `API_MEMORY` and `WORKER_MEMORY` say.
+
+### Going back
+
+Every version that was started stays on the server as images. `docker images counterdesk-backend` lists them.
 
 ```
-VERSION=<the earlier one> docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --no-build
+sh scripts/server.sh back <version>
 ```
 
-Migrations stay, and the earlier version works with them. Delete images older than the last few now and then.
+This does not touch the database, so it also works after a failed release. The database keeps what the newer version added. For that to
+work, a migration may only add. What it makes unnecessary is removed by a later version, once nobody would go back past it. Some
+migrations up to `0030` did remove things, which was fine because no installation existed. Do not go back past the first version you started.
 
-A new version waits for the job that is running, two minutes at most. None of the containers runs as root. Memory is limited:
-the API to 1 GB and the worker to 2 GB, or what `API_MEMORY` and `WORKER_MEMORY` say.
+Delete images older than the last few now and then: `docker image rm counterdesk-backend:<version>`, and the same for `-sidecar` and `-web`.
+
+### When the database step fails
+
+The earlier version still runs, so there is time. The last lines of the output name the migration and the reason.
+
+1. Each migration is all or nothing, so a failed one has left nothing behind. It is only written down as failed, and that stops every later one.
+2. Solve the reason: usually a lost connection, a full disk or a missing right. If the migration itself is wrong, a corrected version is needed.
+3. Mark it as undone, then start again:
+
+```
+sh scripts/server.sh run --rm --no-deps release node node_modules/prisma/build/index.js migrate resolve --rolled-back <name of the migration>
+```
+
+```
+sh scripts/server.sh start
+```
+
+### Renewing what the images are made of
+
+The base images and every package have fixed versions, so the same code always makes the same image. That also means that security fixes
+do not come by themselves. Once a month: raise the numbers in the `FROM` lines of `infra/Dockerfile.*`, run `npm audit` and
+`npm update`, and renew the list for the document reader:
+
+```
+docker run --rm -v "$PWD/sidecar:/s" python:3.12-slim sh -c 'pip install -q -r /s/requirements.txt && pip freeze > /s/requirements.lock'
+```
+
+The automatic checks then build the images, start them the way this page says, let a migration fail and go back.
+`sh scripts/check-production.sh` does the same on any machine with Docker and without an `infra/production.env`.
 
 ## 3. Mail coming in
 
@@ -66,7 +128,7 @@ It is at `/super-admin` and has its own sign-in. Customers' accounts do not open
 workspace. Make the first account on the server, and one for each person who needs it:
 
 ```
-docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml exec api \
+sh scripts/server.sh exec api \
   node backend/dist/scripts/create-operator.js --email you@your-domain.example --name "Your name"
 ```
 
@@ -98,7 +160,7 @@ not with a real Stripe account. Do the first one in Stripe's test mode.
 Use **Add a customer** in the panel. The same can be done on the server:
 
 ```
-docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml exec api \
+sh scripts/server.sh exec api \
   node backend/dist/scripts/create-workspace.js --name "Bolt Barn" --admin-name "Lee" \
   --admin-email lee@boltbarn.example --buyer-address quotes@boltbarn.example --timezone America/Chicago --plan pilot
 ```
@@ -151,15 +213,39 @@ The same web container serves the home page, `/pricing`, `/security` and `/priva
   Every change to the code runs a backup and a restore like this in the automatic tests.
 - Keep `TOKEN_ENCRYPTION_KEY` with the backups' owner, not with the backups.
 
+**Moving to a restored database.** Stop the app with `sh scripts/server.sh stop api worker`, so that nothing is written to the old one. Restore into a new
+database, put its address in `DATABASE_URL` and `DATABASE_MIGRATE_URL`, and run `sh scripts/server.sh start`. Mail that came in after the
+backup is still in the storage: emails from the last three days that the database does not know are read again within 20 minutes. Quotes that
+were sent after the backup are gone from the app, so look in the reps' mailboxes. Then do section 8 of [pilot-runbooks.md](pilot-runbooks.md).
+
+**Bringing back a file.** With versioning on, a deleted or overwritten file is still there as an older version. In the provider's console, or
+with `aws s3api list-object-versions --bucket <bucket> --prefix <path>`, find it and copy that version over the current one. Every path
+holds the id of the workspace, so one customer's files can be brought back alone.
+
+**If Redis loses its data,** nobody has to do anything. Every ten minutes the worker looks for mail and requests that no job is left for and queues them
+again. Sign-ins and reminders to buyers are kept in the database and go on.
+
 ## 8. Watch
 
 - `https://<SITE_ADDRESS>/v1/health` answers 200 while the database and Redis do. `/v1/health/worker` answers 200 while the worker
   has been heard in the last four minutes, and 503 otherwise. Point an uptime check at both.
-- When the worker has stopped, everybody who can open the super admin panel also gets an email, and the error tracker an event. That
-  needs `SMTP_URL`, and an API that runs, so it does not replace the uptime check.
+- Everybody who can open the super admin panel gets an email, and the error tracker an event, when
+  - the worker has stopped, or has started five times within a quarter of an hour,
+  - the document reader or the file storage has not answered for three minutes,
+  - the AI provider refuses the key or the account has no credit left,
+  - requests have waited for more than half an hour, or ten have failed within an hour,
+  - a customer, or all of them together, have used up the AI limit of the day.
+
+  Each comes at most once a day. That needs `SMTP_URL`, and an API that runs, so it does not replace the uptime check.
 - Once a day these are deleted: sign-ins that ended 30 days ago, the AI's answers after 90 days, records of AI calls after 13 months,
   and mail to unknown addresses after 30 days. Customers' own mail, requests and quotes stay until they delete their workspace.
 - **System** in the super admin panel shows the database, queues, storage, document reader and AI of all customers.
 - Each workspace may use the AI for reading up to `LLM_DAILY_CALL_LIMIT` calls and `LLM_DAILY_USD_LIMIT` dollars a day, and the assistant up to
   `ASSISTANT_DAILY_CALL_LIMIT` and `ASSISTANT_DAILY_USD_LIMIT` (1,000 calls, 10 dollars). At the limit the assistant says so; reading goes on.
+  All customers together stop at `LLM_TOTAL_DAILY_USD_LIMIT` (300 dollars). Requests above a reading limit are kept and read by themselves
+  when there is room again. A model without a known price counts as the dearest one we know.
+- One request may use `LLM_REQUEST_CALL_LIMIT` calls (300), and an address that is no customer's gets `SENDER_HOURLY_LIMIT` emails an hour read (60).
+  Later ones are listed as failed, with a button to read them.
+- The log has one line for each call to the API, with the route, the answer and the time it took, and no content. `LOG_LEVEL=warn` leaves them out.
+  An error has the route, the workspace and the place in the code.
 - Set `ERROR_TRACKING_DSN`. Failed jobs are under System in the app, with a button to run them again.

@@ -25,7 +25,7 @@ import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { checkChanges } from './buyer-changes.js';
 import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';
-import { QUEUES } from './pipeline.constants.js';
+import { PARSED_INTENTS, QUEUES } from './pipeline.constants.js';
 import { inTurn } from './turns.js';
 import { FinalError } from './final-error.js';
 import { chunks } from '../../common/chunks.js';
@@ -39,7 +39,6 @@ const NO_ATTACHMENT = '00000000-0000-0000-0000-000000000000';
 const CLASSIFY_BODY_LIMIT = 24_000;
 /** An answer to a quote is short. Anything longer is read as a request. */
 const ANSWER_LIMIT = 8_000;
-const PARSED_INTENTS = new Set(['NEW_RFQ', 'QUOTE_REVISION', 'PURCHASE_ORDER']);
 
 function bodyForClassify(body: string): string {
   if (body.length <= CLASSIFY_BODY_LIMIT) return body;
@@ -119,7 +118,7 @@ export class UnderstandingService {
       // Classified on an earlier attempt that failed before every parse job was queued. Job ids are
       // fixed per request, so queueing one that is already there changes nothing.
       for (const rfq of loaded.existing) {
-        if (rfq.stage === 'understand.classify' && rfq.status !== 'closed' && PARSED_INTENTS.has(rfq.intent)) {
+        if (rfq.stage === 'understand.classify' && rfq.status !== 'closed' && PARSED_INTENTS.includes(rfq.intent)) {
           await this.enqueueParse(params.tenantId, rfq.id, params.requestId);
         }
       }
@@ -214,7 +213,7 @@ export class UnderstandingService {
         });
 
         createdRfqIds.push(rfqId);
-        if (PARSED_INTENTS.has(intent)) toParse.push(rfqId);
+        if (PARSED_INTENTS.includes(intent)) toParse.push(rfqId);
       }
     });
 
@@ -758,6 +757,7 @@ export class UnderstandingService {
       });
     });
 
+    await this.llm.finished(params.rfqId);
     await this.enqueueCustomers(params);
   }
 }

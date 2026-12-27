@@ -115,7 +115,6 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     process.env.GRAPH_WEBHOOK_CLIENT_STATE = 'test-graph-state';
     process.env.LLM_PRIMARY_PROVIDER = 'mock';
     process.env.LLM_FALLBACK_PROVIDER = 'mock';
-    process.env.DISABLE_SINGLETON_GUARD = 'true';
     loadConfig();
 
     const moduleRef = await Test.createTestingModule({

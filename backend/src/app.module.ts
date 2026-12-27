@@ -9,6 +9,7 @@ import { AdminController } from './modules/admin/admin.controller.js';
 import { ExportsProcessor } from './modules/admin/exports.processor.js';
 import { MaintenanceProcessor } from './modules/admin/maintenance.processor.js';
 import { ExportsService } from './modules/admin/exports.service.js';
+import { RecoveryService } from './modules/admin/recovery.service.js';
 import { RequeueService } from './modules/admin/requeue.service.js';
 import { PartnersController } from './modules/admin/partners.controller.js';
 import { PeopleController } from './modules/admin/people.controller.js';
@@ -51,7 +52,6 @@ import { FollowupsProcessor } from './modules/followups/followups.processor.js';
 import { FollowupsService } from './modules/followups/followups.service.js';
 import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
-import { SingletonGuardService } from './modules/health/singleton.guard.js';
 import { StopWorkers } from './modules/health/stop-workers.service.js';
 import { OperatorAlarms } from './modules/operator/alarms.service.js';
 import { ChannelsController } from './modules/intake/channels.controller.js';
@@ -140,7 +140,6 @@ BullModule.queueClass = AnsweringQueue;
       { name: QUEUES.RULES },
       { name: QUEUES.NOTIFY },
       { name: QUEUES.ORDERS },
-      { name: QUEUES.SOURCING },
       { name: QUEUES.FOLLOWUPS },
       { name: QUEUES.ERP_SYNC },
       { name: QUEUES.EXPORT },
@@ -189,7 +188,6 @@ BullModule.queueClass = AnsweringQueue;
     AuditService,
     AuthService,
     ProviderSignInService,
-    SingletonGuardService,
     LlmService,
     SidecarClient,
     IntakeService,
@@ -220,6 +218,7 @@ BullModule.queueClass = AnsweringQueue;
     AssistantChanges,
     AssistantDocuments,
     AssistantTools,
+    RecoveryService,
     RequeueService,
     PlanService,
     PlanNoticesService,

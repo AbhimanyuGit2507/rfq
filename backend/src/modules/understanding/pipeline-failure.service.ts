@@ -4,8 +4,9 @@ import { DiscoveryService } from '@nestjs/core';
 import type { Job } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
+import { LlmService } from '../llm/llm.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
-import { FinalError, PlanEndedError } from './final-error.js';
+import { FinalError, LimitReachedError, PlanEndedError } from './final-error.js';
 
 /** Pipeline jobs whose entityId is an RFQ, with what a rep should be told. */
 const RFQ_JOBS: Record<string, string> = {
@@ -19,6 +20,8 @@ const RFQ_JOBS: Record<string, string> = {
   'orders.compare': 'The purchase order could not be compared with the quote.',
 };
 const UNREADABLE = 'The message could not be read.';
+
+const heldAs = (error: Error) => (error instanceof PlanEndedError ? 'plan.ended' : error instanceof LimitReachedError ? 'limit.reached' : null);
 
 type PipelineJobData = {
   tenantId?: string;
@@ -38,6 +41,7 @@ export class PipelineFailureService implements OnApplicationBootstrap {
   constructor(
     private readonly discovery: DiscoveryService,
     private readonly tenancy: TenancyService,
+    private readonly llm: LlmService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -54,7 +58,7 @@ export class PipelineFailureService implements OnApplicationBootstrap {
           });
           return;
         }
-        if (!(error instanceof PlanEndedError)) void reportError(error, { where: `job ${job.name}`, tenantId: (job.data as PipelineJobData | undefined)?.tenantId });
+        if (!heldAs(error)) void reportError(error, { where: `job ${job.name}`, tenantId: (job.data as PipelineJobData | undefined)?.tenantId });
         this.handleFinalFailure(job, error).catch((err: unknown) =>
           logJson('error', 'Could not record a failed pipeline job', {
             jobId: job.id,
@@ -81,7 +85,9 @@ export class PipelineFailureService implements OnApplicationBootstrap {
     }
     if (!data.entityId || !(stage in RFQ_JOBS || stage === 'understand.classify')) return;
     const { entityId } = data;
-    const held = error instanceof PlanEndedError;
+    const held = heldAs(error);
+    // The same answers would only fail again.
+    if (!held && error instanceof FinalError) await this.llm.finished(entityId);
     const reason = error instanceof FinalError ? error.message : (RFQ_JOBS[stage] ?? UNREADABLE);
 
     await this.tenancy.withTenant(tenantId, async (tx) => {
@@ -108,10 +114,10 @@ export class PipelineFailureService implements OnApplicationBootstrap {
       if (stage !== 'notify.draft') {
         await tx.rfq.update({
           where: { id: rfq.id },
-          data: { status: 'failed', failure_code: held ? 'plan.ended' : `${stage}.failed`, updated_at: now },
+          data: { status: 'failed', failure_code: held ?? `${stage}.failed`, updated_at: now },
         });
       }
-      // The admins were told about the plan. One more notice for each email would help nobody.
+      // The admins were told about the plan or the limit. One more notice for each email would help nobody.
       if (!held) await this.notify(tx, tenantId, rfq.owner_user_id, 'rfq.failed', { rfqId: rfq.id, stage, reason });
     });
   }

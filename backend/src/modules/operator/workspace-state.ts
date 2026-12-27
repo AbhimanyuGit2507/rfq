@@ -2,9 +2,10 @@ import type { TenantTx } from '../tenancy/tenancy.service.js';
 import type { PlatformWorkspace } from '../platform/platform.service.js';
 import { setupSteps } from '../admin/setup-steps.js';
 import { describePlan } from '../billing/plan.service.js';
+import { HELD } from '../understanding/final-error.js';
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
-const FAILED = { status: 'failed', NOT: { failure_code: 'plan.ended' } };
+const FAILED = { status: 'failed', NOT: { failure_code: { in: [...HELD] } } };
 
 export type WorkspaceState = Awaited<ReturnType<typeof workspaceState>>;
 
@@ -18,7 +19,7 @@ export async function workspaceState(tx: TenantTx, w: PlatformWorkspace) {
     await tx.user.aggregate({ _max: { last_active_at: true } }),
     await tx.mailbox.aggregate({ where: { kind: { not: 'upload' } }, _max: { last_message_at: true } }),
     await tx.rfq.count({ where: { ...FAILED, received_at: { gt: daysAgo(7) } } }),
-    await tx.rfq.count({ where: { status: 'failed', failure_code: 'plan.ended' } }),
+    await tx.rfq.count({ where: { status: 'failed', failure_code: { in: [...HELD] } } }),
     await tx.llmCall.aggregate({ where: { created_at: { gt: daysAgo(30) } }, _sum: { cost_usd: true } }),
   ];
   const { name: planName, ...terms } = plan;

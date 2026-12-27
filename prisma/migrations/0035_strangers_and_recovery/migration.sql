@@ -17,3 +17,6 @@ $$;
 
 -- 2. What the receiving mail server found out about the sender: 'fail' when the email is not from who it says.
 ALTER TABLE public.messages ADD COLUMN sender_check text;
+
+-- 3. How many AI calls one request has used is counted before each new one.
+CREATE INDEX llm_calls_rfq ON public.llm_calls (tenant_id, rfq_id);

@@ -371,7 +371,7 @@ export function WorkbenchPage() {
           <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-600">
             <span className="tabular-nums">{quote?.quotation.quote_number ?? (answer && data.about ? `Answer to ${data.about.quoteNumber}` : 'No quote yet')}</span>
             {version && version.version > 1 && <span>version {version.version}</span>}
-            {rfq.failure_code !== 'plan.ended' && <StatusBadge value={rfq.status === 'closed' ? 'closed' : (version?.status ?? rfq.status)} />}
+            {!['plan.ended', 'limit.reached'].includes(rfq.failure_code ?? '') && <StatusBadge value={rfq.status === 'closed' ? 'closed' : (version?.status ?? rfq.status)} />}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -724,6 +724,14 @@ function NoQuoteYet({
       </div>
     );
   }
+  if (rfq.failure_code === 'limit.reached') {
+    return (
+      <div>
+        <h2 className="font-semibold">This request will be read within a day</h2>
+        <p className="text-slate-600">Your company has used up today’s limit for reading requests. The original is here, so you can answer an urgent one yourself.</p>
+      </div>
+    );
+  }
   if (rfq.status === 'failed') {
     return (
       <div>
@@ -750,5 +758,13 @@ function NoQuoteYet({
       </div>
     );
   }
-  return <p className="text-slate-600">Reading the request. The quote appears here when it is done, usually within a minute.</p>;
+  const slow = Date.now() - new Date(rfq.received_at).getTime() > 10 * 60_000;
+  return (
+    <div>
+      <p className="text-slate-600">
+        {slow ? 'This is taking longer than usual. It is tried again by itself.' : 'Reading the request. The quote appears here when it is done, usually within a minute.'}
+      </p>
+      {slow && again('Try again now')}
+    </div>
+  );
 }

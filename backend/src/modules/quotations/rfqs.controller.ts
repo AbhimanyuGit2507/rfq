@@ -56,12 +56,12 @@ export class RfqsController {
           AND (${mine !== 'true'} OR r.owner_user_id = ${session.userId}::uuid)
           AND (${search === ''} OR m.subject ILIKE ${like} OR m.sender_address ILIKE ${like} OR q.quote_number ILIKE ${like})
           AND CASE ${tab}::text
-            WHEN 'to_review' THEN r.failure_code IS NOT DISTINCT FROM 'plan.ended'
+            WHEN 'to_review' THEN coalesce(r.failure_code, '') IN ('plan.ended', 'limit.reached')
               OR (r.status NOT IN ('failed', 'closed', 'needs_buyer') AND coalesce(q.status, 'draft') IN ('draft', 'in_review', 'approved'))
             WHEN 'awaiting_approval' THEN q.status = 'awaiting_approval'
             WHEN 'sent' THEN q.status = 'sent'
             WHEN 'needs_buyer' THEN r.status = 'needs_buyer'
-            WHEN 'failed' THEN r.status = 'failed' AND r.failure_code IS DISTINCT FROM 'plan.ended'
+            WHEN 'failed' THEN r.status = 'failed' AND coalesce(r.failure_code, '') NOT IN ('plan.ended', 'limit.reached')
             WHEN 'closed' THEN r.status = 'closed' AND r.failure_code IS DISTINCT FROM 'duplicate'
             WHEN 'duplicates' THEN r.status = 'closed' AND r.failure_code = 'duplicate'
             ELSE true

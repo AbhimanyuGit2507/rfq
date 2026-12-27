@@ -270,7 +270,7 @@ describe('the reading limit', () => {
     const used = await inTenant((tx) => tx.llmCall.count());
     llm.cfg.LLM_DAILY_CALL_LIMIT = used;
     try {
-      await expect(llm.refuseOverLimit(TENANT, 'extract_lines')).rejects.toThrow(/reading limit/);
+      await expect(llm.refuseOverLimit(TENANT, 'extract_lines')).rejects.toThrow(/limit for reading/);
       await inTenant((tx) => tx.billingSubscription.update({ where: { tenant_id: TENANT }, data: { reading_factor: 3 } }));
       await expect(llm.refuseOverLimit(TENANT, 'extract_lines')).resolves.toBeUndefined();
     } finally {

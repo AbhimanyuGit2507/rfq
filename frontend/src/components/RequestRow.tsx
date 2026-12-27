@@ -33,6 +33,8 @@ export interface InboxItem {
 /** The next thing to do on a request, in words. Someone who can only look is told how it stands instead. */
 export function nextStep(r: InboxItem, canEdit = true): { text: string; state: 'open' | 'manager' | 'settled' } | null {
   if (r.failureCode === 'plan.ended') return { text: 'On hold until your plan is renewed', state: 'open' };
+  if (r.failureCode === 'limit.reached') return { text: 'Will be read within a day', state: 'open' };
+  if (r.failureCode === 'sender.limit') return { text: 'Not read, unknown sender', state: 'manager' };
   if (r.status === 'failed') return { text: 'Could not be read', state: 'manager' };
   if (r.changeCount !== null && r.status === 'needs_attention') {
     const what = r.changeCount === 0 ? 'Buyer replied' : `Buyer requested ${r.changeCount} ${r.changeCount === 1 ? 'change' : 'changes'} to`;

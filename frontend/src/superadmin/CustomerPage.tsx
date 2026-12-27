@@ -340,7 +340,7 @@ function WorkCard({ w }: { w: WorkspaceDetail }) {
       </dl>
       {w.kept > 0 && (
         <p className="mt-4">
-          {w.kept.toLocaleString()} {w.kept === 1 ? 'email is' : 'emails are'} kept unread because the plan ended, and read when it runs again.
+          {w.kept.toLocaleString()} {w.kept === 1 ? 'email is' : 'emails are'} kept unread because the plan ended or the daily AI limit was reached. They are read when that is over.
         </p>
       )}
       <div className="mt-4 border-t border-slate-200 pt-4">

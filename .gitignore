@@ -20,3 +20,4 @@ infra/production.env
 
 infra/certs/*
 !infra/certs/README.md
+infra/.version

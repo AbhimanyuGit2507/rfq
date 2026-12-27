@@ -85,6 +85,7 @@ export interface RfqDetail {
     status: string;
     intent: string;
     failure_code: string | null;
+    received_at: string;
     customer_id: string | null;
     header: {
       customerGuess?: { id: string; name: string; reason: string } | null;

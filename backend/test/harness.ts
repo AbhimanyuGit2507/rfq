@@ -141,7 +141,6 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
     INTAKE_DOMAIN: 'in.test.local',
     INBOUND_MAIL_WEBHOOK_SECRET: WEBHOOK_SECRET,
     LLM_PRIMARY_PROVIDER: 'mock',
-    DISABLE_SINGLETON_GUARD: 'true',
     ...env,
   });
   const { loadConfig } = await import('../src/common/config.js');

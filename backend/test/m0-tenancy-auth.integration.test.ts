@@ -85,7 +85,6 @@ describe('M0 Tenancy, Forced RLS, Catalog Assertions & Auth (Testcontainers)', (
     process.env.INTERNAL_API_KEY = 'test-internal-api-key-123456';
     process.env.INTAKE_DOMAIN = 'in.test.local';
     process.env.INBOUND_MAIL_WEBHOOK_SECRET = 'test-webhook-secret';
-    process.env.DISABLE_SINGLETON_GUARD = 'true';
     loadConfig();
 
     const moduleRef = await Test.createTestingModule({

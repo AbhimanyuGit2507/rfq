@@ -34,12 +34,24 @@ interface Rate {
   long?: { over: number; input: number; output: number };
 }
 
-/** List prices, checked December 2026. Models not listed are logged with no cost rather than a guess. */
+/** List prices, checked December 2026. Models not listed are logged with no cost rather than a guess, and count at DEAREST towards the limit. */
 const RATES: Record<string, Rate> = {
   'claude-haiku-5-5': { input: 0.1, output: 0.5, long: { over: 100_000, input: 0.5, output: 2.5 } },
   'claude-sonnet-5-6': { input: 2, output: 10 },
   'claude-opus-5-6': { input: 4, output: 20 },
   'gpt-4o-mini': { input: 0.15, output: 0.6 },
+  'openai/gpt-oss-120b': { input: 0.33, output: 0.71 },
+  'openai/gpt-oss-20b': { input: 0.17, output: 0.36 },
+  'qwen/qwen3.8-27b': { input: 0.8, output: 4 },
+  // From January 2027. Until then half of it.
+  'gemini-3.8-flash': { input: 1.5, output: 7.5 },
+  'gemini-3.6-flash': { input: 1.5, output: 7.5 },
+};
+
+/** What a model without a known price is taken to cost, so that the daily limit still holds. */
+export const DEAREST: Rate = {
+  input: Math.max(...Object.values(RATES).map((r) => r.input)),
+  output: Math.max(...Object.values(RATES).map((r) => r.output)),
 };
 
 export function costUsd(model: string, inputTokens: number, outputTokens: number): string | null {

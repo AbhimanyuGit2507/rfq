@@ -99,12 +99,16 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    const where = `${req?.method ?? ''} ${(req?.route as { path?: string } | undefined)?.path ?? 'unknown route'}`.trim();
     logJson('error', 'Unhandled exception', {
       requestId,
+      where,
+      tenantId: req?.session?.tenantId,
       err: exception instanceof Error ? exception.message : String(exception),
+      stack: exception instanceof Error ? exception.stack?.split('\n').filter((l) => /^\s+at /.test(l)).slice(0, 12).map((l) => l.trim()) : undefined,
     });
     void reportError(exception, {
-      where: `${req?.method ?? ''} ${(req?.route as { path?: string } | undefined)?.path ?? 'unknown route'}`.trim(),
+      where,
       requestId,
       tenantId: req?.session?.tenantId,
     });

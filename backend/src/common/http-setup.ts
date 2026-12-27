@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import { type AppConfig, getConfig } from './config.js';
 import { constantTimeEqual } from './crypto.js';
 import { type Counter, rateLimit } from './rate-limit.js';
+import { logJson } from './logger.js';
 import { storable, storableValue } from './storable.js';
 import { webOrigins } from './web-origins.js';
 
@@ -58,6 +59,13 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
     const rid = (req.headers['x-request-id'] as string | undefined) ?? crypto.randomUUID();
     req.requestId = rid;
     res.setHeader('X-Request-Id', rid);
+    const started = Date.now();
+    res.on('finish', () => {
+      // The pattern of the route and not the address, which can hold a buyer's link or a search.
+      const route = (req.route as { path?: string } | undefined)?.path;
+      if (route?.startsWith('/v1/health')) return;
+      logJson('info', 'Request', { requestId: rid, method: req.method, route: route ?? 'none', status: res.statusCode, ms: Date.now() - started, tenantId: (req as { session?: { tenantId?: string } }).session?.tenantId });
+    });
     next(req.path.includes('%00') ? new HttpException('This address cannot be read', 400) : undefined);
   });
   app.use(helmet());
