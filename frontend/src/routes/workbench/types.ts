@@ -97,6 +97,7 @@ export interface RfqDetail {
       channel: string;
       subject: string | null;
       sender_address: string;
+      sender_check: string | null;
       sender_name: string | null;
       body_text: string;
       bodyHtml: string | null;

@@ -265,7 +265,7 @@ describe('second factor', () => {
         .send(body);
     secret = new OTPAuth.Secret({ size: 20 }).base32;
     const next = new OTPAuth.Secret({ size: 20 }).base32;
-    await call({ secretBase32: secret, code: code(secret) }).expect(201);
+    await call({ secretBase32: secret, code: code(secret), password }).expect(201);
     await call({ secretBase32: next, code: code(next) }).expect(403);
     await call({ secretBase32: next, code: code(next), currentCode: wrong(secret) }).expect(403);
     await call({ secretBase32: next, code: code(next), currentCode: code(secret) }).expect(201);

@@ -631,7 +631,7 @@ export class OrdersService {
         ? await tx.quotation.findUnique({ where: { id: order.quote_id }, select: { id: true, quote_number: true, rfq_id: true, status: true } })
         : null;
       const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id }, select: { id: true, name: true } }) : null;
-      const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { header: true, message: { select: { channel: true, sender_name: true, sender_address: true } } } });
+      const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { header: true, message: { select: { channel: true, sender_name: true, sender_address: true, sender_check: true } } } });
       const { quote, lines } = await this.loadOrder(tx, order);
       const built = quote && customer ? await this.documentOf(tx, order, { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false }) : null;
       const amounts = new Map(
@@ -651,6 +651,7 @@ export class OrdersService {
         customer,
         // An accepted quote hangs off the request it was made for, so its sender is the buyer too.
         sender: rfq ? buyerOf(rfq.message, rfq.header) : null,
+        senderDoubted: rfq?.message.sender_check === 'fail',
         lines: order.lines.map((l) => {
           const read = lines.find((x) => x.row.id === l.id);
           return { ...l, sku: read?.item?.sku ?? null, name: read?.item?.name ?? read?.offCatalog?.text ?? null, ...(amounts.get(l.line_no) ?? { price: null, amount: null }) };

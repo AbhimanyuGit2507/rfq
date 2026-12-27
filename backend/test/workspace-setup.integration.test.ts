@@ -88,7 +88,7 @@ describe('people', () => {
     const as = (r: request.Test) => r.set('Cookie', login.headers['set-cookie'] as unknown as string[]).set('X-CSRF-Token', login.body.csrfToken);
     const { secretBase32 } = (await as(http().post('/v1/auth/mfa/setup')).expect(201)).body;
     const code = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secretBase32) }).generate();
-    await as(http().post('/v1/auth/mfa/confirm').send({ secretBase32, code })).expect(201);
+    await as(http().post('/v1/auth/mfa/confirm').send({ secretBase32, code, password: 'A-longer-one-2' })).expect(201);
     expect((await as(http().get('/v1/auth/me')).expect(200)).body.user.twoStep).toBe(true);
     expect((await http().post('/v1/auth/login').send({ email: 'rae@acme.test', password: 'A-longer-one-2' }).expect(200)).body.mfaRequired).toBe(true);
 

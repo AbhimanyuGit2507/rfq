@@ -105,15 +105,18 @@ export class OperatorController {
   }
 
   @Patch('pilot-requests/:id')
-  async setPilotRequest(@Id() id: string, @Body(new ZodValidationPipe(PilotStatusSchema)) body: z.infer<typeof PilotStatusSchema>) {
+  async setPilotRequest(@CurrentOperator() by: Operator, @Id() id: string, @Body(new ZodValidationPipe(PilotStatusSchema)) body: z.infer<typeof PilotStatusSchema>) {
     if (!(await this.platform.updatePilotRequest(id, body.status))) throw notThere();
+    await this.platform.logOperatorEvent({ operatorId: by.id, action: 'pilot_request.changed', detail: { id, status: body.status } });
     return { ok: true };
   }
 
   /** Somebody asked us to forget them. */
   @Delete('pilot-requests/:id')
-  async deletePilotRequest(@Id() id: string) {
+  async deletePilotRequest(@CurrentOperator() by: Operator, @Id() id: string) {
     if (!(await this.platform.deletePilotRequest(id))) throw notThere();
+    // Without the name: they asked to be forgotten.
+    await this.platform.logOperatorEvent({ operatorId: by.id, action: 'pilot_request.deleted', detail: { id } });
     return { ok: true };
   }
 

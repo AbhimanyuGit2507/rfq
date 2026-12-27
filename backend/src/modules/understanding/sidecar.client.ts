@@ -4,6 +4,10 @@ import { getConfig } from '../../common/config.js';
 import { storableValue } from '../../common/storable.js';
 import { FinalError } from './final-error.js';
 
+/** An answer was cut off, unlike a service that is not there at all. */
+const brokenOff = (err: unknown): boolean =>
+  err instanceof TypeError && ['UND_ERR_SOCKET', 'ECONNRESET'].includes((err.cause as { code?: string } | undefined)?.code ?? '');
+
 @Injectable()
 export class SidecarClient {
   private get baseUrl(): string {
@@ -44,7 +48,12 @@ export class SidecarClient {
   }
 
   async parseAttachment(params: { attachmentId: string; url: string; filename: string; mimeType: string }): Promise<ParsedDocument> {
-    const res = await this.call('/v1/parse', params, 120_000);
+    const res = await this.call('/v1/parse', params, 120_000).catch((err: unknown) => {
+      // The reader went away twice in the middle of this file, so the file is the reason. Trying it eleven
+      // times would stop the reader for everybody else each time.
+      if (brokenOff(err)) throw new FinalError(`The attachment “${params.filename}” could not be read.`);
+      throw err;
+    });
     if (res.status === 413 || res.status === 422) {
       throw new FinalError(`The attachment “${params.filename}” is damaged, protected or too large to read.`);
     }
@@ -55,6 +64,7 @@ export class SidecarClient {
 
   async renderPages(params: { url: string; pages: number[]; dpi?: number; uploadUrls?: Record<string, string> }) {
     const res = await this.call('/v1/render-pages', { ...params, dpi: params.dpi ?? 200 }, 120_000);
+    if (res.status === 413 || res.status === 422) throw new FinalError('Its scanned pages are damaged or too large to read.');
     if (!res.ok) throw new Error(`Sidecar /v1/render-pages failed: HTTP ${res.status}`);
     return (await res.json()) as Array<{ page: number; bytes: number; pngBase64?: string }>;
   }

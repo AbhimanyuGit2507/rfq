@@ -140,7 +140,7 @@ describe('signing in', () => {
     const b = await withPassword('tara@acme.test');
     const { secretBase32 } = (await b.call('post', '/v1/auth/mfa/setup')).body;
     const code = () => new OTPAuth.TOTP({ algorithm: 'SHA1', digits: 6, period: 30, secret: OTPAuth.Secret.fromBase32(secretBase32) }).generate();
-    expect((await b.call('post', '/v1/auth/mfa/confirm', { secretBase32, code: code() })).status).toBe(201);
+    expect((await b.call('post', '/v1/auth/mfa/confirm', { secretBase32, code: code(), password: 'A-long-password-1' })).status).toBe(201);
     const next = browser();
     const res = await next.signIn('google', google('g-tara', 'tara@acme.test'));
     expect(res.body).toEqual({ done: 'code_needed', pendingToken: expect.any(String) });

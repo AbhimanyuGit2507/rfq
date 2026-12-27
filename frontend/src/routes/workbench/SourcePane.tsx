@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import DOMPurify from 'dompurify';
 import { apiFetch } from '../../api/client';
+import { SenderWarning } from '../../components/SenderWarning';
 import type { QuoteLine, RfqDetail } from './types';
 
 const squash = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
@@ -81,6 +82,11 @@ export function SourcePane({
               <div className="font-semibold">{message.sender_name ?? message.sender_address}</div>
               {message.sender_name && <div className="text-xs text-slate-500">{message.sender_address}</div>}
             </div>
+            {message.sender_check === 'fail' && (
+              <div className="mb-4">
+                <SenderWarning address={message.sender_address} />
+              </div>
+            )}
             {html ? (
               <div className="leading-relaxed [&_a]:underline [&_td]:pr-3" dangerouslySetInnerHTML={{ __html: html }} />
             ) : (

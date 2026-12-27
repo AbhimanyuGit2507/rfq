@@ -103,6 +103,8 @@ model Message {
   body_text           String   @default("")
   body_html_key       String?
   raw_key             String
+  /// 'fail' when the receiving mail server found that the sender is not who they say.
+  sender_check        String?
   received_at         DateTime @db.Timestamptz
   created_at          DateTime @default(now()) @db.Timestamptz
   updated_at          DateTime @default(now()) @db.Timestamptz

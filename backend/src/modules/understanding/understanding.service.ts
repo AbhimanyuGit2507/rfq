@@ -308,14 +308,24 @@ export class UnderstandingService {
           uploadUrls[String(sp.page)] = await this.storage.getPresignedPutUrl(imgKey, 'image/png', 600);
           imageKeys[sp.page] = imgKey;
         }
-        await this.sidecar.renderPages({
-          url: getUrl,
-          pages: parsed.scanPages.map((s) => s.page),
-          dpi: 200,
-          uploadUrls,
-        });
-        for (const sp of parsed.scanPages) {
-          sp.imageKey = imageKeys[sp.page] ?? '';
+        try {
+          await this.sidecar.renderPages({
+            url: getUrl,
+            pages: parsed.scanPages.map((s) => s.page),
+            dpi: 200,
+            uploadUrls,
+          });
+          for (const sp of parsed.scanPages) {
+            sp.imageKey = imageKeys[sp.page] ?? '';
+          }
+        } catch (err) {
+          if (!(err instanceof FinalError)) throw err;
+          const problem = new FinalError(`“${att.filename}”: ${err.message}`);
+          if (data.intent === 'PURCHASE_ORDER') throw problem;
+          // What could be read of it still counts.
+          unread = problem;
+          parsed.scanPages = [];
+          parsed.warnings.push(problem.message);
         }
       }
 

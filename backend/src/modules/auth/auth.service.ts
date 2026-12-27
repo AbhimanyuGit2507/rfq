@@ -207,15 +207,12 @@ export class AuthService {
   }
 
   /** Turns on an authenticator, or replaces one when `currentCode` proves the existing one is at hand. */
-  async confirmMfa(params: {
-    userId: string;
-    tenantId: string;
-    email: string;
-    secretBase32: string;
-    code: string;
-    currentCode?: string;
-  }): Promise<void> {
-    const { userId, tenantId, email, secretBase32, code } = params;
+  async confirmMfa(
+    session: AuthenticatedSession,
+    params: { secretBase32: string; code: string; currentCode?: string; password?: string },
+  ): Promise<void> {
+    const { userId, tenantId, email } = session;
+    const { secretBase32, code } = params;
     const identity = await this.platform.lookupLogin(email);
     if (!identity || identity.user_id !== userId) {
       throw new AppError('UNAUTHENTICATED', 'Invalid MFA state', HttpStatus.UNAUTHORIZED);
@@ -231,6 +228,8 @@ export class AuthService {
           HttpStatus.FORBIDDEN,
         );
       }
+    } else if (identity.password_hash) {
+      await this.confirmPassword(session, params.password ?? '');
     }
     if (totpFor(email, OTPAuth.Secret.fromBase32(secretBase32)).validate({ token: code, window: 1 }) === null) {
       throw new AppError('VALIDATION_FAILED', 'Invalid TOTP verification code', HttpStatus.BAD_REQUEST);
@@ -314,7 +313,8 @@ export class AuthService {
     };
   }
 
-  async validateSession(rawToken: string): Promise<AuthenticatedSession | null> {
+  /** `watching` looks at the session without counting as use of it, so that a forgotten tab still signs out. */
+  async validateSession(rawToken: string, watching = false): Promise<AuthenticatedSession | null> {
     if (!rawToken) return null;
     const tokenHash = sha256Bytes(rawToken);
     const rec = await this.platform.findSession(tokenHash);
@@ -325,7 +325,7 @@ export class AuthService {
     // 12-hour idle timeout (§9.1)
     if (now - rec.last_seen_at.getTime() > 12 * 60 * 60 * 1000) return null;
 
-    await this.platform.touchSession(tokenHash);
+    if (!watching) await this.platform.touchSession(tokenHash);
 
     const found = await this.tenancy.withTenant(rec.tenant_id, async (tx) => ({
       user: await tx.user.findUnique({ where: { id: rec.user_id } }),

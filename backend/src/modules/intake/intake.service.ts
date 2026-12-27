@@ -20,6 +20,7 @@ import { assertCustomer } from '../tenancy/belongs.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { inTurn } from '../understanding/turns.js';
+import { senderCheck } from './sender-check.js';
 
 /** What a message is about, however often it was answered or passed on. */
 const topicOf = (subject: string | null | undefined) =>
@@ -537,6 +538,7 @@ export class IntakeService {
           body_text: bodyText,
           body_html_key: bodyHtmlKey,
           raw_key: params.rawKey,
+          sender_check: senderCheck(parsed.headerLines),
           received_at: receivedAt,
         },
       });

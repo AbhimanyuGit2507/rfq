@@ -169,6 +169,8 @@ const EVENTS: Record<string, string> = {
   retry_failed: 'Failed requests run again',
   'deletion.requested': 'Deletion started',
   'deletion.cancelled': 'Deletion stopped',
+  'pilot_request.changed': 'Pilot request changed',
+  'pilot_request.deleted': 'Pilot request deleted',
 };
 export const eventName = (action: string): string => EVENTS[action] ?? action;
 

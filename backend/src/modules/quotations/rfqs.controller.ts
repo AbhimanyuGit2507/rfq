@@ -242,7 +242,9 @@ export class RfqsController {
       return found;
     });
 
-    const url = await this.storage.getPresignedGetUrl(att.storage_key, 900);
+    // A page or a drawing with a script in it would run in the rep's browser.
+    const shown = /^(application\/pdf|image\/(png|jpe?g|gif|webp|bmp))$/i.test(att.mime_type);
+    const url = await this.storage.getPresignedGetUrl(att.storage_key, 900, shown ? undefined : att.filename);
     return { url, filename: att.filename, mimeType: att.mime_type, kind: att.kind };
   }
 

@@ -22,6 +22,7 @@ const MIGRATOR_DB_PASSWORD = 'integration-migrator-password';
 
 const MIME: Record<string, string> = {
   '.pdf': 'application/pdf',
+  '.html': 'text/html',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 

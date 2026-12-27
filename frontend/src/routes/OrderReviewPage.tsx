@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
+import { SenderWarning } from '../components/SenderWarning';
 import { HexMark } from '../components/HexMark';
 import { PageHeader, StatusBadge, Unopened, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
@@ -47,6 +48,7 @@ interface Order {
   linkedQuote: { id: string; quote_number: string; rfq_id: string | null } | null;
   quote_version: number | null;
   sender: { name: string | null; address: string } | null;
+  senderDoubted: boolean;
   lines: OrderLine[];
   freight: string | null;
   total: string | null;
@@ -208,6 +210,11 @@ export function OrderReviewPage() {
           </>
         }
       />
+      {data.senderDoubted && data.sender && (
+        <div className="mb-4">
+          <SenderWarning address={data.sender.address} />
+        </div>
+      )}
 
       <div className="page space-y-6">
         {error && (

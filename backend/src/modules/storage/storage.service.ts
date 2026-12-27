@@ -152,12 +152,19 @@ export class StorageService {
     return removed;
   }
 
-  async getPresignedGetUrl(key: string, expiresInSec = 900): Promise<string> {
+  /** With `as`, the browser saves the file under that name and never opens it as a page. */
+  async getPresignedGetUrl(key: string, expiresInSec = 900, as?: string): Promise<string> {
     return getSignedUrl(
       this.s3,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
+        ...(as === undefined
+          ? {}
+          : {
+              ResponseContentType: 'application/octet-stream',
+              ResponseContentDisposition: `attachment; filename="${as.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(as)}`,
+            }),
       }),
       { expiresIn: expiresInSec },
     );

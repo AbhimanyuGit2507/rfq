@@ -304,7 +304,7 @@ describe('M0 Tenancy, Forced RLS, Catalog Assertions & Auth (Testcontainers)', (
       .post('/v1/auth/mfa/confirm')
       .set('Cookie', cookies)
       .set('X-CSRF-Token', csrf)
-      .send({ secretBase32: secret, code: totp.generate() })
+      .send({ secretBase32: secret, code: totp.generate(), password: 'SecretPass123!' })
       .expect(201);
 
     // Login again -> MFA required -> verify
