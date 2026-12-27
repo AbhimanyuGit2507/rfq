@@ -36,11 +36,12 @@ describe.each(['pvf', 'electrical'] as const)('a made-up %s supplier', (trade) =
     expect(drafted.filter((l) => l.got !== null && l.got !== l.sku).map((l) => [l.text, l.got, l.sku])).toEqual([]);
   });
 
-  it('gets nearly every clear line drafted, with its quantity and price', () => {
+  it('gets every clear line drafted, with its quantity and price', () => {
     const clear = drafted.filter((l) => l.kind === 'clear');
     const right = clear.filter((l) => l.got === l.sku);
     print({ trade, clear: clear.length, drafted: right.length, left: clear.filter((l) => !l.got).slice(0, 5).map((l) => l.text) });
-    expect(right.length / clear.length).toBeGreaterThan(0.9);
+    // The pages for the two trades say so: 240 lines, 144 of them clear, all of those filled in.
+    expect([drafted.length, clear.length, right.length]).toEqual([240, 144, 144]);
     const priceOf = new Map(items.map((i) => [i.sku, Number(i.listPrice)]));
     expect(right.filter((l) => Number(l.quoted) !== l.qty || Math.abs(Number(l.price) - priceOf.get(l.sku!)!) > 0.005)).toEqual([]);
   });

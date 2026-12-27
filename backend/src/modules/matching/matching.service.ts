@@ -30,7 +30,7 @@ import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, isOfAnother, itemWithSameWording, typedNumbers, withMaker } from './match-inputs.js';
+import { aliasKey, changesTheItem, factsOutside, isOfAnother, itemWithSameWording, typedNumbers, withMaker } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
@@ -283,6 +283,7 @@ export class MatchingService {
                 where: { is_active: true, OR: [{ sku_norm: pnNorm }, { mpn_norm: pnNorm }, { upc: pnRaw }] },
                 take: 5,
               });
+          let facts = attrs;
           if (items.length === 0) {
             // "Ridge Union 058601": the maker's name and number in one cell. Both have to be the item's.
             const byMaker = await tx.catalogItem.findMany({
@@ -290,9 +291,10 @@ export class MatchingService {
               take: 50,
             });
             items.push(...byMaker.filter((i) => withMaker.names(pnRaw, i)).slice(0, 5));
+            if (items.length > 0) facts = factsOutside(pnRaw, line, attrs, pack);
           }
           const live = items.filter((i) => !isRetired(i));
-          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
+          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, facts, pack, 'EXACT', 1, undefined, unread)));
           const changes = exact.length === 1 ? changesTheItem(exact[0]!.evidence, pack) : [];
           if (changes.length > 0) {
             entry.decided = {
@@ -385,6 +387,8 @@ export class MatchingService {
         entry.candidates = candidates
           .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
           .map((c) => (wordsProveNothing ? { ...c, evidence: c.evidence.filter((e) => e.attribute !== 'wording' || e.state !== 'match') } : c))
+          // Nor does a size and a material, where not even the product was read.
+          .map((c) => (wordsProveNothing && attrs.product === undefined ? { ...c, evidence: [...c.evidence, { attribute: 'wording', state: 'buyer_adds' as const, requested: pnRaw, item: null, reliability: 'high' as const }] } : c))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
 
         // Nearly the wording this customer confirmed before. Two items for it settle nothing.

@@ -160,6 +160,26 @@ attributes:
       class 8.8: class_8_8
       class 10.9: class_10_9
       class 12.9: class_12_9
+      cl4.8: class_4_8
+      cl 4.8: class_4_8
+      cl. 4.8: class_4_8
+      class4.8: class_4_8
+      cl5.8: class_5_8
+      cl 5.8: class_5_8
+      cl. 5.8: class_5_8
+      class5.8: class_5_8
+      cl8.8: class_8_8
+      cl 8.8: class_8_8
+      cl. 8.8: class_8_8
+      class8.8: class_8_8
+      cl10.9: class_10_9
+      cl 10.9: class_10_9
+      cl. 10.9: class_10_9
+      class10.9: class_10_9
+      cl12.9: class_12_9
+      cl 12.9: class_12_9
+      cl. 12.9: class_12_9
+      class12.9: class_12_9
       a2-70: a2_70
       a4-70: a4_70
       a4-80: a4_80
@@ -232,6 +252,10 @@ attributes:
       hex hd: hex
       hx hd: hex
       hex socket head: socket
+      allen: socket
+      allen head: socket
+      button head allen: button
+      flat head allen: flat
       hex socket: socket
       pan head: pan
       pan hd: pan

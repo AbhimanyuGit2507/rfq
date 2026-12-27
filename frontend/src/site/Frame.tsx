@@ -5,7 +5,8 @@ import { UpdatesForm } from './UpdatesForm';
 
 const LINKS = [
   ['/#how', 'How it works'],
-  ['/#erp', 'ERP connections'],
+  ['/#trades', 'Industries'],
+  ['/#erp', 'ERPs'],
   ['/pricing', 'Pricing'],
   ['/security', 'Security'],
 ] as const;
@@ -22,9 +23,9 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
             <Logo className="h-8 w-8" reversed={onBlue} />
             <span className="wide text-lg font-semibold">Counterdesk</span>
           </a>
-          <nav aria-label="Main" className="order-last -mx-2 flex w-full gap-x-2 sm:order-none sm:w-auto sm:flex-1">
+          <nav aria-label="Main" className="order-last -mx-2 flex w-full gap-x-0 min-[420px]:gap-x-2 sm:order-none sm:w-auto sm:flex-1">
             {LINKS.map(([href, label]) => (
-              <a key={href} href={href} className={`rounded-lg px-2 py-2 text-sm font-medium ${onBlue ? 'text-blue-100 hover:text-white' : 'text-slate-700 hover:text-slate-950'} hover:underline`}>
+              <a key={href} href={href} className={`whitespace-nowrap rounded-lg px-2 py-2 text-[0.8125rem] sm:text-sm font-medium ${onBlue ? 'text-blue-100 hover:text-white' : 'text-slate-700 hover:text-slate-950'} hover:underline`}>
                 {label}
               </a>
             ))}
@@ -62,7 +63,7 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
           </div>
           <UpdatesForm />
           <nav aria-label="Footer" className="-my-2 grid grid-cols-2 gap-x-12 text-sm">
-            {[...LINKS, ['/#questions', 'Questions'], ['/#pilot', 'Request a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (
+            {[...LINKS.filter(([href]) => href !== '/#trades'), ['/fasteners', 'Fasteners'], ['/pipe-valves-fittings', 'Pipe, valves, fittings'], ['/electrical', 'Electrical supplies'], ['/#questions', 'Questions'], ['/#pilot', 'Request a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (
               <a key={href} href={href} className="py-2 hover:text-white hover:underline">
                 {label}
               </a>

@@ -41,6 +41,28 @@ describe('pipe, valves and fittings', () => {
     expect(pvf.extract(text)).toMatchObject(facts);
   });
 
+  it.each([
+    ['3" 150# RF slip on flange a105', { spec: 'a105', material: 'carbon_steel' }],
+    ['2" pipe sch 40 a53 gr b erw 21 ft', { spec: 'a53', material: 'carbon_steel', construction: 'welded' }],
+    ['4 in 90 LR ell sch 40 wpb bw', { spec: 'a234_wpb', material: 'carbon_steel' }],
+    ['2 in sch 10 a312 304L pipe welded', { spec: 'a312', material: 'stainless_304l' }],
+    ['8 3/4 malleable 90 ell 150#', { nominal_size: 'nps 3/4' }],
+    ['8 3/4" malleable 90 ell 150#', { nominal_size: 'nps 3/4' }],
+    ['1 1/2 malleable 90 ell 150#', { nominal_size: 'nps 1 1/2' }],
+    ['2-1/2" sch 40 pvc coupling', { nominal_size: 'nps 2-1/2' }],
+    ['1/2 x 4-3/4 galv nipple', { nominal_size: 'nps 1/2', length: '4-3/4 in' }],
+  ])('knows the usual specifications and that there is no pipe of 8-3/4: %s', (text, facts) => {
+    expect(pvf.extract(text)).toMatchObject(facts);
+  });
+
+  it('never gives A53 pipe for A106, and says that A105 is carbon steel', () => {
+    expect(answer(pvf, '2 in sch 40 a106 smls pipe beveled 21 ft', ['2" PIPE SCH 40 A53 SMLS BE 21 FT']).item).toBeNull();
+    const flange = '3" Slip On Flange Class 150 Raised Face A105 Carbon Steel';
+    expect(answer(pvf, '3" 150# RF slip on flange a105', [flange]).item).toBe(flange);
+    expect(answer(pvf, '3" 150# RF slip on flange carbon steel', [flange]).item).toBe(flange);
+    expect(answer(pvf, '3" 150# RF slip on flange a105n', [flange]).item).toBeNull();
+  });
+
   it('does not take a length, a count or a weight for a schedule or a class', () => {
     expect(pvf.extract('4 in pvc pipe 40 ft')).toMatchObject({ length: '40 ft' });
     expect(pvf.extract('4 in pvc pipe 40 ft').schedule).toBeUndefined();

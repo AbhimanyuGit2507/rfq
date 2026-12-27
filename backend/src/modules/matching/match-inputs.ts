@@ -91,6 +91,13 @@ export const withMaker = {
   },
 };
 
+/** What the line says about the item without what only its part number cell says: "Ridge Union" is a maker, not a union. */
+export function factsOutside(cell: string, line: Line, attrs: Record<string, unknown>, pack: LoadedVerticalPack): Record<string, unknown> {
+  const inCell = pack.extract(cell);
+  const elsewhere = pack.extract(withoutQuantity({ ...line, raw_text: line.raw_text.replaceAll(cell, ' ') }, pack));
+  return Object.fromEntries(Object.entries(attrs).filter(([k]) => inCell[k] === undefined || elsewhere[k] !== undefined));
+}
+
 const ASKS_FOR_OTHER = new Set(['but', 'not', 'no', 'without', 'except', 'instead', 'replacement', 'replace', 'replaces', 'alternative', 'alternate', 'substitute', 'modified', 'custom']);
 
 /** Words beside a part number that ask for something other than that part as it is. */

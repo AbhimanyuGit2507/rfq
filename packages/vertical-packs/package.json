@@ -16,7 +16,9 @@
       "import": "./dist/rules.js",
       "default": "./dist/rules.js"
     },
-    "./fasteners/pack.yaml": "./fasteners/pack.yaml"
+    "./fasteners/pack.yaml": "./fasteners/pack.yaml",
+    "./pvf/pack.yaml": "./pvf/pack.yaml",
+    "./electrical/pack.yaml": "./electrical/pack.yaml"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

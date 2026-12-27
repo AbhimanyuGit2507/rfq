@@ -1,16 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { HexMark } from '../components/HexMark';
 import { PLANS } from '@cd/contracts/plans';
 import { Frame, Photo } from './Frame';
+import { Stops } from './IndustryPage';
 import { PilotForm } from './PilotForm';
+import { fasteners, TRADES } from './trades';
+import type { Trade } from './trades/trade';
 import { TryIt } from './TryIt';
-
-/** What the buyer wrote, and what the rules say about it. `reader.test.ts` checks these against the rules. */
-export const STOPS = [
-  { wrote: '3/8-16 x 1-1/2 hex bolts', says: 'Which grade: grade 8 or grade 5?', why: 'Both are on the shelf, and the buyer did not say.' },
-  { wrote: '500 3/8 washers', says: 'Which product: flat washer or lock washer?', why: 'The size fits both.' },
-  { wrote: '20 ea 1/4-20 x 1 ss hex bolt', says: 'Which material: stainless 304 or stainless 316?', why: '“ss” is either one, and only one of them lasts in salt water.' },
-];
 
 /** 60 requests to the made-up company, written to Odoo 18 and to Odoo 19 with the same result. */
 const RESULT = { right: 285, rightlyOpen: 68, leftThoughClear: 7, wrong: 0 };
@@ -29,7 +25,7 @@ const QUESTIONS = [
   ['Do we have to replace our ERP?', 'No. Your items, customers and prices stay where they are. Counterdesk reads them and writes back the quote or the order.'],
   [
     'Does it work for what we sell?',
-    'It knows fasteners best: threads, grades, materials, heads and finishes. Other lines match by part number and by the words in your item list, and more of them will be left for you to resolve.',
+    'It has rules for fasteners, for pipe, valves and fittings, and for electrical supplies, and a workspace uses one of the three. Other goods are matched by part number and by the words in your item list, and more of them will be left for you to resolve.',
   ],
   [
     'What does it cost?',
@@ -54,7 +50,7 @@ export function HomePage() {
             </div>
           </div>
           <div className="mt-10 lg:mt-14">
-            <TryIt />
+            <PickedDemo />
           </div>
         </div>
       </div>
@@ -74,20 +70,28 @@ export function HomePage() {
             A wrong bolt costs more than a question. When a line fits two items, or has a word Counterdesk can’t place, the line stays blank until somebody at your
             company answers.
           </p>
-          <dl className="mt-8 divide-y divide-slate-200 border-y border-slate-200">
-            {STOPS.map((s) => (
-              <div key={s.wrote} className="grid gap-x-8 gap-y-2 py-5 sm:grid-cols-2">
-                <dt className="text-slate-700">“{s.wrote}”</dt>
-                <dd>
-                  <p className="flex items-start gap-2 font-semibold">
-                    <HexMark state="open" className="mt-0.5 h-5 w-5" />
-                    {s.says}
-                  </p>
-                  <p className="mt-1 text-sm text-slate-600 sm:pl-7">{s.why}</p>
-                </dd>
-              </div>
+          <div className="mt-8">
+            <Stops stops={fasteners.stops} />
+          </div>
+        </div>
+      </section>
+
+      <section id="trades" className="scroll-mt-6 border-t border-slate-200">
+        <div className="site grid gap-x-20 gap-y-8 py-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:py-28">
+          <div>
+            <h2 className="site-h2">Rules for what you sell</h2>
+            <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">“150#” is a pressure class on a flange and a weight on a drum. Each industry has its own rules.</p>
+          </div>
+          <ul className="divide-y divide-slate-200 border-y border-slate-200">
+            {TRADES.map((t) => (
+              <li key={t.path}>
+                <a href={t.path} className="group grid gap-x-8 gap-y-1 py-6 sm:grid-cols-2">
+                  <span className="text-xl font-semibold text-blue-700 first-letter:uppercase group-hover:underline">{t.name}</span>
+                  <span className="text-slate-700">“{t.stops[2]!.wrote}”</span>
+                </a>
+              </li>
             ))}
-          </dl>
+          </ul>
         </div>
       </section>
 
@@ -278,6 +282,25 @@ export function HomePage() {
         </div>
       </section>
     </Frame>
+  );
+}
+
+/** The same demo for each industry. Changing the industry starts over with an email of that trade. */
+function PickedDemo() {
+  const [trade, setTrade] = useState<Trade>(fasteners);
+  return (
+    <>
+      <fieldset className="mb-5 flex flex-wrap gap-2">
+        <legend className="sr-only">Industry of the example</legend>
+        {TRADES.map((t) => (
+          <label key={t.path} className="cursor-pointer rounded-lg border border-blue-300 px-4 py-2 font-medium has-checked:border-white has-checked:bg-white has-checked:text-blue-900 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-amber-300">
+            <input type="radio" name="trade" className="sr-only" checked={t === trade} onChange={() => setTrade(t)} />
+            {t.name[0]!.toUpperCase() + t.name.slice(1)}
+          </label>
+        ))}
+      </fieldset>
+      <TryIt key={trade.path} trade={trade} />
+    </>
   );
 }
 

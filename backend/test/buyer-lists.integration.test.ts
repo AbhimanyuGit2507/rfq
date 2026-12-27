@@ -15,6 +15,7 @@ beforeAll(async () => {
       'T-86,"Tees 8"" x 6"" MJ 3B",058588,Ridge Union,EA,10',
       'T-88,"Tees 8"" x 8"" MJ 3B",058601,Ridge Union,EA,12',
       'S-86,"Sleeves 8"" x 6"" MJ 3B",058777,Ridge Union,EA,14',
+      'G-8,"Glands 8"" ductile 3B",058901,Ridge Union,EA,9',
       'X-01,"Gate valve 2"" brass",058601,Other Maker,EA,30',
     ].join('\n'),
   );
@@ -48,9 +49,9 @@ it('finds an item by maker and part number written together', async () => {
 });
 
 it('fills in a line that is word for word an item, but not beside a part number nobody knows', async () => {
-  const lines = await quote('RFQ same words', ['Description,Part Number,Qty', '"Tees 8"" x 8"" MJ 3B",,5', '"Tees 8"" x 8"" MJ 3B",ZZ-999,5'].join('\n'));
-  expect(lines[0]).toMatchObject({ sku: 'T-88', reason: 'The buyer wrote exactly what the item is called' });
-  expect(lines[1]).toMatchObject({ sku: null, first: 'T-88' });
+  const lines = await quote('RFQ same words', ['Description,Part Number,Qty', '"Glands 8"" ductile 3B",,5', '"Glands 8"" ductile 3B",ZZ-999,5'].join('\n'));
+  expect(lines[0]).toMatchObject({ sku: 'G-8', reason: 'The buyer wrote exactly what the item is called' });
+  expect(lines[1]).toMatchObject({ sku: null, first: 'G-8' });
 });
 
 it('reads headings beside the items and numbered headings above them', async () => {
