@@ -96,6 +96,8 @@ export const QuoteLineCreateSchema = z.object({
 export const QuoteLineSwapSchema = z.object({
   rowVersion: z.number().int().positive(),
   catalogItemId: z.string().uuid(),
+  /** Another item this time only. It is not remembered as what the customer means by these words. */
+  substitute: z.boolean().optional(),
 });
 
 export const QuoteSubmitSchema = z.object({

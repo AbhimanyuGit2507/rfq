@@ -164,6 +164,23 @@ export function Sample({ headers, rows }: { headers: string[]; rows: string[][] 
   );
 }
 
+/** Rows of a file that could not be used, each with its reason. */
+export function LeftOut({ title, problems, count, open }: { title: string; problems: Array<{ row: number; message: string }>; count: number; open?: boolean }) {
+  return (
+    <details className="rounded-lg bg-amber-50 px-3 py-2" open={open}>
+      <summary className="cursor-pointer font-medium text-amber-800">{title}</summary>
+      <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+        {problems.map((p, i) => (
+          <li key={i}>
+            Row {p.row}: {p.message}
+          </li>
+        ))}
+        {count > problems.length && <li>And {(count - problems.length).toLocaleString()} more.</li>}
+      </ul>
+    </details>
+  );
+}
+
 /** Choose a file, see how its columns are read and which rows are left out, then save it. */
 export function ListImport<R = never>({
   kind,
@@ -235,19 +252,7 @@ export function ListImport<R = never>({
           />
           <Sample headers={check.headers} rows={check.sample} />
           {check.problemCount > 0 && (
-            <details className="rounded-lg bg-amber-50 px-3 py-2">
-              <summary className="cursor-pointer font-medium text-amber-800">
-                {check.problemCount === 1 ? 'One row is left out' : `${check.problemCount.toLocaleString()} rows are left out`}
-              </summary>
-              <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
-                {check.problems.map((p, i) => (
-                  <li key={i}>
-                    Row {p.row}: {p.message}
-                  </li>
-                ))}
-                {check.problemCount > check.problems.length && <li>And {(check.problemCount - check.problems.length).toLocaleString()} more.</li>}
-              </ul>
-            </details>
+            <LeftOut title={check.problemCount === 1 ? 'One row is left out' : `${check.problemCount.toLocaleString()} rows are left out`} problems={check.problems} count={check.problemCount} />
           )}
           {check.notes.map((n) => (
             <p key={n} className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">

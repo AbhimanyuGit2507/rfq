@@ -3,13 +3,14 @@ import { guessColumns } from './guess-columns.js';
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { unitCode } from '@cd/contracts';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { loadDefaultPack, type LoadedVerticalPack } from '@cd/vertical-packs';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { removeExample, SAMPLE } from '../workspace/example.js';
 import { sha256Hex } from '../../common/crypto.js';
 import { AtMost, letOthersRun } from '../../common/turns.js';
 import { plainNumber } from '../lists/list-reading.js';
+import { AuditService } from '../audit/audit.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { EmbeddingService, formatPgVector } from './embedding.service.js';
@@ -36,11 +37,63 @@ export interface CatalogSearchRow {
   tier?: number;
 }
 
+interface UnitThere {
+  uom: string;
+  factor: string;
+  sellable: boolean;
+  purchasable: boolean;
+}
+interface ItemThere {
+  sku: string;
+  erp_item_id: string;
+  mpn: string | null;
+  upc: string | null;
+  name: string;
+  description: string | null;
+  category_code: string | null;
+  brand: string | null;
+  base_uom: string;
+  uom_conversions: UnitThere[];
+  list_price: string | null;
+  standard_cost: string | null;
+  qty_available_cache: string | null;
+}
+
 /** A distributor's whole catalog is saved in one go, a few hundred items at a time. */
 const SAVE_ROWS = 500;
 const IMPORT_MS = 180_000;
 /** Reading an item takes a tenth of a millisecond, so after this many everybody else's requests get a turn. */
 const READ_ROWS = 200;
+
+const SHOWN_PROBLEMS = 200;
+
+/** Two columns can have the same name, and a column is chosen by its name. */
+function apart(headers: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return headers.map((h) => {
+    const n = (seen.get(h) ?? 0) + 1;
+    seen.set(h, n);
+    return n > 1 ? `${h} (${n})` : h;
+  });
+}
+
+/** What a search finds an item by, from what the item says about itself. */
+function searchable(pack: LoadedVerticalPack, item: { sku: string; mpn: string | null; name: string; description: string | null }) {
+  const specs = pack.extract(`${item.name} ${item.description ?? ''}`);
+  const attrs = Object.entries(specs).map(([k, v]) => `${k}=${v}`).join(' ');
+  const embedText = `${item.sku} | ${item.mpn ?? ''} | ${item.name} | ${item.description ?? ''} | ${attrs}`;
+  return { specs: { ...specs, _src: Object.fromEntries(Object.keys(specs).map((k) => [k, 'regex'])) } as Record<string, unknown>, embedText, textHash: sha256Hex(embedText) };
+}
+
+export interface ItemChange {
+  name?: string;
+  description?: string | null;
+  mpn?: string | null;
+  listPrice?: string | null;
+  standardCost?: string | null;
+  qtyAvailable?: string | null;
+  isActive?: boolean;
+}
 
 const unitOf = (name: string) => unitCode(name) ?? name.trim().toUpperCase();
 
@@ -63,6 +116,7 @@ export class CatalogService {
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
     private readonly embeddings: EmbeddingService,
+    private readonly audit: AuditService,
   ) {}
 
   async createImportFromCsv(params: {
@@ -75,7 +129,7 @@ export class CatalogService {
     if (rows.length < 2) {
       throw new AppError('VALIDATION_FAILED', 'CSV must include header row and at least 1 data row', HttpStatus.BAD_REQUEST);
     }
-    const headers = rows[0]!;
+    const headers = apart(rows[0]!);
     const fileKey = `imports/${params.tenantId}/${crypto.randomUUID()}.csv`;
     await this.storage.putObject(fileKey, params.csvText, 'text/csv');
 
@@ -148,7 +202,7 @@ export class CatalogService {
 
     const buf = await this.storage.getObjectBuffer(imp.file_key);
     const rows = parseCsvLines(buf.toString('utf8'));
-    const headers = rows[0] ?? [];
+    const headers = apart(rows[0] ?? []);
     const colIndex = new Map<string, number>();
     headers.forEach((h, i) => colIndex.set(h, i));
 
@@ -158,6 +212,16 @@ export class CatalogService {
       const idx = colIndex.get(hName);
       return idx !== undefined ? (row[idx] ?? '').trim() : '';
     };
+    /** Whether the file says anything about it. What it does not mention stays as it is. */
+    const has = (field: string) => colIndex.has(params.mapping[field] ?? '');
+    const there = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      const [skus, erpIds] = ['sku', 'erp_item_id'].map((f) => [...new Set(rows.slice(1).map((r) => getCol(r, f)).filter(Boolean))]);
+      const found = await tx.$queryRaw<ItemThere[]>`
+        SELECT sku, erp_item_id, mpn, upc, name, description, category_code, brand, base_uom, uom_conversions,
+               list_price::text, standard_cost::text, qty_available_cache::text
+        FROM public.catalog_items WHERE sku = ANY(${skus}::text[]) OR erp_item_id = ANY(${erpIds}::text[])`;
+      return { bySku: new Map(found.map((i) => [i.sku, i])), byErpId: new Map(found.map((i) => [i.erp_item_id, i])) };
+    });
 
     const pack = loadDefaultPack(packId);
     const seenSkus = new Set<string>();
@@ -165,6 +229,11 @@ export class CatalogService {
     // Without such a column the item's number stands in for it, and an item that has the ERP's own keeps that.
     const knowsErpIds = Boolean(params.mapping.erp_item_id) && params.mapping.erp_item_id !== params.mapping.sku;
     const rejects: string[] = ['row,sku,reason'];
+    const problems: Array<{ row: number; message: string }> = [];
+    const leaveOut = (row: number, sku: string, reason: string, message: string) => {
+      rejects.push(`${row},"${sku.replaceAll('"', '""')}","${reason}"`);
+      problems.push({ row, message: `${message} The row was left out.` });
+    };
     const validRows: Array<{
       erpItemId: string;
       sku: string;
@@ -190,18 +259,20 @@ export class CatalogService {
       if (r % READ_ROWS === 0) await letOthersRun();
       const row = rows[r]!;
       const sku = getCol(row, 'sku');
-      const name = getCol(row, 'name') || getCol(row, 'description');
+      if (row.every((cell) => !cell.trim())) continue;
       if (!sku) {
-        rejects.push(`${r + 1},,"Missing SKU"`);
+        leaveOut(r + 1, '', 'Missing SKU', 'The SKU is empty.');
         continue;
       }
       if (seenSkus.has(sku)) {
-        rejects.push(`${r + 1},"${sku}","Duplicate SKU in file"`);
+        leaveOut(r + 1, sku, 'Duplicate SKU in file', `${sku} is in the file twice.`);
         continue;
       }
       seenSkus.add(sku);
+      const old = there.bySku.get(sku) ?? (knowsErpIds ? there.byErpId.get(getCol(row, 'erp_item_id')) : undefined);
+      const name = getCol(row, 'name') || old?.name || getCol(row, 'description');
       if (!name) {
-        rejects.push(`${r + 1},"${sku}","Missing name/description"`);
+        leaveOut(r + 1, sku, 'Missing name/description', `${sku} is a new item and has no name.`);
         continue;
       }
 
@@ -213,41 +284,36 @@ export class CatalogService {
       const lp = parseOptDec(listPriceRaw);
       const sc = parseOptDec(stdCostRaw);
       if (lp === 'INVALID' || sc === 'INVALID') {
-        rejects.push(`${r + 1},"${sku}","Invalid price/cost decimal"`);
+        leaveOut(r + 1, sku, 'Invalid price/cost decimal', `The ${lp === 'INVALID' ? `price “${listPriceRaw}”` : `cost “${stdCostRaw}”`} of ${sku} is not a number.`);
         continue;
       }
+      const qty = parseOptDec(qtyAvailRaw);
+      if (qty === 'INVALID') problems.push({ row: r + 1, message: `The stock “${qtyAvailRaw}” of ${sku} is not a number and was not used.` });
 
-      const baseUom = unitOf(getCol(row, 'base_uom') || 'EA');
-      const conversions: Array<{ uom: string; factor: string; sellable: boolean; purchasable: boolean }> = [
-        { uom: baseUom, factor: '1', sellable: true, purchasable: true },
-      ];
+      const baseUom = getCol(row, 'base_uom') ? unitOf(getCol(row, 'base_uom')) : (old?.base_uom ?? 'EA');
+      const conversions: UnitThere[] = [{ uom: baseUom, factor: '1', sellable: true, purchasable: true }];
       const uom2 = unitOf(getCol(row, 'uom_2'));
       const fac2 = getCol(row, 'factor_2');
-      if (uom2 && uom2 !== baseUom && fac2 && /^\d+(\.\d+)?$/.test(fac2) && Number(fac2) > 0) {
-        conversions.push({ uom: uom2, factor: fac2, sellable: true, purchasable: true });
+      if (has('uom_2') && has('factor_2')) {
+        const factor = plainNumber(fac2);
+        if (uom2 && uom2 !== baseUom && Number(factor) > 0) conversions.push({ uom: uom2, factor: factor!, sellable: true, purchasable: true });
+        else if (uom2 && uom2 !== baseUom && fac2) problems.push({ row: r + 1, message: `The pack size “${fac2}” of ${sku} is not a number and was not used.` });
+      } else if (old?.base_uom === baseUom) {
+        conversions.push(...old.uom_conversions.filter((c) => c.uom !== baseUom));
       }
 
-      const mpn = getCol(row, 'mpn') || null;
-      const upc = getCol(row, 'upc') || null;
-      const description = getCol(row, 'description') || null;
-      const categoryCode = getCol(row, 'category') || null;
-      const brand = getCol(row, 'brand') || null;
+      const text = (field: string, before: string | null | undefined) => (has(field) ? getCol(row, field) || null : (before ?? null));
+      const mpn = text('mpn', old?.mpn);
+      const upc = text('upc', old?.upc);
+      const description = text('description', old?.description);
+      const categoryCode = text('category', old?.category_code);
+      const brand = text('brand', old?.brand);
       const erpItemId = getCol(row, 'erp_item_id') || sku;
       if (seenErpIds.has(erpItemId)) {
-        rejects.push(`${r + 1},"${sku}","Another row has the same ERP number"`);
+        leaveOut(r + 1, sku, 'Another row has the same ERP number', `Another row has the same ERP number as ${sku}.`);
         continue;
       }
       seenErpIds.add(erpItemId);
-
-      const specs = pack.extract(`${name} ${description ?? ''}`);
-      const specSrc: Record<string, string> = {};
-      for (const k of Object.keys(specs)) specSrc[k] = 'regex';
-      const specsWithSrc = { ...specs, _src: specSrc };
-
-      const attrStr = Object.entries(specs)
-        .map(([k, v]) => `${k}=${v}`)
-        .join(' ');
-      const embedText = `${sku} | ${mpn ?? ''} | ${name} | ${description ?? ''} | ${attrStr}`;
 
       validRows.push({
         erpItemId,
@@ -262,12 +328,10 @@ export class CatalogService {
         brand,
         baseUom,
         uomConversions: conversions,
-        listPrice: lp,
-        standardCost: sc,
-        qtyAvailable: parseOptDec(qtyAvailRaw) === 'INVALID' ? null : parseOptDec(qtyAvailRaw),
-        specs: specsWithSrc,
-        textHash: sha256Hex(embedText),
-        embedText,
+        listPrice: has('list_price') ? lp : (old?.list_price ?? null),
+        standardCost: has('standard_cost') ? sc : (old?.standard_cost ?? null),
+        qtyAvailable: has('qty_available') && qty !== 'INVALID' ? qty : (old?.qty_available_cache ?? null),
+        ...searchable(pack, { sku, mpn, name, description }),
       });
     }
 
@@ -321,7 +385,9 @@ export class CatalogService {
             sku_norm = EXCLUDED.sku_norm, mpn = EXCLUDED.mpn, mpn_norm = EXCLUDED.mpn_norm,
             upc = EXCLUDED.upc, name = EXCLUDED.name, description = EXCLUDED.description, category_code = EXCLUDED.category_code,
             brand = EXCLUDED.brand, specs = EXCLUDED.specs, base_uom = EXCLUDED.base_uom, uom_conversions = EXCLUDED.uom_conversions,
-            list_price = EXCLUDED.list_price, standard_cost = EXCLUDED.standard_cost, qty_available_cache = EXCLUDED.qty_available_cache,
+            list_price = EXCLUDED.list_price, standard_cost = EXCLUDED.standard_cost,
+            cost_updated_at = CASE WHEN ${has('standard_cost')} AND EXCLUDED.standard_cost IS NOT NULL THEN now() ELSE catalog_items.cost_updated_at END,
+            qty_available_cache = EXCLUDED.qty_available_cache,
             is_active = true, text_hash = EXCLUDED.text_hash, embedding = EXCLUDED.embedding, embedding_model = EXCLUDED.embedding_model,
             erp_synced_at = now(), updated_at = now()
         `;
@@ -353,7 +419,55 @@ export class CatalogService {
       validRows: validRows.length,
       rejectedRows: rejects.length - 1,
       rejectReportKey: rejectKey,
+      problems: problems.slice(0, SHOWN_PROBLEMS),
+      problemCount: problems.length,
     };
+  }
+
+  /** For a company that keeps its items here. Where an ERP keeps them, the next reading would undo the change. */
+  async changeItem(params: { tenantId: string; userId: string; itemId: string; change: ItemChange }) {
+    const { change } = params;
+    return this.tenancy.withTenant(params.tenantId, async (tx) => {
+      const before = await tx.catalogItem.findUnique({ where: { id: params.itemId } });
+      if (!before) throw new AppError('NOT_FOUND', 'Catalog item not found', HttpStatus.NOT_FOUND);
+      if (await tx.erpConnection.findFirst({ where: { status: { not: 'disconnected' } }, select: { id: true } })) {
+        throw new AppError('INVALID_TRANSITION', 'Your items come from your ERP. Change the item there, and it is updated here.', HttpStatus.CONFLICT);
+      }
+      const same = { sku: before.sku, name: change.name ?? before.name, description: change.description === undefined ? before.description : change.description, mpn: change.mpn === undefined ? before.mpn : change.mpn };
+      const found = searchable(loadDefaultPack(await tradeOf(tx)), same);
+      const after = await tx.catalogItem.update({
+        where: { id: before.id },
+        data: {
+          name: same.name,
+          description: same.description,
+          mpn: same.mpn,
+          mpn_norm: same.mpn ? normId(same.mpn) : null,
+          specs: found.specs as object,
+          text_hash: found.textHash,
+          ...(change.listPrice === undefined ? {} : { list_price: change.listPrice }),
+          ...(change.standardCost === undefined ? {} : { standard_cost: change.standardCost, cost_updated_at: change.standardCost === null ? null : new Date() }),
+          ...(change.qtyAvailable === undefined ? {} : { qty_available_cache: change.qtyAvailable }),
+          ...(change.isActive === undefined ? {} : { is_active: change.isActive }),
+          updated_at: new Date(),
+        },
+      });
+      if (found.textHash !== before.text_hash) {
+        const [vector] = this.embeddings.embedBatch([found.embedText]);
+        await tx.$executeRaw`UPDATE public.catalog_items SET embedding = ${formatPgVector(vector!)}::vector WHERE id = ${before.id}::uuid`;
+      }
+      const said = (i: typeof before) => ({ sku: i.sku, name: i.name, mpn: i.mpn, listPrice: i.list_price, cost: i.standard_cost, stock: i.qty_available_cache, active: i.is_active });
+      await this.audit.log(tx, {
+        tenantId: params.tenantId,
+        actorType: 'user',
+        actorId: params.userId,
+        action: 'catalog_item.update',
+        entity: 'catalog_item',
+        entityId: before.id,
+        before: said(before),
+        after: said(after),
+      });
+      return after;
+    });
   }
 
   /** Tiered Retrieval SQL (ADR-011 & ADR-012 §14.2). Runs inside active withTenant tx. */

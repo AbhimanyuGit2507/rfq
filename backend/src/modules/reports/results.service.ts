@@ -42,7 +42,7 @@ export class ResultsService {
       FROM public.quote_versions
       WHERE status IN ('approved', 'sent') AND coalesce(approved_at, created_at) >= ${since} AND coalesce(approved_at, created_at) < ${to}`;
     const [lines] = await tx.$queryRaw<Array<{ n: number; untouched: number }>>`
-      SELECT count(*)::int AS n, count(*) FILTER (WHERE l.match_stage IS DISTINCT FROM 'MANUAL')::int AS untouched
+      SELECT count(*)::int AS n, count(*) FILTER (WHERE coalesce(l.match_stage, '') NOT IN ('MANUAL', 'SUBSTITUTE'))::int AS untouched
       FROM public.quote_lines l JOIN public.quote_versions v ON v.id = l.version_id
       WHERE v.status IN ('approved', 'sent') AND coalesce(v.approved_at, v.created_at) >= ${since} AND coalesce(v.approved_at, v.created_at) < ${to}`;
     const share = (part: number, of: number) => (of > 0 ? Number((part / of).toFixed(4)) : null);

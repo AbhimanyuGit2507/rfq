@@ -1,52 +1,475 @@
 id: electrical
-version: 1
+version: 2
+numbers_matter: true
+size_starts_name: emt|rigid|imc|pvc|liquidtight|flex|conduit
 attributes:
   - key: gauge
     fit: true
     primary: true
     type: text
     reliability: high
+  - key: trade_size
+    fit: true
+    primary: true
+    type: text
+    reliability: high
+  - key: product
+    fit: true
+    type: enum
+    collect: true
+    reliability: high
+    values:
+      [wire, cable, cord, conduit, connector, coupling, elbow, strap, bushing, locknut, conduit_body, nipple, breaker, disconnect, panel,
+       box, box_cover, receptacle, switch, wall_plate, fuse, fuse_holder, contactor, motor_starter, relay, transformer, lug, wire_connector,
+       cable_tie, tape, lamp, fixture, ballast, led_driver, plug, enclosure, ground_rod, ground_clamp, strut, dimmer, sensor, wireway, hanger]
+    # A conduit strap is a strap, and a cover for a box is a cover.
+    weak: [wire, cable, conduit, panel, box, plug]
+    synonyms:
+      wires: wire
+      building wire: wire
+      cables: cable
+      cords: cord
+      conduits: conduit
+      cond: conduit
+      connectors: connector
+      conn: connector
+      couplings: coupling
+      cplg: coupling
+      cpl: coupling
+      elbows: elbow
+      ell: elbow
+      straps: strap
+      one hole strap: strap
+      two hole strap: strap
+      bushings: bushing
+      lock nut: locknut
+      locknuts: locknut
+      lb: conduit_body
+      ll: conduit_body
+      lr: conduit_body
+      condulet: conduit_body
+      conduit bodies: conduit_body
+      circuit breaker: breaker
+      circuit breakers: breaker
+      breakers: breaker
+      brkr: breaker
+      bkr: breaker
+      cb: breaker
+      disconnects: disconnect
+      disconnect switch: disconnect
+      safety switch: disconnect
+      safety switches: disconnect
+      disc: disconnect
+      load center: panel
+      loadcenter: panel
+      panelboard: panel
+      panels: panel
+      boxes: box
+      junction box: box
+      j box: box
+      j-box: box
+      jbox: box
+      outlet box: box
+      device box: box
+      handy box: box
+      box cover: box_cover
+      box covers: box_cover
+      blank cover: box_cover
+      mud ring: box_cover
+      plaster ring: box_cover
+      receptacles: receptacle
+      recept: receptacle
+      recep: receptacle
+      rcpt: receptacle
+      outlet: receptacle
+      outlets: receptacle
+      duplex outlet: receptacle
+      switches: switch
+      sw: switch
+      wall plate: wall_plate
+      wall plates: wall_plate
+      wallplate: wall_plate
+      switch plate: wall_plate
+      cover plate: wall_plate
+      device plate: wall_plate
+      fuses: fuse
+      fuse holder: fuse_holder
+      fuse block: fuse_holder
+      contactors: contactor
+      motor starter: motor_starter
+      starter: motor_starter
+      relays: relay
+      transformers: transformer
+      xfmr: transformer
+      lugs: lug
+      wire nut: wire_connector
+      wire nuts: wire_connector
+      wirenut: wire_connector
+      wirenuts: wire_connector
+      wire connector: wire_connector
+      wire connectors: wire_connector
+      cable ties: cable_tie
+      zip tie: cable_tie
+      zip ties: cable_tie
+      ty-rap: cable_tie
+      tapes: tape
+      lamps: lamp
+      bulb: lamp
+      bulbs: lamp
+      fixtures: fixture
+      luminaire: fixture
+      troffer: fixture
+      high bay: fixture
+      highbay: fixture
+      wall pack: fixture
+      wallpack: fixture
+      ballasts: ballast
+      driver: led_driver
+      led driver: led_driver
+      plugs: plug
+      enclosures: enclosure
+      ground rod: ground_rod
+      ground rods: ground_rod
+      ground clamp: ground_clamp
+      ground clamps: ground_clamp
+      unistrut: strut
+      strut channel: strut
+      dimmers: dimmer
+      occupancy sensor: sensor
+      sensors: sensor
+      gutter: wireway
+      wire trough: wireway
+      hangers: hanger
+  - key: insulation
+    fit: true
+    type: enum
+    values: [thhn, thhn_thwn_2, thwn_2, xhhw, nm_b, mc, ac_90, uf_b, use_2, ser, seu, soow, sjoow, sjtw, tray_cable, bare, mtw, hookup]
+    covers:
+      thhn_thwn_2: [thhn, thwn_2]
+    synonyms:
+      thhn thwn: thhn
+      thhn thwn-2: thhn_thwn_2
+      thhn thwn2: thhn_thwn_2
+      thhn-2: thhn
+      thwn: thhn
+      thwn-2: thwn_2
+      thwn2: thwn_2
+      thwn-2 thhn: thhn_thwn_2
+      xhhw-2: xhhw
+      xhhw2: xhhw
+      romex: nm_b
+      nm-b: nm_b
+      nmb: nm_b
+      nm: nm_b
+      mc cable: mc
+      mc-lite: mc
+      metal clad: mc
+      ac: ac_90
+      bx: ac_90
+      uf-b: uf_b
+      uf: uf_b
+      use-2: use_2
+      so: soow
+      soow: soow
+      so cord: soow
+      sj: sjoow
+      sjo: sjoow
+      tc: tray_cable
+      tc-er: tray_cable
+      tray cable: tray_cable
+    reliability: medium
+  - key: conductors
+    fit: true
+    type: text
+    reliability: medium
+  - key: conductor
+    fit: true
+    type: enum
+    values: [copper, aluminum]
+    synonyms:
+      cu: copper
+      cop: copper
+      al: aluminum
+      alum: aluminum
+      aluminium: aluminum
+    reliability: medium
+  - key: stranding
+    fit: true
+    type: enum
+    values: [solid, stranded]
+    synonyms:
+      sol: solid
+      str: stranded
+      strd: stranded
+      strand: stranded
+    reliability: medium
+  - key: conduit_type
+    fit: true
+    type: enum
+    values: [emt, rigid, imc, pvc, liquidtight, flexible_metal, ent]
+    synonyms:
+      thinwall: emt
+      electrical metallic tubing: emt
+      rmc: rigid
+      grc: rigid
+      rgs: rigid
+      grs: rigid
+      rigid galvanized: rigid
+      galvanized rigid: rigid
+      rigid steel: rigid
+      rigid galv: rigid
+      galv rigid: rigid
+      lfmc: liquidtight
+      lfnc: liquidtight
+      liquid tight: liquidtight
+      liquid-tight: liquidtight
+      sealtite: liquidtight
+      seal tite: liquidtight
+      fmc: flexible_metal
+      greenfield: flexible_metal
+      flexible metal: flexible_metal
+      flex: flexible_metal
+      smurf: ent
+    reliability: high
+  - key: schedule
+    fit: true
+    type: enum
+    values: [sch40, sch80]
+    synonyms:
+      sch 40: sch40
+      sch 80: sch80
+      sched 40: sch40
+      sched 80: sch80
+      schedule 40: sch40
+      schedule 80: sch80
+    reliability: medium
+  - key: fitting_style
+    fit: true
+    type: enum
+    values: [set_screw, compression, threaded, threadless, snap_in]
+    synonyms:
+      set-screw: set_screw
+      setscrew: set_screw
+      ss: set_screw
+      comp: compression
+      snap-in: snap_in
+    reliability: medium
+  - key: material
+    type: enum
+    values: [steel, die_cast, malleable_iron, nylon, stainless, fiberglass]
+    synonyms:
+      stl: steel
+      zinc: die_cast
+      die cast zinc: die_cast
+      zinc die cast: die_cast
+      diecast: die_cast
+      die-cast: die_cast
+      malleable: malleable_iron
+      stainless steel: stainless
+    reliability: medium
+  - key: angle
+    fit: true
+    type: text
+    reliability: medium
+  - key: amps
+    fit: true
+    primary: true
+    type: text
+    reliability: high
+  - key: poles
+    fit: true
+    type: text
+    reliability: medium
+  - key: phase
+    fit: true
+    type: text
+    reliability: medium
   - key: voltage
     fit: true
     type: text
+    reliability: medium
+  - key: configuration
+    fit: true
+    primary: true
+    type: text
     reliability: high
-  - key: insulation
+  - key: mounting
+    fit: true
     type: enum
-    values: [thhn, thwn, xhhw, nm_b, mc]
+    values: [plug_in, bolt_on, din_rail]
     synonyms:
-      "thhn/thwn": thhn
-      "romex": nm_b
+      plug-in: plug_in
+      plug on: plug_in
+      plug-on: plug_in
+      bolt-on: bolt_on
+      bolt in: bolt_on
+      din-rail: din_rail
+    reliability: medium
+  - key: fusing
+    type: enum
+    values: [fused, non_fused]
+    synonyms:
+      fusible: fused
+      non-fused: non_fused
+      nonfused: non_fused
+      non-fusible: non_fused
+      nonfusible: non_fused
+      non fusible: non_fused
+      unfused: non_fused
+      nf: non_fused
     reliability: medium
   - key: nema_rating
     fit: true
     type: enum
-    values: [nema_1, nema_3r, nema_4, nema_4x, nema_12]
-    synonyms:
-      "3r": nema_3r
-      "4x": nema_4x
+    values: [nema_1, nema_3, nema_3r, nema_4, nema_4x, nema_12]
+    synonyms: { type 1: nema_1, type 3r: nema_3r, type 4: nema_4, type 4x: nema_4x, type 12: nema_12, nema1: nema_1, nema3r: nema_3r, nema4: nema_4, nema4x: nema_4x, nema12: nema_12, n1: nema_1, n3r: nema_3r, n4x: nema_4x, 3r: nema_3r, 4x: nema_4x }
     reliability: medium
+  - key: watts
+    fit: true
+    primary: true
+    type: text
+    reliability: high
+  - key: color_temperature
+    type: text
+    reliability: medium
+  - key: length
+    type: text
+    reliability: medium
+  - key: color
+    type: enum
+    values: [black, red, blue, green, white, yellow, orange, brown, gray, purple, ivory, almond]
+    synonyms: { blk: black, blu: blue, grn: green, wht: white, wh: white, yel: yellow, org: orange, brn: brown, gry: gray, grey: gray, pur: purple, ivy: ivory, light almond: almond }
+    reliability: medium
+  - key: ground
+    type: enum
+    values: [with_ground]
+    synonyms: { ground: with_ground, grd: with_ground, gnd: with_ground, wg: with_ground, w g: with_ground, w grd: with_ground, w gnd: with_ground, w ground: with_ground }
+    # Cable of this kind has one unless it says otherwise, so nobody is asked.
+    reliability: low
+patterns:
+  size: '\d+[- ]+\d+/(?:2|4|8|16)|\d+/(?:2|4|8|16)|\d*\.\d+|\d+'
+  fraction: '\d+[- ]+\d+/(?:2|4|8|16)|\d+/(?:2|4|8|16)'
+  start: '(?<![\w./-])'
+  inch: '(?:"|in(?:ch(?:es)?)?\b\.?)'
+  awg: '[1-4]/0|18|16|14|12|10|8|6|4|3|2|1'
 extractors:
-  - name: wire_gauge
-    regex: '\b(?<awg>\d+/\d+|\d+)\s*(?:AWG|THHN)\b'
-    emits:
-      gauge: "{awg} AWG"
+  - name: receptacle_configuration
+    regex: '\b(?:nema\s*)?(?<c>l?(?:1|2|5|6|7|10|14|15|18|21|22)-(?:15|20|30|50|60))\s?(?<e>[rp])?\b(?=.*(?:recept|recep|rcpt|outlet|plug|connector|inlet|cord|gfci|duplex|twist|lock)|(?<=.*(?:nema|recept|recep|rcpt|outlet|plug|connector|inlet|cord|gfci|duplex|twist|lock).*)|(?<=[rp]))'
+    emits: { configuration: "{c}{e}" }
+  - name: kcmil
+    regex: '<<start>>(?<n>\d{3,4})\s*(?:mcm|kcmil)\b'
+    emits: { gauge: "{n} kcmil" }
+  - name: cable_make_up
+    # 12/2 and 12-2 are gauge and conductors. 1/2 is a size, and a quarter inch is never 1/4 AWG.
+    regex: '(?<![\w./-])#?(?<awg>18|16|14|12|10|8|6)\s*[/-]\s*(?<n>[2-9])(?![\w./"-]|\s*(?:"|in\b|inch|x\b))'
+    emits: { gauge: "{awg} AWG", conductors: "{n}" }
+  - name: gauge_marked
+    regex: '(?<![\w./-])#?\s?(?<awg><<awg>>)\s*(?:awg|ga|gauge|gage)\b'
+    emits: { gauge: "{awg} AWG" }
+  - name: gauge_by_number_sign
+    regex: '#\s?(?<awg><<awg>>)(?![\w./-])'
+    emits: { gauge: "{awg} AWG" }
+  - name: gauge_aught
+    regex: '<<start>>(?<awg>[1-4]/0)(?![\w./-])'
+    emits: { gauge: "{awg} AWG" }
+  - name: gauge_beside_the_wire
+    regex: '<<start>>(?<awg><<awg>>)\s+(?=(?:(?:bare|solid|stranded|str|sol|cu|copper|al|black|red|blue|green|white)\s+)*(?:thhn|thwn|xhhw|use-2|mtw)\b)'
+    emits: { gauge: "{awg} AWG" }
+  - name: gauge_after_the_wire
+    regex: '(?<=\b(?:thhn|thwn(?:-2)?|xhhw(?:-2)?)[ ,/-]+)(?<awg><<awg>>)(?![\w./"-]|\s*(?:x\b|in\b|ft\b|feet\b|roll|rl\b))'
+    emits: { gauge: "{awg} AWG" }
+  - name: conductors
+    regex: '<<start>>(?<n>[2-9]|1\d)[\s-]*(?:c|cond|conductors?)\b'
+    emits: { conductors: "{n}" }
+  - name: two_voltages
+    regex: '<<start>>(?<a>120|208|240|277|347|480)\s*[/-]\s*(?<b>208|240|277|347|480)\s*(?:v(?:ac|dc)?|volts?)\b'
+    emits: { voltage: "{a}/{b}V" }
   - name: volts
-    regex: '\b(?<v>\d{2,4})\s*V(?:AC|DC)?\b'
-    emits:
-      voltage: "{v}V"
+    regex: '<<start>>(?<v>\d{2,4})\s*-?(?:v(?:ac|dc)?|volts?)\b'
+    emits: { voltage: "{v}V" }
+  - name: watts
+    regex: '<<start>>(?<w>\d+(?:\.\d+)?)\s*-?(?:w|watts?)\b(?!/)'
+    emits: { watts: "{w}W" }
+  - name: color_temperature
+    regex: '<<start>>(?<k>[2-6]\d00)\s?k\b'
+    emits: { color_temperature: "{k}K" }
+  - name: amps
+    regex: '<<start>>(?<a>\d+(?:\.\d+)?)\s*-?(?:a|amps?)\b\.?'
+    emits: { amps: "{a} A" }
+  - name: poles
+    regex: '<<start>>(?<p>[1-4])[\s-]*(?:p|poles?)\b'
+    emits: { poles: "{p} pole" }
+  - name: single_pole
+    regex: '\b(?:single|one)[\s-]pole\b(?<x>)'
+    emits: { poles: "1 pole" }
+  - name: double_pole
+    regex: '\b(?:double|two)[\s-]pole\b(?<x>)'
+    emits: { poles: "2 pole" }
+  - name: three_pole
+    regex: '\bthree[\s-]pole\b(?<x>)'
+    emits: { poles: "3 pole" }
+  - name: phase
+    regex: '<<start>>(?<p>[13])[\s-]*(?:ph|phase)\b'
+    emits: { phase: "{p} phase" }
+  - name: angle
+    regex: '<<start>>(?<a>90|45|30)\s*(?:°|deg(?:rees?)?\b\.?|(?=\s(?:ell?|elbow|bend)s?\b))'
+    emits: { angle: "{a} deg" }
+  - name: feet
+    regex: '(?:x\s*)?<<start>>(?<ft>\d[\d,]*(?:\.\d+)?)[\s-]*(?:ft\b|feet\b|foot\b|''(?![''\w]))\.?'
+    emits: { length: "{ft} ft" }
+  - name: size_with_inch_mark
+    regex: '<<start>>(?<s><<size>>(?:[\s-]*(?:<<inch>>\s*)?x\s*<<size>>(?=[\s-]*(?:<<inch>>|x\s*\d))){0,3})[\s-]*<<inch>>'
+    emits: { trade_size: "{s}" }
+  - name: size_by_size
+    regex: '<<start>>(?<s><<size>>(?:\s*x\s*<<size>>){1,3})(?![\w/.-])'
+    emits: { trade_size: "{s}" }
+  - name: size_by_fraction
+    regex: '<<start>>(?<s><<fraction>>)(?![\w/.-])'
+    emits: { trade_size: "{s}" }
+implications:
+  - attribute: insulation
+    in: [thhn, thhn_thwn_2, thwn_2, nm_b]
+    set: { conductor: copper, voltage: 600v }
+  - attribute: insulation
+    in: [xhhw, use_2, mc, soow, uf_b]
+    set: { voltage: 600v }
+  - attribute: insulation
+    in: [thhn, thhn_thwn_2, thwn_2, xhhw, use_2]
+    set: { product: wire }
+  - attribute: insulation
+    in: [nm_b, mc, ac_90, uf_b, ser, seu, tray_cable]
+    set: { product: cable }
+  - attribute: insulation
+    in: [soow, sjoow, sjtw]
+    set: { product: cord, conductor: copper, stranding: stranded }
+  # Building wire this heavy is only made stranded.
+  - attribute: gauge
+    in: ["6 awg", "4 awg", "3 awg", "2 awg", "1 awg", "1/0 awg", "2/0 awg", "3/0 awg", "4/0 awg", "250 kcmil", "300 kcmil", "350 kcmil", "400 kcmil", "500 kcmil", "600 kcmil", "750 kcmil"]
+    and: { insulation: [thhn, thhn_thwn_2, thwn_2, xhhw, use_2] }
+    set: { stranding: stranded }
+  - attribute: conduit_type
+    in: [emt, rigid, imc]
+    set: { product: conduit }
 noise_words: [please, need, qty, asap]
 filler_words:
   [a, an, the, of, for, and, or, to, with, w, in, at, x, by, is, are, me, my, us, our, we, i, you, your, can, could,
    please, pls, plz, need, needs, want, quote, price, pricing, rfq, asap, urgent, usual, thanks, thank, hi, hello, qty, quantity,
-   pieces, piece, pcs, pc, item, items, line, approx, about, new, inch, inches, long, size, standard, std, regular]
-abbreviations:
-  cond: conduit
-  emt: electrical metallic tubing
+   pieces, piece, pcs, pc, item, items, line, approx, about, new, inch, inches, long, size, standard, std, regular, electric, electrical, trade,
+   type, stick, sticks, awg]
+variant_words:
+  [gfci, gfi, afci, cafci, dfci, decora, tamper, tr, wr, weather, outdoor, wet, insulated, grounding, isolated, reducing, offset, plenum, shielded,
+   armored, direct, burial, dual, tandem, shunt, main, lug, surface, flush, recessed, dimmable, emergency, retrofit, explosion, twist, lock, locking,
+   commercial, hospital, spec, residential, heavy, duty, light, hd, gd, xl, plus, multi, wire-tap]
+abbreviations: {}
+implied_words:
+  thhn: [building]
+  emt: [conduit]
 equivalences: []
 uom_synonyms:
   ft: FT
   feet: FT
   rl: RL
   roll: RL
+  rolls: RL
   ea: EA
-
+  each: EA

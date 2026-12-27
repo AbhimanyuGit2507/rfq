@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   PriceRuleCreateSchema,
   RulePayloadByType,
@@ -28,6 +28,11 @@ const { ruleType, rulePayload } = PriceRuleCreateSchema.shape;
 // Without the default a create has: leaving the priority out must not change it.
 const PatchRuleSchema = z.object({ ruleType, rulePayload }).partial().extend({ priority: z.number().int().min(0).max(10000).optional() });
 
+const FROM_FILE = {
+  everyone: { source: 'FILE_IMPORT', customer_id: null },
+  customers: { source: 'FILE_IMPORT', customer_id: { not: null } },
+} as const;
+
 @Controller('v1/price-rules')
 export class PriceRulesController {
   constructor(
@@ -46,6 +51,9 @@ export class PriceRulesController {
       // Rules read from the ERP are replaced on every sync, so they are counted here and changed there.
       const fromErp = await tx.customerPriceRule.count({ where: { source: 'ERP_IMPORT' } });
       const fromFile = await tx.customerPriceRule.count({ where: { source: 'FILE_IMPORT' } });
+      const fromFileForAll = await tx.customerPriceRule.count({ where: FROM_FILE.everyone });
+      const levels = await tx.customer.findMany({ where: { is_active: true, price_level: { not: null } }, distinct: ['price_level'], select: { price_level: true }, orderBy: { price_level: 'asc' } });
+      const categories = await tx.catalogItem.findMany({ where: { is_active: true, category_code: { not: null } }, distinct: ['category_code'], select: { category_code: true }, orderBy: { category_code: 'asc' }, take: 500 });
       const customers = await tx.customer.findMany({ where: { id: { in: items.flatMap((r) => r.customer_id ?? []) } }, select: { id: true, name: true } });
       const goods = await tx.catalogItem.findMany({ where: { id: { in: items.flatMap((r) => r.catalog_item_id ?? []) } }, select: { id: true, sku: true } });
       const nameOf = new Map(customers.map((c) => [c.id, c.name]));
@@ -54,6 +62,9 @@ export class PriceRulesController {
         items: items.map((r) => ({ ...r, customerName: nameOf.get(r.customer_id ?? '') ?? null, itemSku: skuOf.get(r.catalog_item_id ?? '') ?? null })),
         fromErp,
         fromFile,
+        fromFileForAll,
+        levels: levels.map((l) => l.price_level!),
+        categories: categories.map((c) => c.category_code!),
       };
     });
   }
@@ -141,6 +152,27 @@ export class PriceRulesController {
         after: updated,
       });
       return updated;
+    });
+  }
+
+  /** Prices of a file cannot be told apart one by one, so they go together: those for everyone, or those of customers. */
+  @Delete('from-file')
+  @RequirePermission('rules:manage')
+  async removeFromFile(@CurrentSession() session: AuthenticatedSession, @Query('for') who?: string) {
+    const where = FROM_FILE[who as keyof typeof FROM_FILE];
+    if (!where) throw new AppError('VALIDATION_FAILED', 'Say whose prices: everyone or customers', HttpStatus.BAD_REQUEST);
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const { count } = await tx.customerPriceRule.deleteMany({ where });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'price_rule.file_removed',
+        entity: 'customer_price_rule',
+        entityId: who!,
+        before: { prices: count },
+      });
+      return { removed: count };
     });
   }
 

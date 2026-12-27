@@ -1,6 +1,7 @@
 import { itemAttributes, loadDefaultPack } from '@cd/vertical-packs';
 import { substituteDifferences } from '../matching/substitutes.js';
-import { Body, Controller, Get, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { NonNegativeDecimalSchema } from '@cd/contracts';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -16,6 +17,18 @@ const CreateImportSchema = z.object({
 
 const ConfirmMappingSchema = z.object({
   mapping: z.record(z.string(), z.string().nullable()),
+});
+
+const words = (most: number) => z.string().trim().max(most).transform((t) => t || null).nullable().optional();
+const amount = NonNegativeDecimalSchema.nullable().optional();
+const ChangeItemSchema = z.object({
+  name: z.string().trim().min(1, 'The name is empty').max(500).optional(),
+  description: words(2000),
+  mpn: words(100),
+  listPrice: amount,
+  standardCost: amount,
+  qtyAvailable: amount,
+  isActive: z.boolean().optional(),
 });
 
 const PatchSpecsSchema = z.object({
@@ -48,7 +61,9 @@ export class CatalogController {
       q,
       attrs,
     });
-    return { items };
+    // Items that an ERP keeps are changed there.
+    const erp = await this.tenancy.withTenant(session.tenantId, (tx) => tx.erpConnection.findFirst({ where: { status: { not: 'disconnected' } }, select: { id: true } }));
+    return { items, editable: erp === null };
   }
 
   @Get('check')
@@ -104,6 +119,16 @@ export class CatalogController {
         })),
       };
     });
+  }
+
+  @Patch('items/:id')
+  @RequirePermission('rules:manage')
+  async changeItem(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(ChangeItemSchema)) change: z.infer<typeof ChangeItemSchema>,
+  ) {
+    return this.catalog.changeItem({ tenantId: session.tenantId, userId: session.userId, itemId: id, change });
   }
 
   @Patch('items/:id/specs')

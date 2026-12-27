@@ -84,6 +84,14 @@ export class ListsService {
             const known = await this.pricesWeKnow(tx, records as PriceRecord[], problems);
             records = known;
             const ending = await this.pricesEnding(tx, known);
+            const forAll = known.filter((r) => !r.customerId).length;
+            if (!params.save && forAll > 0) {
+              notes.push(
+                (columns.customer ?? null) === null
+                  ? 'No column is chosen for the customer, so these prices are for every customer. If they belong to some customers only, choose the column that names them.'
+                  : `${forAll === 1 ? '1 price names' : `${forAll} prices name`} no customer and will be used for every customer.`,
+              );
+            }
             if (!params.save && ending > 0) {
               notes.push(
                 `${ending === 1 ? '1 price from an earlier file is' : `${ending} prices from an earlier file are`} not in this one and will be removed. A file replaces the whole earlier price list of each customer in it.`,

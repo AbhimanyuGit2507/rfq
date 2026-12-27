@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { apiFetch } from '../api/client';
-import { ColumnChoice, FileButton, problemText, readFile, Sample, SampleFile } from '../components/ListImport';
+import { apiFetch, ApiError } from '../api/client';
+import { ColumnChoice, FileButton, LeftOut, problemText, readFile, Sample, SampleFile } from '../components/ListImport';
+import { ConfirmDialog, Modal, Problem } from '../components/Modal';
 import { SectionCard, useToast } from '../components/ui';
+import { usualSign } from '../lib/format';
 
 const FIELDS = [
   ['sku', 'SKU'],
-  ['name', 'Name'],
+  ['name', 'Name, needed for new items'],
   ['description', 'Longer description'],
   ['mpn', 'Manufacturer part number'],
   ['brand', 'Brand'],
@@ -19,7 +21,7 @@ const FIELDS = [
   ['qty_available', 'In stock'],
   ['upc', 'UPC'],
   ['erp_item_id', 'Item id in your ERP'],
-].map(([key, label]) => ({ key: key!, label: label!, needed: key === 'sku' || key === 'name' }));
+].map(([key, label]) => ({ key: key!, label: label!, needed: key === 'sku' }));
 
 const SAMPLE_ITEMS = [
   ['SKU', 'Name', 'Manufacturer part number', 'Unit', 'Pack unit', 'Pieces in a pack', 'List price', 'Cost', 'In stock'],
@@ -35,11 +37,12 @@ interface Import {
 }
 
 /** Items from a file: choose it, check the columns, add them. */
-export function CatalogImport({ onDone }: { onDone: () => void }) {
+export function CatalogImport({ onSaved, onDone }: { onSaved: () => void; onDone: () => void }) {
   const { notify } = useToast();
   const [found, setFound] = useState<(Import & { chosen: Record<string, number | null> }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ said: string; problems: Array<{ row: number; message: string }>; problemCount: number } | null>(null);
 
   const attempt = async (work: () => Promise<void>, otherwise: string) => {
     setBusy(true);
@@ -56,6 +59,7 @@ export function CatalogImport({ onDone }: { onDone: () => void }) {
   const choose = (file: File) =>
     attempt(async () => {
       setFound(null);
+      setSaved(null);
       const { csvText } = await apiFetch<{ csvText: string }>('/v1/lists/as-csv', {
         method: 'POST',
         body: JSON.stringify({ name: file.name, content: await readFile(file) }),
@@ -68,15 +72,15 @@ export function CatalogImport({ onDone }: { onDone: () => void }) {
   const add = () =>
     attempt(async () => {
       const mapping = Object.fromEntries(Object.entries(found!.chosen).map(([k, i]) => [k, i === null ? null : found!.headers[i]!]));
-      const res = await apiFetch<{ validRows: number; rejectedRows: number }>(`/v1/catalog/imports/${found!.importId}/confirm-mapping`, {
+      const res = await apiFetch<{ validRows: number; rejectedRows: number; problems: Array<{ row: number; message: string }>; problemCount: number }>(`/v1/catalog/imports/${found!.importId}/confirm-mapping`, {
         method: 'POST',
         body: JSON.stringify({ mapping }),
       });
       setFound(null);
-      notify(
-        res.rejectedRows ? 'info' : 'success',
-        `${res.validRows.toLocaleString()} ${res.validRows === 1 ? 'item' : 'items'} saved${res.rejectedRows ? `, ${res.rejectedRows.toLocaleString()} rows left out because the SKU, the name or a price could not be read` : ''}`,
-      );
+      const said = `${res.validRows.toLocaleString()} ${res.validRows === 1 ? 'item' : 'items'} saved`;
+      onSaved();
+      if (res.problemCount > 0) return setSaved({ said, ...res });
+      notify('success', said);
       onDone();
     }, 'The items were not added. Try again.');
 
@@ -92,6 +96,18 @@ export function CatalogImport({ onDone }: { onDone: () => void }) {
           {error}
         </p>
       )}
+      {saved && (
+        <>
+          <p role="status" className="font-semibold">
+            {saved.said}
+          </p>
+          <LeftOut title={saved.problemCount === 1 ? 'One row needs a look' : `${saved.problemCount.toLocaleString()} rows need a look`} problems={saved.problems} count={saved.problemCount} open />
+          <p className="text-slate-600">Correct these rows in the file and choose it again. Items that are already saved are updated, not added twice.</p>
+          <button type="button" className="btn btn-primary" onClick={onDone}>
+            Done
+          </button>
+        </>
+      )}
       {found && (
         <>
           <ColumnChoice
@@ -102,6 +118,7 @@ export function CatalogImport({ onDone }: { onDone: () => void }) {
             onChoose={(key, column) => setFound({ ...found, chosen: { ...found.chosen, [key]: column } })}
           />
           <Sample headers={found.headers} rows={found.previewRows.slice(0, 5)} />
+          <p className="text-slate-600">For items that are already here, only the columns chosen above change.</p>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn btn-primary" disabled={busy || missing} onClick={() => void add()}>
               {missing ? 'Choose the missing columns' : 'Add these items'}
@@ -163,5 +180,117 @@ export function CatalogCheck() {
         </ul>
       )}
     </SectionCard>
+  );
+}
+
+export interface Item {
+  id: string;
+  sku: string;
+  mpn: string | null;
+  name: string;
+  description: string | null;
+  base_uom: string;
+  list_price: string | null;
+  standard_cost: string | null;
+  qty_available_cache: string | null;
+  specs: Record<string, unknown>;
+}
+
+const bare = (n: string | null) => (n === null ? '' : String(Number(n)));
+
+/** For a company that keeps its items here rather than in an ERP. */
+export function EditItem({ item, onSaved, onClose }: { item: Item; onSaved: () => void; onClose: () => void }) {
+  const { notify } = useToast();
+  const start = {
+    name: item.name,
+    description: item.description ?? '',
+    mpn: item.mpn ?? '',
+    listPrice: bare(item.list_price),
+    standardCost: bare(item.standard_cost),
+    qtyAvailable: bare(item.qty_available_cache),
+  };
+  const [form, setForm] = useState(start);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const field = (key: keyof typeof form) => ({ value: form[key], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: e.target.value }) });
+
+  const send = async (change: object, done: string) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await apiFetch(`/v1/catalog/items/${item.id}`, { method: 'PATCH', body: JSON.stringify(change) });
+      notify('success', done);
+      onSaved();
+    } catch (err) {
+      setProblem(err instanceof ApiError ? err.message : 'The item was not saved. Check your connection and try again.');
+      setLeaving(false);
+      setBusy(false);
+    }
+  };
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    // Only what was changed: a cost that was not touched keeps its date.
+    const changed = Object.fromEntries((Object.keys(form) as Array<keyof typeof form>).filter((k) => form[k] !== start[k]).map((k) => [k, k === 'name' ? form[k] : form[k].trim() || null]));
+    if (Object.keys(changed).length === 0) return onClose();
+    void send(changed, 'Item saved');
+  };
+  const amount = { inputMode: 'decimal' as const, pattern: '\\d+(\\.\\d+)?', title: 'A number, such as 12.5', className: 'field' };
+
+  if (leaving) {
+    return (
+      <ConfirmDialog
+        title={`Take ${item.sku} out of use?`}
+        text="It is no longer found or suggested. Quotes that have it stay as they are. To use it again, import a file with its SKU."
+        action="Take out of use"
+        onClose={() => setLeaving(false)}
+        onConfirm={() => send({ isActive: false }, `${item.sku} is out of use`)}
+      />
+    );
+  }
+  return (
+    <Modal open onClose={onClose} title={item.sku} subtitle="Quotes already made keep their prices.">
+      <Problem text={problem} />
+      <form onSubmit={save} className="space-y-4 text-sm">
+        <label className="block">
+          <span className="label">Name</span>
+          <input required className="field" {...field('name')} />
+        </label>
+        <label className="block">
+          <span className="label">Longer description</span>
+          <input className="field" {...field('description')} />
+        </label>
+        <label className="block">
+          <span className="label">Manufacturer part number</span>
+          <input className="field" {...field('mpn')} />
+        </label>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <label className="block">
+            <span className="label">
+              List price ({usualSign()} per {item.base_uom})
+            </span>
+            <input {...amount} {...field('listPrice')} />
+          </label>
+          <label className="block">
+            <span className="label">
+              Cost ({usualSign()} per {item.base_uom})
+            </span>
+            <input {...amount} {...field('standardCost')} />
+          </label>
+          <label className="block">
+            <span className="label">In stock ({item.base_uom})</span>
+            <input {...amount} {...field('qtyAvailable')} />
+          </label>
+        </div>
+        <div className="flex flex-wrap justify-between gap-2">
+          <button type="button" disabled={busy} className="btn" onClick={() => setLeaving(true)}>
+            Take out of use…
+          </button>
+          <button type="submit" disabled={busy} className="btn btn-primary">
+            Save item
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

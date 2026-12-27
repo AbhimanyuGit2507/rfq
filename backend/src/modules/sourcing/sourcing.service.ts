@@ -217,11 +217,10 @@ export class SourcingService {
       });
       if (!vq) throw new AppError('NOT_FOUND', 'Vendor quote not found', HttpStatus.NOT_FOUND);
 
-      const version = await tx.quoteVersion.findUnique({
-        where: { id: vq.vendor_request.version_id },
-      });
+      const quote = await tx.quotation.findUniqueOrThrow({ where: { id: vq.vendor_request.quotation_id } });
+      const version = await tx.quoteVersion.findFirst({ where: { quotation_id: quote.id, version: quote.current_version }, include: { lines: true } });
       if (!version || version.frozen_at) {
-        throw new AppError('INVALID_TRANSITION', 'Target quote version is frozen', HttpStatus.CONFLICT);
+        throw new AppError('INVALID_TRANSITION', 'This quote is approved, so its prices are final. Create a new version, and use the supplier price in that one.', HttpStatus.CONFLICT);
       }
 
       const pct = Number(params.targetMarginPct ?? params.markupPct ?? '25');
@@ -231,9 +230,11 @@ export class SourcingService {
 
       const priced: Array<{ vql: (typeof vq.lines)[number]; ql: QuoteLine }> = [];
       for (const vql of vq.lines) {
-        const ql = await tx.quoteLine.findUnique({ where: { id: vql.vendor_request_line.quote_line_id } });
-        if (!ql) continue;
         const asked = vql.vendor_request_line;
+        const then = await tx.quoteLine.findUnique({ where: { id: asked.quote_line_id } });
+        // A new version has copies of the lines, under the same numbers.
+        const ql = then && version.lines.find((l) => l.id === then.id || l.line_no === then.line_no);
+        if (!ql) continue;
         if ((asked.sku ?? null) !== (ql.sku_snapshot ?? null)) {
           throw new AppError(
             'INVALID_TRANSITION',

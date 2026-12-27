@@ -32,10 +32,16 @@ function parseFractionOrDecimal(raw: string): Decimal | null {
   return null;
 }
 
-/** `8" x 6"` and `8 X 6` are the same two sizes. */
+const EIGHTHS: Record<string, string> = { '.125': '1/8', '.25': '1/4', '.375': '3/8', '.5': '1/2', '.625': '5/8', '.75': '3/4', '.875': '7/8' };
+
+/** `8" x 6"` and `8 X 6` are the same two sizes, 1.5 is 1-1/2, and a tee of 2 x 2 x 2 is a tee of 2. */
 function sizes(raw: string): string {
-  const parts = raw.split(/(?<=\d)\s*(?:"|in(?:ch(?:es)?)?\.?)?\s*x\s*(?=[\d.])/i);
-  return parts.length === 1 ? raw : parts.map((p, i) => (i > 0 ? p.replace(/^(\d+) +(?=\d+\/)/, '$1-') : p)).join(' x ');
+  const parts = raw
+    .trim()
+    .split(/(?<=\d)[\s-]*(?:"|in(?:ch(?:es)?)?\.?)?\s*x\s*(?=[\d.])/i)
+    .map((p, i) => (i > 0 ? p.replace(/^(\d+)[- ]+(?=\d+\/)/, '$1-') : p))
+    .map((p) => p.replace(/^(\d*)(\.\d+?)0*$/, (all, whole: string, part: string) => (EIGHTHS[part] ? [Number(whole) || '', EIGHTHS[part]].filter(Boolean).join('-') : all)));
+  return new Set(parts).size === 1 ? parts[0]! : parts.join(' x ');
 }
 
 export function normaliseLengthToBase(rawValueWithUnit: string, targetBaseUnit: string): number | string | null {
@@ -64,10 +70,13 @@ export function normaliseLengthToBase(rawValueWithUnit: string, targetBaseUnit: 
   return Number(val.toFixed(4));
 }
 
+/** Characters of a line that patterns look at. An item is named in fewer, and a stranger can send any text. */
+const PATTERNS_READ = 600;
+
 export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
   const compiledExtractors = parsed.extractors.map((ex) => ({
     ...ex,
-    re: new RegExp(ex.regex, 'i'),
+    re: new RegExp(ex.regex.replace(/<<(\w+)>>/g, (_, name: string) => `(?:${parsed.patterns[name]})`), 'i'),
   }));
   const noiseSet = new Set(parsed.noise_words.map((w) => w.toLowerCase()));
 
@@ -83,7 +92,7 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
       if (/^[a-z]+ [a-z]+$/.test(k) && !phrases.has(reversed)) phrases.set(reversed, v);
     }
     const maxWords = Math.max(...[...phrases.keys()].map((k) => k.split(' ').length));
-    return [{ key: a.key, phrases, maxWords, broader: a.broader ?? {}, collect: a.collect ?? false, notWithin: a.not_within }];
+    return [{ key: a.key, phrases, maxWords, broader: a.broader ?? {}, collect: a.collect ?? false, combine: a.combine ?? false, weak: new Set(a.weak ?? []), notWithin: a.not_within }];
   });
 
   const fillers = new Set([...parsed.filler_words, ...Object.keys(parsed.uom_synonyms)].map((w) => w.toLowerCase()));
@@ -95,15 +104,16 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
     let rest = lower;
 
     for (const ex of compiledExtractors) {
-      const m = ex.re.exec(folded);
-      if (m && m.groups) {
+      // What was read once is not read again as something else.
+      const m = ex.re.exec(rest.slice(0, PATTERNS_READ));
+      if (m && m.groups && !Object.keys(ex.emits).some((k) => attrs[k] !== undefined)) {
         rest = rest.slice(0, m.index) + ' '.repeat(m[0].length) + rest.slice(m.index + m[0].length);
         for (const [k, tmpl] of Object.entries(ex.emits)) {
           let val = tmpl;
           for (const [gk, gv] of Object.entries(m.groups)) {
             // "1 1/2" inside a line is one size, written 1-1/2. At the very start it could as well be
             // a quantity of 1, so it is left as written and matches no size by itself.
-            const size = m.index > 0 ? (gv ?? '').replace(/^(\d+) +(?=\d+\/)/, '$1-') : (gv ?? '');
+            const size = m.index > 0 ? (gv ?? '').replace(/^(\d+)[- ]+(?=\d+\/)/, '$1-') : (gv ?? '');
             val = val.replaceAll(`{${gk}}`, sizes(size));
           }
           const attrDef = parsed.attributes.find((a) => a.key === k);
@@ -160,14 +170,17 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
         i += Math.max(1, hit ? width : 1);
       }
       if (known !== undefined) continue;
-      const specific = [...found].filter((v) => !table.broader[v]?.some((n) => found.has(n)));
+      const strong = [...found].filter((v) => !table.weak.has(v));
+      const specific = (strong.length > 0 ? strong : [...found]).filter((v) => !table.broader[v]?.some((n) => found.has(n)));
       if (specific.length === 1) attrs[table.key] = specific[0];
+      else if (specific.length > 1 && table.combine) attrs[table.key] = specific.sort().join(' x ');
       else if (specific.length > 1) ambiguous.push(table.key);
     }
 
     const unread: string[] = [];
     for (const rule of parsed.implications) {
       if (!rule.in.includes(String(attrs[rule.attribute]))) continue;
+      if (!Object.entries(rule.and).every(([k, values]) => values.includes(String(attrs[k])))) continue;
       for (const [k, v] of Object.entries(rule.set)) {
         // "A4 stainless": the grade says which stainless, so it sharpens the general word.
         const broader = parsed.attributes.find((a) => a.key === k);

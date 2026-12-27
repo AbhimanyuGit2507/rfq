@@ -182,6 +182,7 @@ export const MatchStageSchema = z.enum([
   'ALIAS_TENANT',
   'RETRIEVAL',
   'MANUAL',
+  'SUBSTITUTE',
 ]);
 export type MatchStage = z.infer<typeof MatchStageSchema>;
 

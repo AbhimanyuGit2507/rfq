@@ -48,6 +48,7 @@ function isEffectiveOn(rule: PriceRuleInput, todayIso: string): boolean {
   return true;
 }
 
+/** The rule that says most about who and what comes first: a price for one item goes before a discount on everything. */
 function ruleSpecificityRank(rule: PriceRuleInput): number {
   if (rule.customerId && rule.catalogItemId) return 1;
   if (rule.customerId && rule.categoryCode) return 2;
@@ -59,9 +60,9 @@ function ruleSpecificityRank(rule: PriceRuleInput): number {
 
 function sortRules(rules: PriceRuleInput[]): PriceRuleInput[] {
   return [...rules].sort((a, b) => {
-    if (a.priority !== b.priority) return a.priority - b.priority;
     const specDiff = ruleSpecificityRank(a) - ruleSpecificityRank(b);
     if (specDiff !== 0) return specDiff;
+    if (a.priority !== b.priority) return a.priority - b.priority;
     return (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
   });
 }
@@ -289,12 +290,12 @@ export function resolvePrice(
     );
     if (hit4) return hit4;
 
-    // 4b. The customer's price level as last read from the ERP, used while the ERP cannot answer
-    const hitLevel = standardLive ? null : tryBucket(
+    // 4b. The customer's price level: one set here, or as last read from the ERP, used while the ERP cannot answer
+    const hitLevel = tryBucket(
       activeRules.filter(
         (r) =>
           r.customerId === null &&
-          r.source === 'ERP_IMPORT' &&
+          (r.source !== 'ERP_IMPORT' || !standardLive) &&
           r.ruleType === 'PRICE_LEVEL' &&
           (r.catalogItemId === item.catalogItemId || (!r.catalogItemId && !r.categoryCode)),
       ),

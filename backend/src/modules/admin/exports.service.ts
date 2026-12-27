@@ -83,6 +83,11 @@ export class ExportsService {
     return { exportId: job.id, status: job.status };
   }
 
+  async latest(tenantId: string) {
+    const job = await this.tenancy.withTenant(tenantId, (tx) => tx.exportJob.findFirst({ orderBy: { created_at: 'desc' }, select: { id: true } }));
+    return job && this.get(tenantId, job.id);
+  }
+
   async get(tenantId: string, id: string) {
     const job = await this.tenancy.withTenant(tenantId, (tx) => tx.exportJob.findUnique({ where: { id } }));
     if (!job) throw new AppError('NOT_FOUND', 'Export not found', HttpStatus.NOT_FOUND);

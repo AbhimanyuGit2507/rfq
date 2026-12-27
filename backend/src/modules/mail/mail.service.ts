@@ -158,7 +158,7 @@ export class MailService {
     const { tenantId, userId } = session;
     const prepared = await this.tenancy.withTenant(tenantId, async (tx) => {
       const account = await tx.mailAccount.findUnique({ where: { tenant_id_user_id: { tenant_id: tenantId, user_id: userId } } });
-      if (!account || account.status !== 'connected') throw conflict('Connect your email in Settings first');
+      if (!account || account.status !== 'connected') throw conflict('Connect your email under Your account first');
       const quote = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!quote) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
       if (quote.status !== 'approved' && quote.status !== 'sent') throw conflict('Approve the quote before sending it');
@@ -245,7 +245,7 @@ export class MailService {
       if (handedOver) throw conflict(UNCONFIRMED);
       throw conflict(
         reconnect
-          ? 'Your email connection has ended. Connect it again in Settings.'
+          ? 'Your email connection has ended. Connect it again under Your account.'
           : 'The email was not sent. Try again, or copy the reply and send it yourself.',
       );
     }

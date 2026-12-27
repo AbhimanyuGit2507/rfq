@@ -209,10 +209,10 @@ describe('a clear line is still filled in', () => {
 
 it('does not let a size repeated in the description hide that the name has another one', () => {
   const electrical = loadDefaultPack('electrical');
-  const item = { name: 'JUNCTION BOX 480V 8 X 6', description: 'JUNCTION BOX 480V 8 X 6. Knockout spacing 7' };
-  const line = { raw_text: 'junction box 480v 7 x 6' };
-  const wording = evidenceFor(electrical.extract(line.raw_text), item, electrical, unreadWords(line, electrical)).filter((e) => e.attribute === 'wording');
-  expect(wording).toMatchObject([{ state: 'buyer_adds', requested: '7' }]);
+  const item = { name: 'CONTROL PANEL 480V TYPE 8', description: 'CONTROL PANEL 480V TYPE 8. Knockout spacing 7' };
+  const line = { raw_text: 'control panel 480v type 7' };
+  const wording = evidenceFor(electrical.extract(line.raw_text), item, electrical, unreadWords(line, electrical)).filter((e) => e.state === 'buyer_adds');
+  expect(wording).toMatchObject([{ attribute: 'wording', requested: '7' }]);
 });
 
 

@@ -45,6 +45,7 @@ model TenantSettings {
   erp_records         Boolean  @default(false)
   exception_limits    Json     @default("{}")
   onboarding          Json     @default("{}")
+  followup_days       Int[]    @default([3, 7, 14])
   region_pack         String   @default("us")
   created_at          DateTime @default(now()) @db.Timestamptz
   updated_at          DateTime @default(now()) @db.Timestamptz

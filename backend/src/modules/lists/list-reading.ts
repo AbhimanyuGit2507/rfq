@@ -11,7 +11,7 @@ interface Field {
   needed?: true;
 }
 
-const CUSTOMER = [/^cust(omer)?\.? ?(#|no\.?|num(ber)?|id|code|acc(oun)?t.*)$/, /^(account|acct)\.? ?(#|no\.?|num(ber)?|id|code)?$/, /^cust(omer)?$/, /^(erp|bill.?to) ?(id|#|no|number)$/];
+const CUSTOMER = [/^cust(omer)?\.? ?(#|no\.?|num(ber)?|id|code|acc(oun)?t.*)$/, /^(account|acct)\.? ?(#|no\.?|num(ber)?|id|code)?$/, /^cust(omer)?$/, /^(erp|bill.?to) ?(id|#|no|number)$/, /^((cust(omer)?|account|acct|company|buyer|(sold|bill|ship).?to)\.?)( ?(customer|account|company))?( ?name)?$/];
 const ITEM = [/^(our|erp|internal) ?(item|part|sku|product).*$/, /^(item|sku|product|part|material)( ?(quoted|sent))?\.? ?(#|no\.?|num(ber)?|id|code)?( quoted| sent)?$/, /\bsku\b/];
 const THEIRS = [/^(cust(omer)?('?s)?|buyer('?s)?|their) ?(item|part|sku|product|material).*$/, /^(xref|cross ?ref(erence)?|alias).*$/];
 const QTY = [/^(qty|quantity)( (ordered|quoted|requested))?$/, /\b(qty|quantity)\b/];

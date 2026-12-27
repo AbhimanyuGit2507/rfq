@@ -15,9 +15,11 @@ function MailInstructions() {
   const [system, setSystem] = useState<'microsoft' | 'google'>('microsoft');
   const { data } = useQuery({
     queryKey: ['mailboxes'],
-    queryFn: () => apiFetch<{ items: Array<{ display_address: string; intake_address: string }> }>('/v1/mailboxes'),
+    queryFn: () => apiFetch<{ items: Array<{ id: string; display_address: string; intake_address: string; status: string }> }>('/v1/mailboxes'),
   });
-  const box = data?.items[0];
+  const [chosen, setChosen] = useState<string | null>(null);
+  const boxes = data?.items ?? [];
+  const box = boxes.find((b) => b.id === chosen) ?? boxes.at(-1);
   if (!box) return null;
   const steps = {
     microsoft: [
@@ -54,6 +56,23 @@ function MailInstructions() {
   };
   return (
     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+      {box.status === 'needs_redirect_fix' && (
+        <p role="alert" className="mb-3 rounded-lg bg-amber-200 px-3 py-2">
+          The last email came in as an ordinary forward from {box.display_address}, so we cannot see who the buyer is. Use the steps below instead of the forward.
+        </p>
+      )}
+      {boxes.length > 1 && (
+        <label className="mb-2 flex flex-wrap items-center gap-2">
+          Steps for
+          <select value={box.id} onChange={(e) => setChosen(e.target.value)} className="field w-auto max-w-full py-1.5">
+            {boxes.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.display_address}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="flex flex-wrap items-center gap-2">
         Your email is with
         <select value={system} onChange={(e) => setSystem(e.target.value as typeof system)} className="field w-auto py-1.5">

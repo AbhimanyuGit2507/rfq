@@ -87,3 +87,14 @@ export function formatMinutes(mins: number): string {
   if (mins < 48 * 60) return `${Number((mins / 60).toFixed(1))} hours`;
   return `${Math.round(mins / 1440)} days`;
 }
+
+/** "3, 7 and 14 business days after the quote is sent" */
+export const daysText = (days: number[]) =>
+  `${new Intl.ListFormat('en-US').format(days.map(String))} business ${days.length === 1 && days[0] === 1 ? 'day' : 'days'} after the quote is sent`;
+
+/** Up to five days written with commas or spaces, or null when it is something else. Nothing written is no days. */
+export function readDays(text: string): number[] | null {
+  const parts = text.split(/[\s,;]+|\band\b/).filter(Boolean);
+  const days = [...new Set(parts.map(Number))].sort((a, b) => a - b);
+  return days.length <= 5 && days.every((d) => Number.isInteger(d) && d >= 1 && d <= 90) ? days : null;
+}

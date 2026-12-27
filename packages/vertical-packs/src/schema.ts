@@ -31,6 +31,12 @@ const AttributeSchema = z.discriminatedUnion('type', [
     broader: z.record(z.string(), z.array(z.string())).optional(),
     /** Collect every stated value; two that disagree are reported as ambiguous. */
     collect: z.boolean().optional(),
+    /** One value that stands for several, on the item's side: a 304/304L flange is both. */
+    covers: z.record(z.string(), z.array(z.string())).optional(),
+    /** Two different values belong together, as on a fitting that is threaded on one side and glued on the other. */
+    combine: z.boolean().optional(),
+    /** Values that only count when no other was found: a pipe cap is a cap. */
+    weak: z.array(z.string()).optional(),
     /** Not read inside a longer phrase of this attribute: "nylon insert lock nut" is not made of nylon. */
     not_within: z.string().optional(),
     reliability: z.enum(['high', 'medium', 'low']),
@@ -43,6 +49,9 @@ export const VerticalPackSchema = z.object({
   id: z.string(),
   version: z.number().int().positive(),
   attributes: z.array(AttributeSchema),
+  /** Pieces of the patterns below, written there as <<name>>. */
+  patterns: z.record(z.string(), z.string()).default({}),
+  /** Read in this order. The first one that finds something about an attribute decides it. */
   extractors: z.array(
     z.object({
       name: z.string(),
@@ -57,6 +66,8 @@ export const VerticalPackSchema = z.object({
       z.object({
         attribute: z.string(),
         in: z.array(z.string()),
+        /** And only when each of these is one of the values given. */
+        and: z.record(z.string(), z.array(z.string())).default({}),
         set: z.record(z.string(), z.string()).default({}),
         drop: z.array(z.string()).default([]),
       }),
@@ -67,6 +78,10 @@ export const VerticalPackSchema = z.object({
   filler_words: z.array(z.string()).default([]),
   /** Words that make an item a special version. An item with one is never matched to a line without it. */
   variant_words: z.array(z.string()).default([]),
+  /** A number in an item name that nobody has read may be its class or its rating, so it is asked about. */
+  numbers_matter: z.boolean().default(false),
+  /** Finds a whole number at the start of an item name that is its size. In a buyer's line it could be a quantity. */
+  size_starts_name: z.string().optional(),
   abbreviations: z.record(z.string(), z.string()).default({}),
   /** What a word already says: a nipple is threaded on both ends. The words listed tell nothing more beside it. */
   implied_words: z.record(z.string(), z.array(z.string())).default({}),
