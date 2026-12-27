@@ -5,6 +5,7 @@ import { Package, Tags, Users } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { CatalogCheck, CatalogImport, EditItem, type Item } from './CatalogTools';
 import { ListImport } from '../components/ListImport';
+import { WrongTrade } from '../components/Trade';
 import { Modal } from '../components/Modal';
 import { useAuth } from '../lib/auth';
 import { DataTable, EmptyState, Listed, Loading, LoadFailed, PageHeader, SearchField, StatusBadge, useToast } from '../components/ui';
@@ -55,6 +56,7 @@ export function CatalogPage() {
       />
 
       <div className="page space-y-5">
+        {can('thresholds:manage') && <WrongTrade />}
         {!data ? (
           isError ? (
             <LoadFailed what="the catalog" onRetry={() => void refetch()} />

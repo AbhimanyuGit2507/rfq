@@ -5,8 +5,8 @@ import { isOptionalStep } from '@cd/contracts';
 import { Copy } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
+import { TradeChoice, WrongTrade } from '../components/Trade';
 import { Loading, LoadFailed, Meter, PageHeader, useToast } from '../components/ui';
-import { PRODUCTS } from '../lib/words';
 import { rememberStep, useSetup } from '../lib/setup';
 
 /** What the person who looks after the company's email has to do, for the two systems most companies use. */
@@ -91,19 +91,11 @@ function MailInstructions() {
 /** A made-up request, read and priced for real, for whoever has no file at hand yet. */
 function Example({ state, onGone }: { state: 'none' | 'open' | 'gone'; onGone: () => void }) {
   const { notify } = useToast();
-  const qc = useQueryClient();
   const navigate = useNavigate();
   const [busy, setBusy] = useState<'open' | 'remove' | null>(null);
-  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: () => apiFetch<{ vertical_pack: string }>('/v1/settings') });
-  const [picked, setPicked] = useState<string | null>(null);
-  const products = picked ?? settings?.vertical_pack ?? 'fasteners';
   const open = async () => {
     setBusy('open');
     try {
-      if (settings && products !== settings.vertical_pack) {
-        await apiFetch('/v1/settings', { method: 'PATCH', body: JSON.stringify({ verticalPack: products }) });
-        void qc.invalidateQueries({ queryKey: ['settings'] });
-      }
       // The request gets its number once it has been read, which takes some seconds.
       for (let i = 0; i < 20; i++) {
         const { rfqId } = await apiFetch<{ rfqId: string | null }>('/v1/settings/example', { method: 'POST' });
@@ -136,16 +128,9 @@ function Example({ state, onGone }: { state: 'none' | 'open' | 'gone'; onGone: (
         We read a made-up request and draft its quote from a few made-up items. One line needs your answer. The example goes away when you add your own items.
       </p>
       {state !== 'open' && (
-        <label className="mt-3 flex flex-wrap items-center gap-2">
-          You sell
-          <select value={products} disabled={busy !== null} onChange={(e) => setPicked(e.target.value)} className="field w-auto py-1.5">
-            {PRODUCTS.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="mt-3">
+          <TradeChoice disabled={busy !== null} />
+        </div>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn" disabled={busy !== null} onClick={() => void open()}>
@@ -193,6 +178,7 @@ export function SetupPage() {
         ) : (
           <>
             {!steps.find((s) => s.id === 'catalog')?.done && <Example state={example} onGone={again} />}
+            <WrongTrade />
             <section className="sheet max-w-3xl">
               <div className="border-b border-slate-200 px-5 py-4">
                 <h2 className="mb-2 font-semibold">{next ? `${settled} of ${steps.length} done` : 'Everything is ready'}</h2>

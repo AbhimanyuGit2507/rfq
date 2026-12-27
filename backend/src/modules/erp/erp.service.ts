@@ -39,7 +39,7 @@ import { quoteWritten } from '../orders/acceptance.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
-import { normId } from '../catalog/normalise.js';
+import { mergeSpecs, normId } from '../catalog/normalise.js';
 import { EventsGateway } from '../events/events.gateway.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
@@ -1151,18 +1151,4 @@ function domainsAfter(here: { email_domains: string[]; erp_email_domains: string
 
 function accountOf(credentials: Record<string, unknown>): string {
   return JSON.stringify(['url', 'database', 'endUserId'].map((k) => String(credentials[k] ?? '').trim().toLowerCase().replace(/\/+$/, '')));
-}
-
-/** Attributes read from the text again, except those a person or another source set. */
-function mergeSpecs(stored: unknown, extracted: Record<string, unknown>): Record<string, unknown> {
-  const { _src, ...values } = (stored ?? {}) as Record<string, unknown> & { _src?: Record<string, string> };
-  const out: Record<string, unknown> = { ...extracted };
-  const src: Record<string, string> = Object.fromEntries(Object.keys(extracted).map((k) => [k, 'regex']));
-  for (const [key, from] of Object.entries(_src ?? {})) {
-    if (from !== 'regex' && values[key] !== undefined) {
-      out[key] = values[key];
-      src[key] = from;
-    }
-  }
-  return { ...out, _src: src };
 }

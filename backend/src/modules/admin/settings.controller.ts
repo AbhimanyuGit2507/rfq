@@ -1,3 +1,5 @@
+import { InjectQueue } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import crypto from 'node:crypto';
 import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import { FreightSchema, NonNegativeDecimalSchema, OPTIONAL_STEPS, hasPermission } from '@cd/contracts';
@@ -11,6 +13,8 @@ import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { setupSteps } from './setup-steps.js';
+import { READ_CATALOG } from './maintenance.processor.js';
+import { QUEUES } from '../understanding/pipeline.constants.js';
 import { ExampleService } from '../workspace/example.service.js';
 import { onboardingOf, saveOnboarding } from '../workspace/example.js';
 import { newIntakeAddress } from '../workspace/provision.js';
@@ -105,6 +109,7 @@ export class SettingsController {
     private readonly platform: PlatformService,
     private readonly audit: AuditService,
     private readonly example: ExampleService,
+    @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {}
 
   @Get('settings')
@@ -167,6 +172,7 @@ export class SettingsController {
       }
     }
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const before = await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId }, select: { vertical_pack: true } });
       const updated = await tx.tenantSettings.update({
         where: { tenant_id: session.tenantId },
         data: {
@@ -194,6 +200,10 @@ export class SettingsController {
         entityId: updated.id,
         after: updated,
       });
+      if (updated.vertical_pack !== before?.vertical_pack) {
+        // Put here, so that the trade is not changed without it. The wait lets this change be saved first.
+        await this.queue.add(READ_CATALOG, { tenantId: session.tenantId }, { delay: 1_000, removeOnComplete: true, removeOnFail: 20, attempts: 5, backoff: { type: 'exponential', delay: 5_000 } });
+      }
       return updated;
     });
   }

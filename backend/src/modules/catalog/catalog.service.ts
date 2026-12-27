@@ -14,7 +14,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { EmbeddingService, formatPgVector } from './embedding.service.js';
-import { normId, sanitiseTsTokens } from './normalise.js';
+import { mergeSpecs, normId, sanitiseTsTokens } from './normalise.js';
 
 export interface CatalogSearchRow {
   id: string;
@@ -103,6 +103,10 @@ const NEAREST = 200;
 const SHARING_WORDS = 1_000;
 const MIN_LIKENESS = 0.3;
 
+const TRADES = ['fasteners', 'pvf', 'electrical'] as const;
+/** Enough items to tell a trade by, and few enough to read while somebody waits. */
+const TRADE_SAMPLE = 200;
+
 /** The trade the workspace is set to, whose words its catalog is read with. */
 async function tradeOf(tx: TenantTx): Promise<string> {
   return (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? 'fasteners';
@@ -186,6 +190,48 @@ export class CatalogService {
         examples: rows.map(({ text, skus }) => ({ text, skus })),
       })),
     };
+  }
+
+  /** Which trade's rules read the items, and another one that reads far more of them. */
+  async trade(tx: TenantTx): Promise<{ trade: string; looksLike: string | null }> {
+    const trade = await tradeOf(tx);
+    const items = await tx.$queryRaw<Array<{ text: string }>>`
+      SELECT concat_ws(' ', name, description) AS text FROM public.catalog_items
+      WHERE is_active AND erp_item_id NOT LIKE ${`${SAMPLE}%`} ORDER BY id LIMIT ${TRADE_SAMPLE}`;
+    const readBy = (id: string) => {
+      const pack = loadDefaultPack(id);
+      return items.filter((i) => pack.extract(i.text).product !== undefined).length;
+    };
+    const now = readBy(trade);
+    const best = TRADES.filter((id) => id !== trade).map((id) => ({ id, read: readBy(id) })).sort((a, b) => b.read - a.read)[0]!;
+    return { trade, looksLike: best.read >= items.length / 2 && best.read > 2 * now ? best.id : null };
+  }
+
+  /** After the trade was changed: what was read from each item before was read with the other trade's words. */
+  readAgain(tenantId: string): Promise<void> {
+    return this.imports.run(async () => {
+      const pack = loadDefaultPack(await this.tenancy.withTenant(tenantId, tradeOf));
+      let after = '00000000-0000-0000-0000-000000000000';
+      for (;;) {
+        const items = await this.tenancy.withTenant(tenantId, (tx) =>
+          tx.catalogItem.findMany({ where: { id: { gt: after } }, orderBy: { id: 'asc' }, take: SAVE_ROWS, select: { id: true, sku: true, mpn: true, name: true, description: true, specs: true } }),
+        );
+        if (!items.length) return;
+        after = items.at(-1)!.id;
+        const found = items.map((i) => ({ i, ...searchable(pack, i) }));
+        const vectors = this.embeddings.embedBatch(found.map((f) => f.embedText));
+        const rows = found.map(({ i, specs, textHash }, n) => {
+          const { _src, ...read } = specs;
+          return { id: i.id, name: i.name, specs: mergeSpecs(i.specs, read), textHash, embedding: formatPgVector(vectors[n]!) };
+        });
+        // An item that was saved in the meantime under another name has been read with the new words already.
+        await this.tenancy.withTenant(tenantId, (tx) => tx.$executeRaw`
+          UPDATE public.catalog_items c SET specs = r.specs, text_hash = r."textHash", embedding = r.embedding::vector, updated_at = now()
+          FROM jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) AS r(id uuid, name text, specs jsonb, "textHash" text, embedding text)
+          WHERE c.id = r.id AND c.name = r.name`, { timeoutMs: 60_000 });
+        await letOthersRun();
+      }
+    });
   }
 
   /** One file after another: each takes a whole processor and a good deal of memory while it loads. */

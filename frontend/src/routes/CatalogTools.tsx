@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { apiFetch, ApiError } from '../api/client';
 import { ColumnChoice, FileButton, LeftOut, problemText, readFile, Sample, SampleFile } from '../components/ListImport';
 import { ConfirmDialog, Modal, Problem } from '../components/Modal';
+import { TradeChoice, useTrade } from '../components/Trade';
 import { SectionCard, useToast } from '../components/ui';
 import { usualSign } from '../lib/format';
 
@@ -23,11 +24,21 @@ const FIELDS = [
   ['erp_item_id', 'Item id in your ERP'],
 ].map(([key, label]) => ({ key: key!, label: label!, needed: key === 'sku' }));
 
-const SAMPLE_ITEMS = [
-  ['SKU', 'Name', 'Manufacturer part number', 'Unit', 'Pack unit', 'Pieces in a pack', 'List price', 'Cost', 'In stock'],
-  ['HCS-38-150-G8', 'Hex Cap Screw 3/8-16 x 1-1/2 Grade 8 Zinc', '', 'EA', 'BX', '100', '0.41', '0.26', '4200'],
-  ['FW-38-Z', 'Flat Washer 3/8 Zinc', '', 'EA', 'BX', '500', '0.04', '0.02', '12000'],
-];
+const SAMPLE_HEAD = ['SKU', 'Name', 'Manufacturer part number', 'Unit', 'Pack unit', 'Pieces in a pack', 'List price', 'Cost', 'In stock'];
+const SAMPLE_ITEMS: Record<string, string[][]> = {
+  fasteners: [
+    ['HCS-38-150-G8', 'Hex Cap Screw 3/8-16 x 1-1/2 Grade 8 Zinc', '', 'EA', 'BX', '100', '0.41', '0.26', '4200'],
+    ['FW-38-Z', 'Flat Washer 3/8 Zinc', '', 'EA', 'BX', '500', '0.04', '0.02', '12000'],
+  ],
+  pvf: [
+    ['EL90-34-GMI', '3/4" 90 Degree Elbow Galvanized Malleable Iron Class 150 Threaded', '', 'EA', 'BX', '50', '1.72', '1.03', '640'],
+    ['BV-1-THD', '1" Ball Valve Brass Full Port 600 WOG Threaded', '', 'EA', 'BX', '12', '14.50', '9.10', '85'],
+  ],
+  electrical: [
+    ['THHN-12-STR-BK', '12 AWG THHN Stranded Copper Black 600V', '', 'FT', 'RL', '500', '0.18', '0.12', '15000'],
+    ['BR-20-2P', 'Circuit Breaker 20 Amp 2 Pole 240V Plug-In', '', 'EA', '', '', '19.80', '12.40', '60'],
+  ],
+};
 
 interface Import {
   importId: string;
@@ -38,6 +49,7 @@ interface Import {
 
 /** Items from a file: choose it, check the columns, add them. */
 export function CatalogImport({ onSaved, onDone }: { onSaved: () => void; onDone: () => void }) {
+  const { trade } = useTrade();
   const { notify } = useToast();
   const [found, setFound] = useState<(Import & { chosen: Record<string, number | null> }) | null>(null);
   const [busy, setBusy] = useState(false);
@@ -87,9 +99,10 @@ export function CatalogImport({ onSaved, onDone }: { onSaved: () => void; onDone
   const missing = found ? FIELDS.some((f) => f.needed && found.chosen[f.key] === null) : false;
   return (
     <div className="space-y-4 text-sm">
+      {!saved && <TradeChoice disabled={busy} />}
       <div className="flex flex-wrap items-center gap-3">
         <FileButton label={found ? 'Choose another file' : 'Choose a CSV or Excel file'} busy={busy} onFile={(f) => void choose(f)} />
-        {!found && <SampleFile name="sample-items.csv" rows={SAMPLE_ITEMS} />}
+        {!found && <SampleFile name="sample-items.csv" rows={[SAMPLE_HEAD, ...(SAMPLE_ITEMS[trade ?? 'fasteners'] ?? [])]} />}
       </div>
       {error && (
         <p role="alert" className="font-medium text-red-700">
