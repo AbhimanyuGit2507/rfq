@@ -85,7 +85,7 @@ export class WeeklyService {
     if (!found) return;
     // A week with nothing in it is not worth an email.
     if (found.week.rfqCount + found.week.approvedOrSentCount + found.waiting + (found.exceptions?.open ?? 0) === 0) return;
-    for (const p of found.people) await this.mail.send(p.email, 'Your week in Counterdesk', this.body(p, found));
+    for (const p of found.people) await this.mail.send(p.email, 'Your week in Counterdesk', this.body(p, found), { isNotice: true });
   }
 
   private body(to: { id: string; name: string }, r: { currency: string; week: Results; before: Results; waiting: number; followups: number; exceptions: Exceptions | null }) {

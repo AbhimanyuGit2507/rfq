@@ -6,6 +6,7 @@ import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { Public } from '../auth/auth.guard.js';
 import { systemMail } from '../mail/system-mail.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
+import { UpdatesService } from '../updates/updates.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 
 /** Refused with a sentence the visitor can act on. */
@@ -21,6 +22,8 @@ const PilotRequestSchema = z.object({
     .refine((v) => z.email().safeParse(v).success, 'Check the email address: we answer there.'),
   erp: text(50, 'Choose your ERP.'),
   note: z.string().trim().max(2000).default(''),
+  /** The box about product updates, when it was ticked. */
+  updates: z.string().max(10).default(''),
   /** Hidden on the page. Only a program fills it in. */
   website: z.string().max(500).default(''),
 });
@@ -31,6 +34,7 @@ export class PilotRequestsController {
   constructor(
     private readonly mail: SystemMailService,
     private readonly platform: PlatformService,
+    private readonly updates: UpdatesService,
   ) {}
 
   /** Open only when somebody will see what is asked. */
@@ -61,7 +65,8 @@ export class PilotRequestsController {
         { replyTo: body.email },
       ));
     if (!sent && !(await this.platform.hasOperator())) throw new AppError('INTERNAL', 'Your request was not sent. Try again in a minute.', HttpStatus.SERVICE_UNAVAILABLE);
-    const { website: _hidden, ...asked } = body;
+    const { website: _hidden, updates, ...asked } = body;
     await this.platform.addPilotRequest(asked);
+    if (updates && this.updates.isOpen) await this.updates.ask(body.email, 'pilot');
   }
 }

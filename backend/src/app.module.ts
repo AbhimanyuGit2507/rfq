@@ -76,6 +76,12 @@ import { WorkspaceController } from './modules/workspace/workspace.controller.js
 import { MailController } from './modules/mail/mail.controller.js';
 import { MailService } from './modules/mail/mail.service.js';
 import { SystemMailService } from './modules/mail/system-mail.service.js';
+import { EmailBlocks } from './modules/mail/email-blocks.service.js';
+import { SesEventsController } from './modules/mail/ses-events.controller.js';
+import { OperatorUpdatesController } from './modules/operator/operator-updates.controller.js';
+import { UpdatesController } from './modules/updates/updates.controller.js';
+import { UpdatesSender } from './modules/updates/updates-sender.service.js';
+import { UpdatesService } from './modules/updates/updates.service.js';
 import { NotificationsController } from './modules/notifications/notifications.controller.js';
 import { BuyerLinksController } from './modules/quotations/buyer-links.controller.js';
 import { QuotationsController } from './modules/quotations/quotations.controller.js';
@@ -151,6 +157,8 @@ BullModule.queueClass = AnsweringQueue;
     MembershipsController,
     HealthController,
     PilotRequestsController,
+    UpdatesController,
+    SesEventsController,
     IntakeController,
     ChannelsController,
     CatalogController,
@@ -178,6 +186,7 @@ BullModule.queueClass = AnsweringQueue;
     PeopleController,
     AdminController,
     OperatorLoginController,
+    OperatorUpdatesController,
     OperatorController,
   ],
   providers: [
@@ -224,7 +233,10 @@ BullModule.queueClass = AnsweringQueue;
     PlanNoticesService,
     OperatorAuthService,
     OperatorService,
+    EmailBlocks,
     SystemMailService,
+    UpdatesService,
+    UpdatesSender,
     HealthService,
     StopWorkers,
     OperatorAlarms,

@@ -450,6 +450,11 @@ export class PlatformService implements OnModuleInit, OnApplicationShutdown {
   /** What nobody needs any more: pilot requests after a year, as the privacy page says, and old operator sign-ins. */
   async forgetOld(): Promise<void> {
     await this.prisma.$executeRaw`DELETE FROM platform.pilot_requests WHERE created_at < now() - interval '1 year'`;
+    await this.prisma.$executeRaw`
+      DELETE FROM platform.update_subscribers
+      WHERE (status = 'waiting' AND asked_at < now() - interval '30 days') OR (status = 'left' AND left_at < now() - interval '1 year')`;
+    // Complaints stay: that person must not hear from us again.
+    await this.prisma.$executeRaw`DELETE FROM platform.email_blocks WHERE reason = 'bounced' AND at < now() - interval '1 year'`;
     await this.prisma.$executeRaw`DELETE FROM platform.operator_sessions WHERE expires_at < now()`;
     await this.prisma.$executeRaw`DELETE FROM platform.unknown_mail WHERE last_at < now() - interval '30 days'`;
     await this.prisma.$executeRaw`SELECT platform.forget_old_sessions(now() - interval '30 days')`;

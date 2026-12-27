@@ -11,6 +11,7 @@ import { WeeklyService } from '../reports/weekly.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { SEND_UPDATES, UpdatesSender } from '../updates/updates-sender.service.js';
 import { ExportsService } from './exports.service.js';
 
 const ALERTS = 'alerts.email';
@@ -30,6 +31,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly plans: PlanService,
     private readonly planNotices: PlanNoticesService,
     private readonly tenancy: TenancyService,
+    private readonly updates: UpdatesSender,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -46,7 +48,10 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
   }
 
   async process(job: Job): Promise<void> {
+    if (job.name === SEND_UPDATES) return this.updates.run();
     if (job.name === ALERTS) {
+      // One that waited for the mail account, or was cut off by a restart.
+      await this.updates.run().catch((err) => reportError(err, { where: 'maintenance: product updates' }));
       for (const t of await this.platform.listActiveTenants()) await this.attempt('alert emails', t.id, () => this.alerts.runFor(t.id));
       return;
     }
