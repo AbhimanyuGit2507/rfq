@@ -167,7 +167,7 @@ export class RequeueService {
     if (!drafted) await this.replay(session, rfqId, 'understand.classify');
   }
 
-  async replay(session: Actor, rfqId: string, fromStage: ReplayStage): Promise<void> {
+  async replay(session: Actor, rfqId: string, fromStage: ReplayStage, asWhat?: 'NEW_RFQ'): Promise<void> {
     const startIdx = PIPELINE.findIndex((p) => p.stage === fromStage);
     const start = PIPELINE[startIdx]!;
     const toRun = PIPELINE.slice(startIdx);
@@ -176,7 +176,7 @@ export class RequeueService {
       const rfq = await tx.rfq.findUnique({ where: { id: rfqId } });
       if (!rfq) throw new AppError('NOT_FOUND', 'RFQ not found', HttpStatus.NOT_FOUND);
 
-      if (rfq.intent === 'PURCHASE_ORDER' && fromStage === 'price.draft') {
+      if ((asWhat ?? rfq.intent) === 'PURCHASE_ORDER' && fromStage === 'price.draft') {
         throw new AppError('VALIDATION_FAILED', 'A purchase order has no pricing stage', HttpStatus.BAD_REQUEST);
       }
 
@@ -227,7 +227,7 @@ export class RequeueService {
       const prevStage = PIPELINE[startIdx - 1]?.stage ?? 'intake.receive';
       await tx.rfq.update({
         where: { id: rfqId },
-        data: { status: 'received', stage: prevStage, failure_code: null },
+        data: { status: 'received', stage: prevStage, failure_code: null, ...(asWhat ? { intent: asWhat } : {}) },
       });
 
       await this.audit.log(tx, {
@@ -237,7 +237,7 @@ export class RequeueService {
         action: 'rfq.replay',
         entity: 'rfq',
         entityId: rfqId,
-        after: { fromStage: fromStage },
+        after: { fromStage, ...(asWhat ? { asWhat } : {}) },
       });
 
       // Queued last and inside the transaction: if this fails, the draft and lines above are kept.
@@ -254,6 +254,16 @@ export class RequeueService {
       );
     });
 
+  }
+
+  /** What was taken for a purchase order is a request for a quote. */
+  async quoteInstead(session: Actor, rfqId: string): Promise<void> {
+    const { rfq, read } = await this.tenancy.withTenant(session.tenantId, async (tx) => ({
+      rfq: await tx.rfq.findUnique({ where: { id: rfqId }, select: { intent: true } }),
+      read: await tx.stageRun.count({ where: { rfq_id: rfqId, stage: 'understand.parse', status: 'ok' } }),
+    }));
+    if (rfq?.intent !== 'PURCHASE_ORDER') throw new AppError('INVALID_TRANSITION', 'This was not taken for a purchase order', HttpStatus.CONFLICT);
+    await this.replay(session, rfqId, read ? 'understand.extract' : 'understand.parse', 'NEW_RFQ');
   }
 
   /**

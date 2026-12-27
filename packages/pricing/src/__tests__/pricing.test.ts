@@ -8,6 +8,7 @@ import {
   convertUnits,
   dec,
   evaluateRules,
+  getUomFactor,
   PriceRuleInput,
   resolvePrice,
   ThresholdConfig,
@@ -1091,3 +1092,31 @@ describe('what a bare number and an unread file mean', () => {
   });
 });
 
+
+describe('units a catalog names in words', () => {
+  const sold = (baseUom: string, ...more: Array<[string, string]>) => ({
+    ...boltItem,
+    baseUom,
+    conversions: [{ uom: baseUom, factor: '1', sellable: true }, ...more.map(([uom, factor]) => ({ uom, factor, sellable: true }))],
+  });
+
+  it.each([
+    ['EACH', 'ea'], ['PCS', 'EA'], ['PCS', 'each'], ['BOX', 'bx'], ['FOOT', 'ft'], ['FEET', 'LF'], ['ROLL', 'rl'], ['HUNDRED', 'C'], ['PER 100', 'c'], ['CPC', 'hundred'], ['MPC', 'M'],
+  ])('reads a catalog unit %s as the buyer’s %s', (own, asked) => {
+    const item = sold(own);
+    expect(convertUnits(item, '5', asked, { ea: 'EA', each: 'EA', lf: 'FT', box: 'BX' })).toMatchObject({ sellQty: '5', sellUom: own, exceptions: [] });
+    expect(getUomFactor(item, asked)?.toFixed()).toBe('1');
+  });
+
+  it('finds the second unit of an item by its meaning too', () => {
+    expect(convertUnits(sold('EACH', ['BOX', '50']), '2', 'bx')).toMatchObject({ sellUom: 'BOX', baseQty: '100.0000' });
+  });
+
+  it.each(['HUNDRED', 'PER 100', 'CPC', 'THOUSAND', 'PER 1000'])('asks what a bare number means for something priced per %s', (own) => {
+    expect(convertUnits(sold(own), '500', null).exceptions).toEqual([expect.objectContaining({ code: 'UOM_AMBIGUOUS', severity: 'critical' })]);
+  });
+
+  it('uses the unit of the item before the usual meaning of the word', () => {
+    expect(convertUnits(sold('EA', ['BOX', '25'], ['BX', '100']), '1', 'box', { box: 'BX' })).toMatchObject({ sellUom: 'BOX', baseQty: '25.0000' });
+  });
+});

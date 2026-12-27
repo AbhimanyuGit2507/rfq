@@ -33,11 +33,26 @@ function buildFactorMap(item: ItemPricingData): Map<string, UomConversion> {
   return map;
 }
 
+/** The item's own unit that a name means: the one written the same, else the one of the same kind, as EACH and EA. */
+function ownUnit(units: Iterable<string>, name: string): string | undefined {
+  const upper = name.trim().toUpperCase();
+  const all = [...units].map((u) => u.toUpperCase());
+  const code = unitCode(name);
+  return all.find((u) => u === upper) ?? (code ? all.find((u) => unitCode(u) === code) : undefined);
+}
+
+/** "hundred" or "thousand" when a price for this unit is for that many pieces. */
+export function perMany(uom: string): 'hundred' | 'thousand' | null {
+  const code = unitCode(uom);
+  return code === 'C' ? 'hundred' : code === 'M' ? 'thousand' : null;
+}
+
 /** What the buyer's word for a unit means for this item: the item's own unit of that name, else the usual one. */
 export function requestedUnit(item: ItemPricingData, raw: string, uomSynonyms: Record<string, string>): string {
   const word = raw.trim();
-  const own = buildFactorMap(item).has(word.toUpperCase()) ? word : undefined;
-  return (uomSynonyms[word.toLowerCase()] ?? own ?? unitCode(word) ?? word).toUpperCase();
+  const own = [...buildFactorMap(item).keys()];
+  const usual = uomSynonyms[word.toLowerCase()];
+  return (ownUnit(own, word) ?? (usual && ownUnit(own, usual)) ?? usual ?? unitCode(word) ?? word).toUpperCase();
 }
 
 export function convertUnits(
@@ -54,7 +69,8 @@ export function convertUnits(
 
   if (requestedUomRaw === null || requestedUomRaw.trim() === '') {
     // "500" of something sold by the hundred is 500 pieces to most people, and 50,000 to the price list.
-    if (AMBIGUOUS_UOMS.has(baseUpper)) {
+    const many = perMany(baseUpper);
+    if (many) {
       return {
         requestedQty: reqQty.toFixed(),
         requestedUom: null,
@@ -71,7 +87,7 @@ export function convertUnits(
             severity: 'critical',
             lineId: lineMeta.lineId,
             lineNo: lineMeta.lineNo,
-            message: `No unit given, and ${item.sku ?? 'this item'} is priced per ${baseUpper === 'C' ? 'hundred' : 'thousand'}. Is it ${reqQty.toFixed()} pieces, or ${reqQty.toFixed()} ${baseUpper}?`,
+            message: `No unit given, and ${item.sku ?? 'this item'} is priced per ${many}. Is it ${reqQty.toFixed()} pieces, or ${reqQty.toFixed()} ${baseUpper}?`,
             data: { requestedUom: null, assumedUom: baseUpper },
           },
         ],
@@ -106,7 +122,7 @@ export function convertUnits(
   const mappedUpper = requestedUnit(item, requestedUomRaw, uomSynonyms);
 
   // Ambiguous codes M and C resolve ONLY against the item's own unit set (§15.2)
-  if (AMBIGUOUS_UOMS.has(trimmedUpper) && !factorMap.has(trimmedUpper)) {
+  if (AMBIGUOUS_UOMS.has(trimmedUpper) && !factorMap.has(mappedUpper)) {
     exceptions.push({
       code: 'UOM_AMBIGUOUS',
       severity: 'critical',
@@ -265,9 +281,8 @@ export function convertUnits(
 }
 
 export function getUomFactor(item: ItemPricingData, uom: string): InstanceType<typeof Decimal> | null {
-  const upper = uom.toUpperCase();
-  if (upper === item.baseUom.toUpperCase()) return dec(1);
-  const match = item.conversions.find((c) => c.uom.toUpperCase() === upper);
-  return match ? dec(match.factor) : null;
+  const base = item.baseUom.toUpperCase();
+  const own = ownUnit([base, ...item.conversions.map((c) => c.uom)], uom);
+  if (!own) return null;
+  return own === base ? dec(1) : dec(item.conversions.find((c) => c.uom.toUpperCase() === own)!.factor);
 }
-

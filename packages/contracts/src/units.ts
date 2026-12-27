@@ -7,8 +7,8 @@ const CODES: Record<string, string> = {
   pk: 'PK', pkg: 'PK', pack: 'PK', package: 'PK',
   bg: 'BG', bag: 'BG',
   rl: 'RL', roll: 'RL',
-  c: 'C', hundred: 'C', 'per hundred': 'C', 'per 100': 'C',
-  m: 'M', thousand: 'M', 'per thousand': 'M', 'per 1000': 'M',
+  c: 'C', hundred: 'C', 'per hundred': 'C', 'per 100': 'C', cpc: 'C',
+  m: 'M', thousand: 'M', 'per thousand': 'M', 'per 1000': 'M', mpc: 'M',
   ft: 'FT', foot: 'FT', feet: 'FT', lf: 'FT', 'linear foot': 'FT',
   lb: 'LB', lbs: 'LB', pound: 'LB', pounds: 'LB',
   dz: 'DZ', doz: 'DZ', dozen: 'DZ', dozens: 'DZ',
@@ -22,4 +22,10 @@ export function unitCode(name: string): string | undefined {
   const plain = n.replace(/\s*\(us\)$/, '').replace(/\.$/, '');
   const one = plain.length > 3 ? plain.replace(/s$/, '') : plain;
   return CODES[n] ?? CODES[plain] ?? CODES[one];
+}
+
+/** Whether two names mean one unit: "EACH" and "pcs" do, "BX" and "CS" do not. */
+export function sameUnit(a: string, b: string): boolean {
+  const [x, y] = [a.trim().toUpperCase(), b.trim().toUpperCase()];
+  return x === y || (unitCode(x) !== undefined && unitCode(x) === unitCode(y));
 }

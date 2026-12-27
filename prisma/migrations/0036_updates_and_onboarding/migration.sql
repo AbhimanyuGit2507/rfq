@@ -93,3 +93,9 @@ BEGIN
   WHERE id = p_tenant_id;
 END;
 $$;
+
+-- A purchase order of which a file, or a part of one, could not be read.
+ALTER TABLE public.order_differences DROP CONSTRAINT order_differences_kind_check;
+ALTER TABLE public.order_differences ADD CONSTRAINT order_differences_kind_check
+  CHECK (kind IN ('QTY_CHANGED','NEW_LINE','MISSING_LINE','PRICE_BELOW_QUOTE','PRICE_ABOVE_QUOTE','SHIP_TO_CHANGED','QUOTE_EXPIRED','DUPLICATE_PO',
+    'NEWER_VERSION','QUOTE_NOT_THEIRS','ACCEPTED_ONLINE','FILE_NOT_READ'));

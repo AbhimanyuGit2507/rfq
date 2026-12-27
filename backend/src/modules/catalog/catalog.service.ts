@@ -2,6 +2,7 @@ import { parseCsvLines } from './csv.js';
 import { guessColumns } from './guess-columns.js';
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { unitCode } from '@cd/contracts';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
@@ -39,6 +40,8 @@ const SAVE_ROWS = 500;
 const IMPORT_MS = 180_000;
 /** Reading an item takes a tenth of a millisecond, so after this many everybody else's requests get a turn. */
 const READ_ROWS = 200;
+
+const unitOf = (name: string) => unitCode(name) ?? name.trim().toUpperCase();
 
 /** Comparing wording letter by letter is slow, so only this many of the likeliest items get it. */
 const NEAREST = 200;
@@ -213,13 +216,13 @@ export class CatalogService {
         continue;
       }
 
-      const baseUom = (getCol(row, 'base_uom') || 'EA').toUpperCase();
+      const baseUom = unitOf(getCol(row, 'base_uom') || 'EA');
       const conversions: Array<{ uom: string; factor: string; sellable: boolean; purchasable: boolean }> = [
         { uom: baseUom, factor: '1', sellable: true, purchasable: true },
       ];
-      const uom2 = getCol(row, 'uom_2').toUpperCase();
+      const uom2 = unitOf(getCol(row, 'uom_2'));
       const fac2 = getCol(row, 'factor_2');
-      if (uom2 && fac2 && /^\d+(\.\d+)?$/.test(fac2) && Number(fac2) > 0) {
+      if (uom2 && uom2 !== baseUom && fac2 && /^\d+(\.\d+)?$/.test(fac2) && Number(fac2) > 0) {
         conversions.push({ uom: uom2, factor: fac2, sellable: true, purchasable: true });
       }
 

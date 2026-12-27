@@ -128,6 +128,8 @@ export const ParsedDocumentSchema = z.object({
     z.object({
       ref: CellRefSchema,
       headerRowIndex: z.number().int().nullable(),
+      /** What a sheet says above its column headings. */
+      above: z.string().optional(),
       headers: z.array(z.string()),
       rows: z.array(z.array(z.string())),
       rowRefs: z.array(CellRefSchema),

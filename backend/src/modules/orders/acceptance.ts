@@ -23,7 +23,8 @@ async function reachedErp(tx: TenantTx, keys: string[]): Promise<Set<string>> {
   return new Set(logs.filter((l) => !stopped(l)).map((l) => l.idempotency_key));
 }
 
-async function ordersInErp(tx: TenantTx, tenantId: string, orders: InboundOrder[]): Promise<Set<string>> {
+/** Orders the ERP has, may have, or was given a file of. */
+export async function ordersInErp(tx: TenantTx, tenantId: string, orders: InboundOrder[]): Promise<Set<string>> {
   const keys = await reachedErp(tx, orders.map((o) => orderWriteKey(tenantId, o.id)));
   return new Set(orders.filter((o) => o.status === 'written' || keys.has(orderWriteKey(tenantId, o.id))).map((o) => o.id));
 }
@@ -67,7 +68,7 @@ export async function createAcceptanceOrder(
       quote_version: version,
       customer_id: quote.customer_id,
       buyer_po_number: buyer.poNumber,
-      header: { source: ACCEPTANCE, acceptedBy: buyer.buyerName, buyerReference: buyer.poNumber ?? header.buyerReference ?? null },
+      header: { source: ACCEPTANCE, acceptedBy: buyer.buyerName, buyerReference: buyer.poNumber, requestReference: header.buyerReference ?? null },
       status: 'pending_review',
     },
   });

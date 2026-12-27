@@ -471,3 +471,22 @@ def test_a_page_that_cannot_be_rendered_is_the_files_fault(monkeypatch):
         "/v1/render-pages", json={"url": "http://x", "pages": [1]}, headers={"X-Internal-Key": os.environ["INTERNAL_API_KEY"]}
     )
     assert r.status_code == 422
+
+
+def test_what_stands_above_the_table_of_a_sheet_is_kept():
+    text = "PURCHASE ORDER,,\nPO # 88123,,Date: 1/5/2027\n,,\nItem,Description,Qty\n1,8 x 6 MJ,5\n2,8 x 8 MJ,7\n"
+    table = parse_csv(ID, text.encode())["tables"][0]
+    assert table["above"] == "PURCHASE ORDER\nPO # 88123   Date: 1/5/2027"
+    assert len(table["rows"]) == 2
+
+
+def test_a_merged_heading_above_the_table_is_said_once():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["A1"] = "Ship to: 9 Mill St"
+    ws.merge_cells("A1:C1")
+    for row in (["Item", "Description", "Qty"], [1, "8 x 6 MJ", 5], [2, "8 x 8 MJ", 7]):
+        ws.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert parse_xlsx(ID, buf.getvalue())["tables"][0]["above"] == "Ship to: 9 Mill St"

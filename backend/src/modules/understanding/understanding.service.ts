@@ -78,6 +78,25 @@ function fillHeader(into: ExtractedHeader, from: ExtractedHeader): ExtractedHead
   };
 }
 
+/**
+ * What the attached files say about the whole order. Their letterhead names companies and people on both
+ * sides, so the sender stays who wrote the email. A purchase order's own number counts before one in the email.
+ */
+function withFileDetails(into: ExtractedHeader, files: ExtractedHeader[], isOrder: boolean): ExtractedHeader {
+  const said = <T>(get: (h: ExtractedHeader) => T | null, mail: T | null) => {
+    const inFile = files.map(get).find((v) => v !== null) ?? null;
+    return isOrder ? (inFile ?? mail) : (mail ?? inFile);
+  };
+  return {
+    ...into,
+    buyerReference: said((h) => h.buyerReference, into.buyerReference),
+    quoteReference: said((h) => h.quoteReference, into.quoteReference),
+    shipTo: { raw: said((h) => h.shipTo.raw, into.shipTo.raw) },
+    requestedDate: said((h) => h.requestedDate, into.requestedDate),
+    requestedDateRaw: said((h) => h.requestedDateRaw, into.requestedDateRaw),
+  };
+}
+
 const LOGO_BYTES = 20_000n;
 
 @Injectable()
@@ -666,6 +685,14 @@ export class UnderstandingService {
       }
     }
 
+    // What a file says before its items: the number of the order, the address, the date.
+    const readFileHeads = async (): Promise<ExtractedHeader[]> => {
+      const heads = state.parsedDocs.flatMap((d) => [d.tables[0]?.above ?? '', ...d.textBlocks.filter((b) => (b.ref.page ?? 1) === 1).map((b) => b.text)]);
+      const body = splitText(heads.filter((h) => /\d/.test(h)).join('\n\n'))[0];
+      if (!body) return [];
+      return [(await this.llm.run<ExtractHeaderOutput>('extract_header', { body, subject: state.rfq.message.subject }, llmOpts)).output];
+    };
+
     // 4. Email body: header details, and any items written there as well as on an attachment
     const cleanedBody = newText(state.rfq.message.subject, state.rfq.message.body_text);
     let extractedHeader: ExtractedHeader = {
@@ -696,6 +723,7 @@ export class UnderstandingService {
       }
     }
     for (const hdr of scanHeaders) extractedHeader = fillHeader(extractedHeader, hdr);
+    extractedHeader = withFileDetails(extractedHeader, [...scanHeaders, ...(await readFileHeads())], state.rfq.intent === 'PURCHASE_ORDER');
     // A colleague who pastes a request is not the buyer. The text may say who is.
     const from =
       state.rfq.message.channel === 'UPLOAD'

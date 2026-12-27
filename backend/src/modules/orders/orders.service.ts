@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { type ExtractedHeader, type FreightConfig, inCurrency, type ItemPricingData, type MatchResult, type UomConversion } from '@cd/contracts';
+import { type ExtractedHeader, type FreightConfig, inCurrency, type ItemPricingData, type MatchResult, sameUnit, type UomConversion } from '@cd/contracts';
 import { compareOrder, dec, OrderDiffItem, roundHalfUp } from '@cd/pricing';
 import { loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
@@ -20,7 +20,7 @@ import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { documentFromQuote } from '../erp/quote-document.js';
-import { acceptedSince, assertNotAlreadyWritten, isAcceptance, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
+import { acceptedSince, assertNotAlreadyWritten, isAcceptance, ordersInErp, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
 
 /**
  * How a difference was settled. Other values (such as `waive`) only acknowledge it: the order then
@@ -30,6 +30,9 @@ const ACCEPT_PO = 'accept_po';
 const KEEP_QUOTE = 'keep_quote';
 const REMOVE_LINE = 'remove_line';
 const CHOOSE_ITEM = 'choose_item';
+
+/** For a person to read, so an item the ERP does not have yet is no obstacle. */
+const ON_SCREEN: DocumentTarget = { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false };
 
 const LINKABLE = ['approved', 'sent'];
 /** Versions a buyer may have been given. One that was replaced since still is what they ordered from. */
@@ -100,7 +103,7 @@ export class OrdersService {
           quote_version: quote ? await this.quotedVersion(tx, quote.id) : null,
           buyer_po_number: hdr.buyerReference ?? null,
           customer_id: rfq.customer_id ?? quote?.customer_id ?? null,
-          header: hdr as object,
+          header: { ...hdr, ...(quote && !named ? { quoteGuessed: true } : {}) } as object,
           status: 'pending_review',
         },
       });
@@ -327,8 +330,8 @@ export class OrdersService {
       orderLines: lines.map((l) => {
         const match = matches.get(l.row.line_no);
         if (l.offCatalog) {
-          const sameUnit = !l.row.uom || l.row.uom.trim().toUpperCase() === l.offCatalog.uom.toUpperCase();
-          return { orderLineId: l.row.id, lineNo: l.row.line_no, catalogItemId: l.offCatalog.id, baseQty: sameUnit ? l.qty : null, unitPrice: l.poPrice, uom: l.row.uom ?? l.offCatalog.uom };
+          const same = !l.row.uom || sameUnit(l.row.uom, l.offCatalog.uom);
+          return { orderLineId: l.row.id, lineNo: l.row.line_no, catalogItemId: l.offCatalog.id, baseQty: same ? l.qty : null, unitPrice: l.poPrice, uom: l.row.uom ?? l.offCatalog.uom };
         }
         return {
           orderLineId: l.row.id,
@@ -347,6 +350,10 @@ export class OrdersService {
     // Without a quote there is nothing to differ from, but an uncertain item still needs a person
     const wanted = quote ? all : all.filter((d) => d.data?.needsChoice);
     wanted.push(...(await this.quoteDoubts(tx, order, hdr.quoteReference, rfq?.related_quote_id ?? null)));
+    const unread = isAcceptance(order.header) ? [] : ((order.header as { fileProblems?: string[] } | null)?.fileProblems ?? []);
+    if (unread.length) {
+      wanted.push({ kind: 'FILE_NOT_READ', severity: 'critical', message: `Not everything they sent could be read, so items may be missing here. ${unread.join(' ')}` });
+    }
     const twice = await this.samePurchaseOrder(tx, order);
     if (twice) {
       wanted.push({
@@ -361,7 +368,9 @@ export class OrdersService {
     const settled = stored.filter((d) => d.resolved_at);
     // One that is still true is kept as it is: somebody may have it open.
     const kept = stored.filter((s) => !s.resolved_at && wanted.some((d) => isUnchanged(s, d)));
-    await tx.orderDifference.deleteMany({ where: { order_id: order.id, resolved_at: null, id: { notIn: kept.map((s) => s.id) } } });
+    // An answer counts only for what it was given to: after another quote or item was chosen, it says nothing.
+    const stillTrue = settled.filter((s) => s.resolution === CHOOSE_ITEM || wanted.some((d) => sameDifference(s, d)));
+    await tx.orderDifference.deleteMany({ where: { order_id: order.id, id: { notIn: [...kept, ...stillTrue].map((s) => s.id) } } });
     for (const d of wanted) {
       if (settled.some((s) => sameDifference(s, d)) || kept.some((s) => isUnchanged(s, d))) continue;
       await tx.orderDifference.create({
@@ -467,6 +476,9 @@ export class OrdersService {
       if (resolution === REMOVE_LINE && diff.kind !== 'NEW_LINE') {
         throw invalid('Only a line that is not on the quote can be removed');
       }
+      if (resolution === ACCEPT_PO && diff.kind === 'QTY_CHANGED' && (diff.data as { orderQty?: string | null } | null)?.orderQty === null) {
+        throw invalid('Their quantity could not be read. Change the line to what they ordered, or keep the quoted quantity');
+      }
       if (resolution === KEEP_QUOTE && diff.kind === 'QTY_CHANGED') {
         const line = await tx.inboundOrderLine.findFirst({ where: { id: diff.order_line_id ?? undefined, order_id: orderId } });
         const same = await tx.inboundOrderLine.count({ where: { order_id: orderId, catalog_item_id: line?.catalog_item_id } });
@@ -524,9 +536,11 @@ export class OrdersService {
       if (version !== undefined && !(await tx.quoteVersion.count({ where: { quotation_id: quote.id, version, ...WAS_APPROVED } }))) {
         throw new AppError('VALIDATION_FAILED', `Version ${version} of this quote was never approved`, HttpStatus.BAD_REQUEST);
       }
+      const { quoteGuessed: _, ...header } = (order.header ?? {}) as Record<string, unknown>;
       const linked = await tx.inboundOrder.update({
         where: { id: order.id },
         data: {
+          header: header as object,
           quote_id: quote.id,
           quote_version: version ?? (await this.quotedVersion(tx, quote.id)),
           customer_id: order.customer_id ?? quote.customer_id,
@@ -545,6 +559,100 @@ export class OrdersService {
         after: { quotationId, version: linked.quote_version },
       });
       return linked;
+    });
+  }
+
+  /** Puts a line right that was read or matched wrongly. Answers about the line as it stood before no longer count. */
+  async changeLine(tenantId: string, orderId: string, lineId: string, change: { qty?: string; uom?: string; catalogItemId?: string }, userId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const order = await this.editableOrder(tx, orderId);
+      const invalid = (message: string) => new AppError('VALIDATION_FAILED', message, HttpStatus.BAD_REQUEST);
+      if (isAcceptance(order.header)) throw invalid('The buyer accepted the quote as it stands, so its lines cannot be changed here');
+      const line = await tx.inboundOrderLine.findFirst({ where: { id: lineId, order_id: order.id } });
+      if (!line) throw new AppError('NOT_FOUND', 'Line not found', HttpStatus.NOT_FOUND);
+      if (change.catalogItemId && !(await tx.catalogItem.findUnique({ where: { id: change.catalogItemId }, select: { is_active: true } }))?.is_active) {
+        throw invalid('That catalog item does not exist or is inactive');
+      }
+      await tx.inboundOrderLine.update({
+        where: { id: line.id },
+        data: {
+          ...(change.qty !== undefined ? { qty: change.qty } : {}),
+          ...(change.uom !== undefined ? { uom: change.uom } : {}),
+          ...(change.catalogItemId ? { catalog_item_id: change.catalogItemId, quote_line_id: null } : {}),
+        },
+      });
+      const read = (await this.loadOrder(tx, order)).lines.find((l) => l.row.id === line.id);
+      if ((change.qty !== undefined || change.uom !== undefined) && read?.conv?.problem) throw invalid(read.conv.problem);
+      await tx.orderDifference.deleteMany({ where: { order_id: order.id, order_line_id: line.id } });
+      await this.refreshDifferences(tx, order);
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'order.line_changed', entity: 'inbound_order', entityId: orderId, after: { line: line.line_no, ...change } });
+      return { ok: true };
+    });
+  }
+
+  /** The PO number and the address, when they were read wrongly or not at all. */
+  async changeDetails(tenantId: string, orderId: string, change: { buyerPoNumber?: string | null; shipTo?: string | null }, userId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const order = await this.editableOrder(tx, orderId);
+      const accepted = isAcceptance(order.header);
+      if (accepted && change.shipTo !== undefined) {
+        throw new AppError('VALIDATION_FAILED', 'The buyer accepted the quote as it stands, so its address cannot be changed here', HttpStatus.BAD_REQUEST);
+      }
+      const changed = await tx.inboundOrder.update({
+        where: { id: order.id },
+        data: {
+          ...(change.buyerPoNumber !== undefined ? { buyer_po_number: change.buyerPoNumber } : {}),
+          ...(change.shipTo !== undefined ? { header: { ...(order.header as object), shipTo: { raw: change.shipTo } } } : {}),
+          updated_at: new Date(),
+        },
+      });
+      if (!accepted) await this.refreshDifferences(tx, changed);
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'order.details_changed', entity: 'inbound_order', entityId: orderId, after: change });
+      return { ok: true };
+    });
+  }
+
+  /** Takes an answer back, so that it can be given again. */
+  async reconsider(tenantId: string, orderId: string, diffId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const diff = await tx.orderDifference.findFirst({ where: { id: diffId, order_id: orderId, resolved_at: { not: null } } });
+      if (!diff) throw new AppError('NOT_FOUND', 'Order difference not found', HttpStatus.NOT_FOUND);
+      if (diff.resolution === CHOOSE_ITEM) throw new AppError('VALIDATION_FAILED', 'Change the item on the line itself', HttpStatus.BAD_REQUEST);
+      const order = await this.editableOrder(tx, orderId);
+      await tx.orderDifference.update({ where: { id: diff.id }, data: { resolution: null, resolved_at: null, resolved_by: null } });
+      if (!isAcceptance(order.header)) await this.refreshDifferences(tx, order);
+      return { ok: true };
+    });
+  }
+
+  /** The order will not be carried out: withdrawn by the buyer, sent twice, or not an order at all. */
+  async cancelOrder(tenantId: string, orderId: string, userId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const order = await tx.inboundOrder.findUnique({ where: { id: orderId } });
+      if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
+      if (order.status === 'cancelled') return { ok: true };
+      if ((await ordersInErp(tx, tenantId, [order])).size > 0) {
+        throw new AppError('INVALID_TRANSITION', 'A sales order for this is in your ERP, or was saved as a file for it. Cancel it there.', HttpStatus.CONFLICT);
+      }
+      await tx.inboundOrder.update({ where: { id: order.id }, data: { status: 'cancelled', updated_at: new Date() } });
+      // Approving it is what made the quote won. Without another order it is open again.
+      if (order.quote_id && order.status === 'approved' && !isAcceptance(order.header)) {
+        const others = await tx.inboundOrder.count({ where: { quote_id: order.quote_id, id: { not: order.id }, status: { in: ['approved', 'written'] } } });
+        if (!others) await tx.quotation.updateMany({ where: { id: order.quote_id, outcome: 'won' }, data: { outcome: null } });
+      }
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'order.cancelled', entity: 'inbound_order', entityId: orderId });
+      return { ok: true };
+    });
+  }
+
+  async reopenOrder(tenantId: string, orderId: string, userId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const { count } = await tx.inboundOrder.updateMany({ where: { id: orderId, status: 'cancelled' }, data: { status: 'pending_review', updated_at: new Date() } });
+      if (!count) throw new AppError('INVALID_TRANSITION', 'Only a cancelled order can be taken back', HttpStatus.CONFLICT);
+      const order = await tx.inboundOrder.findUniqueOrThrow({ where: { id: orderId } });
+      if (!isAcceptance(order.header)) await this.refreshDifferences(tx, order);
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'order.reopened', entity: 'inbound_order', entityId: orderId });
+      return { ok: true };
     });
   }
 
@@ -575,6 +683,11 @@ export class OrdersService {
         throw new AppError('BLOCKING_EXCEPTIONS', 'Resolve critical order differences before approval', HttpStatus.BAD_REQUEST, {
           differences: unresolvedCrit.map((d) => ({ id: d.id, message: d.message })),
         });
+      }
+      // What cannot be written now could not be written after approval either.
+      const problems = ord.quote_id && ord.customer_id ? (await this.documentOf(tx, ord, ON_SCREEN)).problems : [];
+      if (problems.length > 0) {
+        throw new AppError('BLOCKING_EXCEPTIONS', `This cannot become a sales order yet. ${problems.map((p) => `${p.message}.`).join(' ')}`, HttpStatus.BAD_REQUEST);
       }
       const updated = await tx.inboundOrder.update({
         where: { id: orderId },
@@ -633,7 +746,7 @@ export class OrdersService {
       const customer = order.customer_id ? await tx.customer.findUnique({ where: { id: order.customer_id }, select: { id: true, name: true } }) : null;
       const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, select: { header: true, message: { select: { channel: true, sender_name: true, sender_address: true, sender_check: true } } } });
       const { quote, lines } = await this.loadOrder(tx, order);
-      const built = quote && customer ? await this.documentOf(tx, order, { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false }) : null;
+      const built = quote && customer ? await this.documentOf(tx, order, ON_SCREEN) : null;
       const amounts = new Map(
         built?.lineNos.map((no, i) => {
           const l = built.doc.lines[i]!;
@@ -651,6 +764,8 @@ export class OrdersService {
         customer,
         // An accepted quote hangs off the request it was made for, so its sender is the buyer too.
         sender: rfq ? buyerOf(rfq.message, rfq.header) : null,
+        /** The order names no quote. This one has the same items. */
+        quoteGuessed: (order.header as { quoteGuessed?: boolean } | null)?.quoteGuessed === true,
         senderDoubted: rfq?.message.sender_check === 'fail',
         lines: order.lines.map((l) => {
           const read = lines.find((x) => x.row.id === l.id);
@@ -693,7 +808,7 @@ export class OrdersService {
   /** An email telling the buyer what their order was taken as, from the same lines the sales order gets. */
   async confirmation(tenantId: string, orderId: string): Promise<{ to: string | null; subject: string; body: string }> {
     return this.tenancy.withTenant(tenantId, async (tx) => {
-      const { doc } = await this.buildSalesOrder(tx, tenantId, orderId, { mapping: { freightItemId: 'FREIGHT', miscItemId: 'OTHER' }, needsErpItems: false }, true);
+      const { doc } = await this.buildSalesOrder(tx, tenantId, orderId, ON_SCREEN, true);
       const order = await tx.inboundOrder.findUniqueOrThrow({ where: { id: orderId } });
       const rfq = await tx.rfq.findUnique({ where: { id: order.rfq_id }, include: { message: true } });
       const items = await tx.catalogItem.findMany({ where: { erp_item_id: { in: doc.lines.map((l) => l.erpItemId) } }, select: { erp_item_id: true, sku: true } });
@@ -793,8 +908,8 @@ export class OrdersService {
         head: {
           docType: 'SALES_ORDER',
           reference: buildOrderErpReference(order.id),
-          memo: `Accepted online | ${quoteNumber}`,
-          buyerPo: (order.header as { buyerReference?: string | null }).buyerReference ?? undefined,
+          memo: ['Accepted online', quoteNumber, (order.header as { requestReference?: string | null }).requestReference].filter(Boolean).join(' | '),
+          buyerPo: order.buyer_po_number ?? undefined,
         },
       });
     }
