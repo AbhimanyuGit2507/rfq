@@ -277,7 +277,8 @@ it('names items that usually go with the ones on the quote', async () => {
   await sent(5, [nut]);
   await sent(6, [hb, washer], 900);
   await sent(7, [hb, washer], 900);
-  expect(await together()).toEqual([expect.objectContaining({ id: nut!.id, sku: 'NC-1', withSku: 'HB-316', times: 3, of: 4 })]);
+  // Five went out with HB-316: these four, and the one a buyer accepted online further up.
+  expect(await together()).toEqual([expect.objectContaining({ id: nut!.id, sku: 'NC-1', withSku: 'HB-316', times: 3, of: 5 })]);
 });
 
 it('says which quote and customer a follow-up is about', async () => {

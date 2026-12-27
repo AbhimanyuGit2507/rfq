@@ -314,7 +314,7 @@ describe('limits', () => {
       return r;
     });
     const res = await s.api('get', `/v1/rfqs/${failed.id}`).expect(200);
-    expect(res.body.failureReason).toMatch(/limit for today/);
+    expect(res.body.failureReason).toMatch(/limit for reading/);
     await tenancy.withTenant(TENANT, (tx) => tx.llmCall.deleteMany({ where: { provider: 'x' } }));
     await s.api('post', `/v1/rfqs/${failed.id}/retry`).expect(201);
     await until('its quote', () => tenancy.withTenant(TENANT, (tx) => tx.quotation.findFirst({ where: { rfq_id: failed.id } })));

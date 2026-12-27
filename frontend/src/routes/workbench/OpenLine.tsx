@@ -88,18 +88,20 @@ export const OpenLine = React.memo(function OpenLine({
                     className="group flex w-full items-center gap-3 px-1 py-2 text-left hover:bg-blue-50"
                   >
                     <kbd className="w-5 shrink-0 text-center text-xs text-slate-500">{selected && canEdit ? i + 1 : ''}</kbd>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-semibold">{alt.sku ?? 'Item'}</span>
-                      <span className="block truncate text-xs text-slate-600">{alt.name}</span>
-                    </span>
-                    <span className="max-w-[45%] text-right text-xs">
-                      {differences(alt)
-                        .slice(0, 2)
-                        .map((d) => (
-                          <span key={d.text} className={`block ${d.conflict ? 'text-red-700' : 'font-medium text-slate-900'}`}>
-                            {d.text}
-                          </span>
-                        ))}
+                    <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
+                      <span className="block min-w-0 sm:flex-1">
+                        <span className="block text-sm font-semibold">{alt.sku ?? 'Item'}</span>
+                        <span className="block text-xs text-slate-600 sm:truncate">{alt.name}</span>
+                      </span>
+                      <span className="block text-xs sm:max-w-[45%] sm:text-right">
+                        {differences(alt)
+                          .slice(0, 2)
+                          .map((d) => (
+                            <span key={d.text} className={`block ${d.conflict ? 'text-red-700' : 'font-medium text-slate-900'}`}>
+                              {d.text}
+                            </span>
+                          ))}
+                      </span>
                     </span>
                     {canEdit && <span className="shrink-0 text-sm font-semibold text-blue-700 group-hover:underline">Use</span>}
                   </button>
