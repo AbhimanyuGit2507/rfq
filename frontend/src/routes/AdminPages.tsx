@@ -12,7 +12,7 @@ import { CompanyDetails } from './CompanyDetails';
 import { HexMark } from '../components/HexMark';
 import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
 import { formatDateTime, usualSign } from '../lib/format';
-import { activityName, meterName } from '../lib/words';
+import { activityName, meterName, PRODUCTS } from '../lib/words';
 
 const asPercent = (share: string) => String(Number((Number(share) * 100).toFixed(2)));
 
@@ -137,9 +137,11 @@ export function SettingsPage() {
               <div>
                 <label htmlFor="vertical" className="label">Products</label>
                 <select id="vertical" value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="field">
-                  <option value="fasteners">Fasteners, inch and metric</option>
-                  <option value="pvf">Pipe, valves and fittings</option>
-                  <option value="electrical">Electrical and wire</option>
+                  {PRODUCTS.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">

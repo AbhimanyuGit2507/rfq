@@ -315,7 +315,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         <DeletionNotice />
         <PlanNotice />
         {can('admin:users') && <SetupBar />}
-        <main tabIndex={0} className="flex-1 overflow-auto bg-slate-50 -outline-offset-2">
+        <main tabIndex={0} className="relative flex-1 overflow-auto bg-slate-50 -outline-offset-2">
           <Suspense fallback={null}>
             {children ?? <Outlet />}
           </Suspense>

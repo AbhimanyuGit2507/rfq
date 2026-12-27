@@ -100,3 +100,10 @@ export const specText = (key: string, value: unknown) => {
   // "grade 8" already says what it is.
   return text!.startsWith(`${name} `) ? text! : `${name} ${text}`;
 };
+
+/** What a company sells, which decides how sizes, grades and materials are read. */
+export const PRODUCTS = [
+  ['fasteners', 'Fasteners, inch and metric'],
+  ['pvf', 'Pipe, valves and fittings'],
+  ['electrical', 'Electrical and wire'],
+] as const;
