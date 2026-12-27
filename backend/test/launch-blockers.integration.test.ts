@@ -14,7 +14,7 @@ import { SidecarClient } from '../src/modules/understanding/sidecar.client.js';
 import { QuotationsService } from '../src/modules/quotations/quotations.service.js';
 import { WorkspaceController } from '../src/modules/workspace/workspace.controller.js';
 import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
-import { type Stack, TENANT, startStack } from './harness.js';
+import { enoughOfTheMinute, type Stack, TENANT, startStack } from './harness.js';
 
 let s: Stack;
 let tenancy: TenancyService;
@@ -287,6 +287,7 @@ describe('a part number and a change to it', () => {
 describe('limits', () => {
   it('stop guessing at the door, for the sender only', async () => {
     const server = s.app.getHttpServer();
+    await enoughOfTheMinute();
     const codes: number[] = [];
     for (let i = 0; i < 70; i++) {
       codes.push((await request(server).get(`/v1/buyer-links/${'x'.repeat(40)}${i}`)).status);
