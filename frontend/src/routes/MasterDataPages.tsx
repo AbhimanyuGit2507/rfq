@@ -74,6 +74,13 @@ export function CatalogPage() {
             icon={Package}
             title={q ? `Nothing matches “${q}”` : 'No items yet'}
             description={q ? 'Try a part number, a size such as 3/8-16, or fewer words.' : 'Add a file, or update items from your ERP in Settings.'}
+            action={
+              !q && can('admin:users') ? (
+                <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
+                  Import items
+                </button>
+              ) : undefined
+            }
           />
         ) : (
           <DataTable label="Items">
@@ -203,6 +210,13 @@ export function CustomersPage() {
             icon={Users}
             title={search ? `Nothing matches “${search}”` : 'No customers yet'}
             description={search ? undefined : 'Add them one at a time, from a spreadsheet, or from your ERP in Settings.'}
+            action={
+              !search && can('rules:manage') ? (
+                <button type="button" className="btn btn-primary" onClick={() => setOpen('file')}>
+                  Import customers
+                </button>
+              ) : undefined
+            }
           />
         ) : (
           <>

@@ -148,7 +148,7 @@ export function CustomerPage() {
             w={w}
             path="suspend"
             method="POST"
-            text="Nobody there can sign in, and their buyers’ mail is not read until you let them back in. Nothing is deleted. For a late payment you need not do this: the plan stops by itself."
+            text="Nobody there can sign in, and their buyers’ mail is kept and read when you let them back in. Nothing is deleted. For a late payment you need not do this: the plan stops by itself."
             button="Pause"
             said="Paused"
             onDone={done}
@@ -343,9 +343,20 @@ function WorkCard({ w }: { w: WorkspaceDetail }) {
           {w.kept.toLocaleString()} {w.kept === 1 ? 'email is' : 'emails are'} kept unread because the plan ended or the daily AI limit was reached. They are read when that is over.
         </p>
       )}
+      {w.strangers > 0 && (
+        <p className="mt-4">
+          {w.strangers.toLocaleString()} {w.strangers === 1 ? 'email' : 'emails'} from unknown senders in the last 30 days went over the hourly limit and {w.strangers === 1 ? 'was' : 'were'} not read. The customer
+          finds them under Requests, Failed.
+        </p>
+      )}
       <div className="mt-4 border-t border-slate-200 pt-4">
         {w.failedWork.length === 0 ? (
-          <p className="text-slate-600">No failed requests.</p>
+          <>
+            <p className="text-slate-600">No failed requests.</p>
+            <button type="button" className="btn mt-3" disabled={retry.isPending} onClick={() => retry.mutate()}>
+              Look for mail that got lost
+            </button>
+          </>
         ) : (
           <>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-3">

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ROLE_WORDS } from '@cd/contracts';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ROLE_WORDS, UPDATES_WORDING } from '@cd/contracts';
 import { apiFetch, ApiError, setCsrfToken } from '../api/client';
 import { goToProvider, ProviderMark, type ProviderName, useProviders } from '../components/ProviderButtons';
 import { SectionCard, useToast } from '../components/ui';
@@ -69,6 +70,42 @@ export function AlertEmails() {
         <span>
           Email me when something needs my attention
           <span className="block text-slate-600">Sent only for items you have not opened after ten minutes, at most once an hour.</span>
+        </span>
+      </label>
+    </SectionCard>
+  );
+}
+
+type MyUpdates = { open: boolean; state: 'off' | 'waiting' | 'on' };
+
+/** Product updates: only for whoever asks for them, and confirmed by email like on the website. */
+export function ProductUpdates() {
+  const qc = useQueryClient();
+  const { notify } = useToast();
+  const me = useAuth().session!.user;
+  const [busy, setBusy] = useState(false);
+  const { data } = useQuery({ queryKey: ['updates', 'mine'], queryFn: () => apiFetch<MyUpdates>('/v1/updates/mine') });
+  if (!data || (!data.open && data.state === 'off')) return null;
+  const set = async (on: boolean) => {
+    setBusy(true);
+    try {
+      const now = await apiFetch<MyUpdates>('/v1/updates/mine', { method: 'PUT', body: JSON.stringify({ on }) });
+      qc.setQueryData(['updates', 'mine'], now);
+      if (on && now.state === 'off') notify('error', `We cannot send updates to ${me.email}, because an email to it came back or was reported as spam`);
+      else notify('success', now.state === 'waiting' ? `Click the link we sent to ${me.email} to confirm` : 'You get no more product updates');
+    } catch (err) {
+      notify('error', reason(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SectionCard title="Product updates">
+      <label className="flex items-start gap-2.5">
+        <input type="checkbox" checked={data.state !== 'off'} disabled={busy} onChange={(e) => void set(e.target.checked)} className="mt-0.5 h-4 w-4" />
+        <span>
+          {UPDATES_WORDING}
+          {data.state === 'waiting' && <span className="block font-medium">Not confirmed yet. Click the link in the email we sent to {me.email}.</span>}
         </span>
       </label>
     </SectionCard>

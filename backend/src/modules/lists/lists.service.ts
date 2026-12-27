@@ -1,5 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import crypto from 'node:crypto';
+import { sameUnit } from '@cd/contracts';
 import { chunks } from '../../common/chunks.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -252,7 +253,7 @@ export class ListsService {
         ? `${r.item} is not in the catalog`
         : customerId === undefined
           ? `Customer ${r.customer} is not known. Add the customer list first`
-          : !units.includes(uom.toUpperCase())
+          : !units.some((u) => sameUnit(u, uom))
             ? `${r.item} is not sold by ${uom}. Known units: ${[...new Set(units)].join(', ')}`
             : null;
       if (wrong) {

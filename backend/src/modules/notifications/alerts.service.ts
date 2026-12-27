@@ -53,7 +53,7 @@ export class AlertsService {
         return mine.length ? [{ to: p.email, name: p.name, notices: mine.map((n) => describeNotice(n.kind, n.payload as NoticePayload)) }] : [];
       });
     });
-    for (const m of mails) await this.mail.send(m.to, ...this.message(m.name, m.notices));
+    for (const m of mails) await this.mail.send(m.to, ...this.message(m.name, m.notices), { isNotice: true });
   }
 
   private message(name: string, notices: Array<ReturnType<typeof describeNotice>>): [string, ReturnType<typeof systemMail>] {

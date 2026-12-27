@@ -6,7 +6,9 @@ import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { RedisService } from '../redis/redis.service.js';
+import { giveBackAcceptance } from '../orders/acceptance.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
+import { SET_ASIDE } from '../understanding/final-error.js';
 import { DEFAULT_JOB_OPTS, ON_ITS_WAY, PARSED_INTENTS, QUEUES } from '../understanding/pipeline.constants.js';
 
 export const REPLAY_STAGES = [
@@ -63,8 +65,6 @@ const WORKING = {
 /** Who asks for it. Null is Counterdesk itself. */
 type Actor = { tenantId: string; userId: string | null };
 
-/** A request that a person closed without a quote. */
-export const SET_ASIDE = 'set_aside';
 
 /** Colons are allowed in a custom job id only as exactly three parts. One email can hold several requests, so reading one again has an id of its own. */
 const jobIdOf = (s: { prefix: string }, tenantId: string, rfq: { id: string }): string =>
@@ -167,7 +167,7 @@ export class RequeueService {
     if (!drafted) await this.replay(session, rfqId, 'understand.classify');
   }
 
-  async replay(session: Actor, rfqId: string, fromStage: ReplayStage): Promise<void> {
+  async replay(session: Actor, rfqId: string, fromStage: ReplayStage, asWhat?: 'NEW_RFQ'): Promise<void> {
     const startIdx = PIPELINE.findIndex((p) => p.stage === fromStage);
     const start = PIPELINE[startIdx]!;
     const toRun = PIPELINE.slice(startIdx);
@@ -176,7 +176,7 @@ export class RequeueService {
       const rfq = await tx.rfq.findUnique({ where: { id: rfqId } });
       if (!rfq) throw new AppError('NOT_FOUND', 'RFQ not found', HttpStatus.NOT_FOUND);
 
-      if (rfq.intent === 'PURCHASE_ORDER' && fromStage === 'price.draft') {
+      if ((asWhat ?? rfq.intent) === 'PURCHASE_ORDER' && fromStage === 'price.draft') {
         throw new AppError('VALIDATION_FAILED', 'A purchase order has no pricing stage', HttpStatus.BAD_REQUEST);
       }
 
@@ -204,6 +204,7 @@ export class RequeueService {
         await tx.orderDifference.deleteMany({ where: { order_id: order.id } });
         await tx.inboundOrderLine.deleteMany({ where: { order_id: order.id } });
         await tx.inboundOrder.delete({ where: { id: order.id } });
+        await giveBackAcceptance(tx, order.id);
       }
       if (existingQuote) {
         const vers = await tx.quoteVersion.findMany({ where: { quotation_id: existingQuote.id } });
@@ -227,7 +228,7 @@ export class RequeueService {
       const prevStage = PIPELINE[startIdx - 1]?.stage ?? 'intake.receive';
       await tx.rfq.update({
         where: { id: rfqId },
-        data: { status: 'received', stage: prevStage, failure_code: null },
+        data: { status: 'received', stage: prevStage, failure_code: null, ...(asWhat ? { intent: asWhat } : {}) },
       });
 
       await this.audit.log(tx, {
@@ -237,7 +238,7 @@ export class RequeueService {
         action: 'rfq.replay',
         entity: 'rfq',
         entityId: rfqId,
-        after: { fromStage: fromStage },
+        after: { fromStage, ...(asWhat ? { asWhat } : {}) },
       });
 
       // Queued last and inside the transaction: if this fails, the draft and lines above are kept.
@@ -254,6 +255,16 @@ export class RequeueService {
       );
     });
 
+  }
+
+  /** What was taken for a purchase order is a request for a quote. */
+  async quoteInstead(session: Actor, rfqId: string): Promise<void> {
+    const { rfq, read } = await this.tenancy.withTenant(session.tenantId, async (tx) => ({
+      rfq: await tx.rfq.findUnique({ where: { id: rfqId }, select: { intent: true } }),
+      read: await tx.stageRun.count({ where: { rfq_id: rfqId, stage: 'understand.parse', status: 'ok' } }),
+    }));
+    if (rfq?.intent !== 'PURCHASE_ORDER') throw new AppError('INVALID_TRANSITION', 'This was not taken for a purchase order', HttpStatus.CONFLICT);
+    await this.replay(session, rfqId, read ? 'understand.extract' : 'understand.parse', 'NEW_RFQ');
   }
 
   /**

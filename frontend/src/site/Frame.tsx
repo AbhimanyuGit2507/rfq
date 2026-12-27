@@ -1,6 +1,7 @@
 import React from 'react';
 import { Logo } from '../components/HexMark';
 import { COMPANY } from './company';
+import { UpdatesForm } from './UpdatesForm';
 
 const LINKS = [
   ['/#how', 'How it works'],
@@ -59,6 +60,7 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
               </address>
             )}
           </div>
+          <UpdatesForm />
           <nav aria-label="Footer" className="-my-2 grid grid-cols-2 gap-x-12 text-sm">
             {[...LINKS, ['/#questions', 'Questions'], ['/#pilot', 'Request a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (
               <a key={href} href={href} className="py-2 hover:text-white hover:underline">

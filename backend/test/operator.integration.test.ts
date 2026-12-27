@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SystemMailService } from '../src/modules/mail/system-mail.service.js';
 import { saveOperator } from '../src/modules/operator/save-operator.js';
 import { PlanService } from '../src/modules/billing/plan.service.js';
+import { RecoveryService } from '../src/modules/admin/recovery.service.js';
 import { PlatformService } from '../src/modules/platform/platform.service.js';
 import { type FakeSmtp, fakeSmtp } from './fake-smtp.js';
 import { PASSWORD, type Stack, startStack, TENANT } from './harness.js';
@@ -106,6 +107,37 @@ describe('a customer, from the request to the end', () => {
   it('is refused for an address that signs in already, with the reason', async () => {
     const res = await as('post', '/workspaces', { name: 'Again', adminName: 'D', adminEmail: 'dana@harbor.test', buyerAddress: 'q@harbor.test', plan: 'pilot' }).expect(409);
     expect(res.body.error.message).toMatch(/already signs in/);
+  });
+
+  it('is refused while the same person or name is with a paused customer, and leaves nothing behind', async () => {
+    await as('post', `/workspaces/${id}/suspend`, { name: 'Harbor Marine' }).expect(200);
+    const count = async () => (await as('get', '/overview').expect(200)).body.workspaces.length;
+    const before = await count();
+    const res = await as('post', '/workspaces', { name: 'New Harbor', adminName: 'D', adminEmail: 'dana@harbor.test', buyerAddress: 'q@harbor.test', plan: 'pilot' }).expect(409);
+    expect(res.body.error.message).toMatch(/already signs in/);
+    expect(await count()).toBe(before);
+    // Two companies may have one name.
+    await as('post', '/workspaces', { name: 'Harbor Marine', adminName: 'Kim', adminEmail: 'kim@harbor2.test', buyerAddress: 'q@harbor2.test', plan: 'pilot' }).expect(201);
+    await as('post', `/workspaces/${id}/resume`).expect(200);
+  });
+
+  it('stays paused when the mail that was kept cannot be read, so that it can be tried again', async () => {
+    await as('post', `/workspaces/${id}/suspend`, { name: 'Harbor Marine' }).expect(200);
+    const broken = vi.spyOn(s.get(RecoveryService), 'recover').mockRejectedValueOnce(new Error('The storage is away'));
+    const res = await as('post', `/workspaces/${id}/resume`).expect(503);
+    expect(res.body.error.message).toMatch(/still paused/);
+    expect(await row(id)).toMatchObject({ suspended: true });
+    await as('post', `/workspaces/${id}/resume`).expect(200);
+    expect(broken).toHaveBeenCalledTimes(2);
+    expect(await row(id)).toMatchObject({ suspended: false });
+    broken.mockRestore();
+  });
+
+  it('is refused for a time zone that does not exist', async () => {
+    const body = { name: 'Zone', adminName: 'Z', adminEmail: 'z@zone.test', buyerAddress: 'q@zone.test', plan: 'pilot' };
+    const res = await as('post', '/workspaces', { ...body, timezone: 'Chicago' }).expect(400);
+    expect(res.body.error.message).toMatch(/America\/Chicago/);
+    await as('post', '/workspaces', { ...body, timezone: 'America/Chicago' }).expect(201);
   });
 
   it('moves to a paid plan', async () => {

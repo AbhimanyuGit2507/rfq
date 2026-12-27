@@ -5,6 +5,7 @@ import { getConfig } from '../../common/config.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { type AuthenticatedSession, AuthService } from '../auth/auth.service.js';
+import { EmailBlocks } from '../mail/email-blocks.service.js';
 import { systemMail } from '../mail/system-mail.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService } from '../platform/platform.service.js';
@@ -35,6 +36,7 @@ export class PeopleService {
     private readonly auth: AuthService,
     private readonly audit: AuditService,
     private readonly mail: SystemMailService,
+    private readonly blocks: EmailBlocks,
   ) {}
 
   async list(tenantId: string) {
@@ -42,6 +44,7 @@ export class PeopleService {
     return this.tenancy.withTenant(tenantId, async (tx) => {
       const load = await workLoad(tx);
       const users = await tx.user.findMany({ orderBy: { created_at: 'asc' } });
+      const bounced = await this.blocks.bouncedOf(users.map((u) => u.email));
       return users.map((u) => ({
         id: u.id,
         name: u.name,
@@ -49,6 +52,8 @@ export class PeopleService {
         role: u.role,
         status: u.status,
         last_active_at: u.last_active_at,
+        /** Our mail to them came back: most likely the address has a typing error. */
+        email_bounced: bounced.has(u.email),
         two_step: signIns.get(u.id)?.two_step ?? false,
         invite_expires_at: u.status === 'invited' ? signIns.get(u.id)?.link_expires_at ?? null : null,
         open_requests: load.requests.get(u.id) ?? 0,

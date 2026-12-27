@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from 'react-router-dom';
+import { isOptionalStep } from '@cd/contracts';
 import { Copy } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
-import { Loading, Meter, PageHeader, useToast } from '../components/ui';
-import { useSetup } from '../lib/setup';
+import { Loading, LoadFailed, Meter, PageHeader, useToast } from '../components/ui';
+import { PRODUCTS } from '../lib/words';
+import { rememberStep, useSetup } from '../lib/setup';
 
 /** What the person who looks after the company's email has to do, for the two systems most companies use. */
 function MailInstructions() {
@@ -67,61 +69,168 @@ function MailInstructions() {
   );
 }
 
+/** A made-up request, read and priced for real, for whoever has no file at hand yet. */
+function Example({ state, onGone }: { state: 'none' | 'open' | 'gone'; onGone: () => void }) {
+  const { notify } = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState<'open' | 'remove' | null>(null);
+  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: () => apiFetch<{ vertical_pack: string }>('/v1/settings') });
+  const [picked, setPicked] = useState<string | null>(null);
+  const products = picked ?? settings?.vertical_pack ?? 'fasteners';
+  const open = async () => {
+    setBusy('open');
+    try {
+      if (settings && products !== settings.vertical_pack) {
+        await apiFetch('/v1/settings', { method: 'PATCH', body: JSON.stringify({ verticalPack: products }) });
+        void qc.invalidateQueries({ queryKey: ['settings'] });
+      }
+      // The request gets its number once it has been read, which takes some seconds.
+      for (let i = 0; i < 20; i++) {
+        const { rfqId } = await apiFetch<{ rfqId: string | null }>('/v1/settings/example', { method: 'POST' });
+        if (rfqId) return navigate(`/rfq/${rfqId}`);
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+      notify('info', 'The example takes longer than usual. It will appear under Requests.');
+    } catch (err) {
+      notify('error', err instanceof ApiError ? err.message : 'The example could not be opened. Try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async () => {
+    setBusy('remove');
+    try {
+      await apiFetch('/v1/settings/example', { method: 'DELETE' });
+      notify('success', 'The example was removed');
+      onGone();
+    } catch (err) {
+      notify('error', err instanceof ApiError ? err.message : 'The example was not removed. Try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section className="sheet max-w-3xl px-5 py-4">
+      <h2 className="font-semibold">See an example first</h2>
+      <p className="mt-1 max-w-prose text-slate-700">
+        We read a made-up request and draft its quote from a few made-up items. One line needs your answer. The example goes away when you add your own items.
+      </p>
+      {state !== 'open' && (
+        <label className="mt-3 flex flex-wrap items-center gap-2">
+          You sell
+          <select value={products} disabled={busy !== null} onChange={(e) => setPicked(e.target.value)} className="field w-auto py-1.5">
+            {PRODUCTS.map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className="btn" disabled={busy !== null} onClick={() => void open()}>
+          {busy === 'open' ? 'Reading the request…' : 'Open the example'}
+        </button>
+        {state === 'open' && (
+          <button type="button" className="btn btn-quiet" disabled={busy !== null} onClick={() => void remove()}>
+            Remove the example
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** From an empty workspace to the first real quote, the quickest way to seeing it work first. */
 export function SetupPage() {
-  const { steps } = useSetup();
+  const { steps, next, settled, example, reminders, isError, refetch } = useSetup();
+  const qc = useQueryClient();
+  const { notify } = useToast();
   const [chosen, setChosen] = useState<string | null>(null);
-  const done = steps.filter((s) => s.done).length;
-  const next = steps.find((s) => !s.done);
   const open = chosen ?? next?.id;
+  const again = () => void qc.invalidateQueries({ queryKey: ['setup'] });
+
+  const change = async (body: { skip?: { id: string; skipped: boolean }; reminders?: boolean }) => {
+    try {
+      await apiFetch('/v1/settings/setup', { method: 'PATCH', body: JSON.stringify(body) });
+      if (body.skip) setChosen(null);
+    } catch (err) {
+      notify('error', err instanceof ApiError ? err.message : 'The change was not saved. Try again.');
+    }
+    again();
+  };
 
   return (
     <div className="min-h-full">
       <PageHeader title="Setup" subtitle="Work through these steps in order. Nothing goes to a buyer until you send a quote." />
-      <div className="page">
+      <div className="page space-y-5">
         {!steps.length ? (
-          <Loading what="steps" />
+          isError ? (
+            <LoadFailed what="the steps" onRetry={() => void refetch()} />
+          ) : (
+            <Loading what="steps" />
+          )
         ) : (
-          <section className="sheet max-w-3xl">
-            <div className="border-b border-slate-200 px-5 py-4">
-              <h2 className="mb-2 font-semibold">{next ? `${done} of ${steps.length} done` : 'Everything is ready'}</h2>
-              <Meter value={(100 * done) / steps.length} label="Setup progress" />
-            </div>
-            <ol className="divide-y divide-slate-200">
-              {steps.map((s) => (
-                <li key={s.id}>
-                  <h3>
-                    <button
-                      type="button"
-                      aria-expanded={open === s.id}
-                      onClick={() => setChosen(open === s.id ? '' : s.id)}
-                      className="flex w-full items-center gap-3 px-5 py-3.5 text-left -outline-offset-2 hover:bg-blue-50"
-                    >
-                      {s.done || s.id === next?.id ? (
-                        <HexMark state={s.done ? 'settled' : 'open'} className="h-5 w-5 shrink-0" label={s.done ? 'Done' : 'Next'} />
-                      ) : (
-                        // Later steps wait their turn, so they do not ask for attention yet.
-                        <span aria-hidden="true" className="grid w-5 shrink-0 place-items-center">
-                          <span className="h-2 w-2 rounded-full bg-slate-300" />
-                        </span>
+          <>
+            {!steps.find((s) => s.id === 'catalog')?.done && <Example state={example} onGone={again} />}
+            <section className="sheet max-w-3xl">
+              <div className="border-b border-slate-200 px-5 py-4">
+                <h2 className="mb-2 font-semibold">{next ? `${settled} of ${steps.length} done` : 'Everything is ready'}</h2>
+                <Meter value={(100 * settled) / steps.length} label="Setup progress" />
+              </div>
+              <ol className="divide-y divide-slate-200">
+                {steps.map((s) => {
+                  const over = s.done || s.skipped;
+                  return (
+                    <li key={s.id}>
+                      <h3>
+                        <button
+                          type="button"
+                          aria-expanded={open === s.id}
+                          onClick={() => setChosen(open === s.id ? '' : s.id)}
+                          className="flex w-full items-center gap-3 px-5 py-3.5 text-left -outline-offset-2 hover:bg-blue-50"
+                        >
+                          {s.done || s.id === next?.id ? (
+                            <HexMark state={s.done ? 'settled' : 'open'} className="h-5 w-5 shrink-0" label={s.done ? 'Done' : 'Next'} />
+                          ) : (
+                            // Later steps wait their turn, so they do not ask for attention yet.
+                            <span aria-hidden="true" className="grid w-5 shrink-0 place-items-center">
+                              <span className="h-2 w-2 rounded-full bg-slate-300" />
+                            </span>
+                          )}
+                          <span className={`flex-1 ${over ? 'text-slate-600' : 'font-semibold'}`}>{s.title}</span>
+                          <span className="shrink-0 text-right text-xs text-slate-600">{s.done ? 'Done' : s.skipped ? 'Skipped' : s.takes}</span>
+                        </button>
+                      </h3>
+                      {open === s.id && (
+                        <div className="pb-5 pl-13 pr-5">
+                          <p className="max-w-prose text-slate-700">{s.why}</p>
+                          {s.id === 'email' && <MailInstructions />}
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Link to={s.to} onClick={() => rememberStep(s.id)} className={`btn ${s.id === next?.id && s.id !== 'email' ? 'btn-primary' : ''}`}>
+                              {s.action}
+                            </Link>
+                            {!s.done && isOptionalStep(s.id) && (
+                              <button type="button" className="btn btn-quiet" onClick={() => void change({ skip: { id: s.id, skipped: !s.skipped } })}>
+                                {s.skipped ? 'Do this after all' : 'Skip this step'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       )}
-                      <span className={`flex-1 ${s.done ? 'text-slate-600' : 'font-semibold'}`}>{s.title}</span>
-                      <span className="shrink-0 text-xs text-slate-600">{s.done ? 'Done' : s.takes}</span>
-                    </button>
-                  </h3>
-                  {open === s.id && (
-                    <div className="pb-5 pl-13 pr-5">
-                      <p className="max-w-prose text-slate-700">{s.why}</p>
-                      {s.id === 'email' && <MailInstructions />}
-                      <Link to={s.to} className={`btn mt-3 ${s.id === next?.id && s.id !== 'email' ? 'btn-primary' : ''}`}>
-                        {s.action}
-                      </Link>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </section>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+            {next && (
+              <label className="flex max-w-3xl items-start gap-2 text-slate-700">
+                <input type="checkbox" className="mt-1" checked={reminders} onChange={(e) => void change({ reminders: e.target.checked })} />
+                Email the admins if a step is still open after a few days. Two emails at most.
+              </label>
+            )}
+          </>
         )}
       </div>
     </div>

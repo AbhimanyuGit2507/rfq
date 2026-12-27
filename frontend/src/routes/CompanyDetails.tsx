@@ -62,7 +62,7 @@ export function CompanyDetails() {
   };
 
   return (
-    <SectionCard title="Your company" subtitle="Shown to buyers on quotes, PDFs and the online acceptance page.">
+    <SectionCard id="company" title="Your company" subtitle="Shown to buyers on quotes, PDFs and the online acceptance page.">
       <form onSubmit={save} className="grid gap-3 text-sm md:grid-cols-2 [&>*]:min-w-0">
         {FIELDS.map(([key, label]) => (
           <label key={key}>

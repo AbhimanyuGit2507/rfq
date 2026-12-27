@@ -80,6 +80,16 @@ async function unfold(mail: ParsedMail, depth = 0): Promise<{ text: string; file
 const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 
 const LOST_AFTER_MS = 10 * 60_000;
+/** What failed for good is tried again by itself after this long, in case the reason has gone. */
+const FAILED_AGAIN_MS = 6 * 3_600_000;
+
+/** How far to look for lost work, and whether to try again what failed for good. */
+export interface RecoverOptions {
+  now?: number;
+  /** Everything since then, as after a pause. */
+  since?: Date;
+  failed?: boolean;
+}
 
 /** The same words again within this time are the same request sent twice. */
 const SAME_CONTENT_HOURS = 24;
@@ -118,7 +128,7 @@ export class IntakeService {
         'unknown-mail',
         'Mail came in for an address that belongs to nobody',
         [
-          `It was sent to ${address}. No customer has this address, or their workspace is switched off, so it was not read.`,
+          `It was sent to ${address}. No customer has this address, so it was not read.`,
           'It may be spam, or the address was mistyped in the rule that forwards a customer’s mail. The email is kept for 30 days.',
         ],
         'This email comes at most once a day. The super admin panel lists every such address.',
@@ -128,19 +138,21 @@ export class IntakeService {
 
     const rawKey = `raw/${route.tenant_id}/${yyyy}/${mm}/${id}.${route.mailbox_id}.eml`;
     await this.storage.putObject(rawKey, params.rawMime, 'message/rfc822');
-    await this.enqueueRaw(route.tenant_id, route.mailbox_id, rawKey, params.rawMime, params.requestId);
+    // A paused workspace gets its mail when it is let back in.
+    if (!route.paused) await this.enqueueRaw(route.tenant_id, route.mailbox_id, rawKey, params.rawMime, params.requestId);
 
     return { status: 'accepted', tenantId: route.tenant_id, rawKey };
   }
 
   /** The id comes from the email itself, so the same one delivered twice is one job. */
-  private async enqueueRaw(tenantId: string, mailboxId: string, rawKey: string, mime: Buffer, requestId: string): Promise<boolean> {
+  private async enqueueRaw(tenantId: string, mailboxId: string, rawKey: string, mime: Buffer, requestId: string, failedToo = false): Promise<boolean> {
     const jobId = `intake:${tenantId}:${sha256Hex(mime).slice(0, 24)}`;
     const job = await this.intakeQueue.getJob(jobId);
     if (job) {
       // It was read, but the database that knew it is an older copy now. Another file is the same email delivered twice.
       const forgotten = job.data.rawKey === rawKey && (await job.getState()) === 'completed';
-      if (!forgotten) return false;
+      const failed = (await job.getState()) === 'failed' && (failedToo || Date.now() - (job.finishedOn ?? 0) > FAILED_AGAIN_MS);
+      if (!forgotten && !failed) return false;
       await job.remove();
     }
     await this.intakeQueue.add(
@@ -153,12 +165,14 @@ export class IntakeService {
 
   /**
    * Mail that was accepted and has no job any more. An email that was not opened yet is only a file in the
-   * storage, and one that was has a row without a request. Looks back three days.
+   * storage, and one that was has a row without a request. Looks back three days unless told how far.
    */
-  async resumeLostMail(tenantId: string, now = Date.now()): Promise<number> {
-    const from = new Date(now - 3 * 86_400_000);
-    const to = new Date(now - LOST_AFTER_MS);
-    const months = new Set([from, to].map((d) => d.toISOString().slice(0, 7).replace('-', '/')));
+  async resumeLostMail(tenantId: string, opts: RecoverOptions = {}): Promise<number> {
+    const now = opts.now ?? Date.now();
+    const from = opts.since ?? new Date(now - 3 * 86_400_000);
+    const to = new Date(opts.since ? now : now - LOST_AFTER_MS);
+    const months = new Set<string>();
+    for (const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth())); d <= to; d.setUTCMonth(d.getUTCMonth() + 1)) months.add(d.toISOString().slice(0, 7).replace('-', '/'));
     let resumed = 0;
     for (const month of months) {
       const keys = await this.storage.listBetween(`raw/${tenantId}/${month}/`, from, to);
@@ -167,7 +181,7 @@ export class IntakeService {
       const opened = new Set(known.map((m) => m.raw_key));
       for (const key of keys.filter((k) => !opened.has(k))) {
         const mailboxId = key.match(/\.([0-9a-f-]{36})\.eml$/)?.[1];
-        if (mailboxId && (await this.enqueueRaw(tenantId, mailboxId, key, await this.storage.getObjectBuffer(key), crypto.randomUUID()))) resumed++;
+        if (mailboxId && (await this.enqueueRaw(tenantId, mailboxId, key, await this.storage.getObjectBuffer(key), crypto.randomUUID(), opts.failed))) resumed++;
       }
     }
     const unread = await this.tenancy.withTenant(tenantId, (tx) =>

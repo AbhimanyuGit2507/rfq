@@ -167,12 +167,15 @@ export function PageHeader({
 }
 
 export function SectionCard({
+  id,
   title,
   subtitle,
   action,
   children,
   className = '',
 }: {
+  /** So that a link can lead to this section. */
+  id?: string;
   title?: string;
   subtitle?: string;
   action?: React.ReactNode;
@@ -180,7 +183,7 @@ export function SectionCard({
   className?: string;
 }) {
   return (
-    <section className={`rounded-xl border border-slate-200 bg-white ${className}`}>
+    <section id={id} className={`scroll-mt-4 rounded-xl border border-slate-200 bg-white ${className}`}>
       {(title || action) && (
         <div className="flex items-center justify-between gap-4 px-5 pt-4">
           <div>

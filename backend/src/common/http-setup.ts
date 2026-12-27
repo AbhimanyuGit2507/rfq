@@ -85,6 +85,7 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
   app.use('/v1/operator/login', rateLimit(counter, 'operator', 20));
   app.use('/v1/buyer-links', rateLimit(counter, 'buyer', 60));
   app.use('/v1/pilot-requests', rateLimit(counter, 'pilot', 20));
+  app.use('/v1/updates', rateLimit(counter, 'updates', 60));
   app.use('/v1/webhooks', rateLimit(counter, 'webhooks', 600));
 
   // Checked before the body is read, because the body can be large and anyone can send one.
@@ -102,6 +103,8 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
     ['/v1/catalog/imports', '/v1/lists'],
     largeJsonBody(CATALOG_IMPORT_BODY_LIMIT, (req) => Boolean((req.cookies as Record<string, string>)?.cd_session)),
   );
+  // Amazon SNS sends JSON and calls it plain text.
+  app.use('/v1/webhooks/ses', withHttpErrors(express.text({ type: () => true, limit: '300kb' }) as unknown as RequestHandler));
   // A body read above is marked as read, so these leave it alone.
   app.use(jsonBody(DEFAULT_BODY_LIMIT));
   app.use(

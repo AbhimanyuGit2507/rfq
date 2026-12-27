@@ -21,6 +21,8 @@ interface Person {
   open_requests: number;
   exceptions: number;
   customers: number;
+  /** Our last email to them came back. */
+  email_bounced: boolean;
 }
 interface PasswordLink {
   url: string;
@@ -337,6 +339,10 @@ function EditPerson({ person, everyone, isMe, onDone }: { person: Person; everyo
   );
 }
 
+const Bounced = () => (
+  <span className="mt-1 inline-block rounded bg-amber-200 px-1.5 py-0.5 text-xs">Our email to this address came back. Check the address.</span>
+);
+
 function Waiting({ people }: { people: Person[] }) {
   const { busy, run } = useChange();
   const [link, setLink] = useState<{ name: string; link: PasswordLink } | null>(null);
@@ -358,6 +364,7 @@ function Waiting({ people }: { people: Person[] }) {
                 <div className="text-slate-600">
                   {ROLE_WORDS[p.role].name}. {over ? 'The invitation has expired.' : `The invitation is valid until ${formatDateTime(p.invite_expires_at!)}.`}
                 </div>
+                {p.email_bounced && <Bounced />}
               </div>
               <button type="button" className={`btn ${over ? 'btn-primary' : ''}`} disabled={busy} onClick={() => void again(p)}>
                 Resend invitation
@@ -484,6 +491,7 @@ export function TeamPage() {
                       <span className="font-semibold">{p.name}</span>
                       {p.id === session?.user.id && <span className="text-slate-600"> (you)</span>}
                       <span className="block break-all text-xs text-slate-600">{p.email}</span>
+                      {p.email_bounced && p.status === 'active' && <Bounced />}
                       <span className="mt-1 block text-sm sm:hidden">{p.status === 'disabled' ? <StatusBadge value="disabled" /> : ROLE_WORDS[p.role].name}</span>
                     </td>
                     <td className="hidden sm:table-cell">{p.status === 'disabled' ? <StatusBadge value="disabled" /> : ROLE_WORDS[p.role].name}</td>

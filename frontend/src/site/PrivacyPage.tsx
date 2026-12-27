@@ -32,7 +32,22 @@ export function PrivacyPage() {
       <Part title="The pilot form">
         <p>
           We get your name, company, email address, your ERP and what you write in the note. We use it to answer you and to prepare a pilot, and do
-          not pass it on. It is kept for a year at most. To have it deleted sooner, answer our email and say so.
+          not sell it or pass it on for others’ use. It is kept for a year at most. To have it deleted sooner, answer our email and say so.
+        </p>
+      </Part>
+      <Part title="Product updates">
+        <p>
+          If you ask for updates, we keep your email address, the words you agreed to and when. We write to you only after you click the link in a
+          first email. Every update has a link that stops them at once. We then keep your address only to remember that you do not want them, and an
+          address that is never confirmed is deleted after 30 days. We do not track whether you open an email or click in it. To have your address
+          deleted, answer any of our emails.
+        </p>
+      </Part>
+      <Part title="Who sends our emails">
+        <p>
+          Emails from this site and from Counterdesk go out through an email company that works for us, such as Amazon Web Services. It gets the address
+          and the text in order to deliver them. When an email cannot be delivered, or somebody marks it as spam, we are told, and keep a
+          scrambled form of the address so that we do not write there again.
         </p>
       </Part>
       <Part title="When you sign in">

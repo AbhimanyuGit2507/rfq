@@ -4,7 +4,8 @@ import { BLOCKING_CODES } from '@cd/pricing';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { RequeueService, SET_ASIDE } from '../admin/requeue.service.js';
+import { RequeueService } from '../admin/requeue.service.js';
+import { SET_ASIDE } from '../understanding/final-error.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
@@ -57,7 +58,9 @@ export class RfqsController {
           AND (${search === ''} OR m.subject ILIKE ${like} OR m.sender_address ILIKE ${like} OR q.quote_number ILIKE ${like})
           AND CASE ${tab}::text
             WHEN 'to_review' THEN coalesce(r.failure_code, '') IN ('plan.ended', 'limit.reached')
-              OR (r.status NOT IN ('failed', 'closed', 'needs_buyer') AND coalesce(q.status, 'draft') IN ('draft', 'in_review', 'approved'))
+              OR (r.status NOT IN ('failed', 'closed', 'needs_buyer') AND coalesce(q.status, 'draft') IN ('draft', 'in_review', 'approved')
+                -- Once it is an order it is checked under Orders.
+                AND NOT (r.intent = 'PURCHASE_ORDER' AND EXISTS (SELECT 1 FROM public.inbound_orders o WHERE o.tenant_id = r.tenant_id AND o.rfq_id = r.id)))
             WHEN 'awaiting_approval' THEN q.status = 'awaiting_approval'
             WHEN 'sent' THEN q.status = 'sent'
             WHEN 'needs_buyer' THEN r.status = 'needs_buyer'
@@ -101,6 +104,12 @@ export class RfqsController {
         : [];
       const quoteByRfq = new Map(quoteRows.map((q) => [q.rfq_id, q]));
 
+      const orders = await tx.inboundOrder.findMany({
+        where: { rfq_id: { in: rfqs.filter((r) => r.intent === 'PURCHASE_ORDER').map((r) => r.id) } },
+        select: { id: true, rfq_id: true },
+      });
+      const orderOf = new Map(orders.map((o) => [o.rfq_id, o.id]));
+
       const custIds = rfqs.map((r) => r.customer_id).filter((id): id is string => Boolean(id));
       const custRows = custIds.length
         ? await tx.customer.findMany({ where: { id: { in: custIds } }, select: { id: true, name: true } })
@@ -139,6 +148,8 @@ export class RfqsController {
             ownerName: r.owner_user_id ? ownerMap.get(r.owner_user_id) ?? null : null,
             lineCount: r.lines.length,
             quotationId: q?.id ?? null,
+            /** Set when this email became a purchase order. */
+            orderId: orderOf.get(r.id) ?? null,
             quoteNumber: q?.quote_number ?? null,
             quoteStatus: q?.status ?? null,
             /** Won when the buyer accepted it. */
@@ -184,7 +195,8 @@ export class RfqsController {
       const about = rfq.related_quote_id
         ? await tx.quotation.findUnique({ where: { id: rfq.related_quote_id }, select: { id: true, quote_number: true, rfq_id: true } })
         : null;
-      return { rfq, about, quotationId: q?.id ?? null, customerName: customer?.name ?? null };
+      const order = rfq.intent === 'PURCHASE_ORDER' ? await tx.inboundOrder.findFirst({ where: { rfq_id: id }, select: { id: true } }) : null;
+      return { rfq, about, orderId: order?.id ?? null, quotationId: q?.id ?? null, customerName: customer?.name ?? null };
     });
 
     let bodyHtml: string | null = null;
@@ -215,6 +227,7 @@ export class RfqsController {
       },
       quote: quoteBundle,
       customerName: res.customerName,
+      orderId: res.orderId,
       /** Whom to write to. Empty when a colleague pasted the request and it does not say. */
       buyer: buyerOf(res.rfq.message, res.rfq.header),
       /** The earlier quote this email answers. */
@@ -310,6 +323,14 @@ export class RfqsController {
   @RequirePermission('quote:edit')
   async retry(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
     await this.requeue.retry(session, id);
+    return { ok: true };
+  }
+
+  /** An email that was taken for a purchase order asks for a quote. */
+  @Post(':id/quote-instead')
+  @RequirePermission('quote:edit')
+  async quoteInstead(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    await this.requeue.quoteInstead(session, id);
     return { ok: true };
   }
 

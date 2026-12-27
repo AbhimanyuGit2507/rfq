@@ -109,6 +109,21 @@ const BaseEnvSchema = z.object({
   /** The mail account Counterdesk itself writes from: invitations and password links. Empty = links are shown to the admin. */
   SMTP_URL: z.string().optional().default(''),
   MAIL_FROM: z.string().optional().default(''),
+  /** Amazon SES instead of SMTP_URL. Used as soon as the region is set. Without keys, the role of the server it runs on counts. */
+  SES_REGION: z.string().trim().optional().default(''),
+  SES_ACCESS_KEY_ID: z.string().trim().optional().default(''),
+  SES_SECRET_ACCESS_KEY: z.string().trim().optional().default(''),
+  /** The configuration set whose events go to the topic below. */
+  SES_CONFIGURATION_SET: z.string().trim().optional().default(''),
+  /** The SNS topic that bounces and complaints come from. Messages of any other topic are refused. */
+  SES_SNS_TOPIC_ARN: z.string().trim().optional().default(''),
+  /** Who product updates come from. Empty = MAIL_FROM. */
+  UPDATES_FROM: z.string().trim().optional().default(''),
+  /** How fast product updates go out. Has to stay below the rate the mail account allows. */
+  MAIL_PER_SECOND: z.coerce.number().positive().max(500).default(10),
+  /** The company behind Counterdesk. US law wants its postal address in every product update, so none go out without it. */
+  COMPANY_NAME: z.string().trim().optional().default(''),
+  COMPANY_ADDRESS: z.string().trim().optional().default(''),
   /** Where the pilot form on the public site sends to. Empty = the site says that pilots are not open. */
   PILOT_REQUESTS_TO: z.string().optional().default(''),
   /** Shown to customers next to their plan. */
@@ -151,7 +166,12 @@ export const EnvSchema = BaseEnvSchema.superRefine((env, ctx) => {
 
   if (env.SMTP_URL && !env.MAIL_FROM) fail('MAIL_FROM', 'required when SMTP_URL is set, for example: Counterdesk <hello@your-domain>');
 
-  if (env.PILOT_REQUESTS_TO && !env.SMTP_URL) fail('PILOT_REQUESTS_TO', 'needs SMTP_URL, because pilot requests go out by email');
+  if (env.SES_REGION && !env.MAIL_FROM) fail('MAIL_FROM', 'required when SES_REGION is set, for example: Counterdesk <hello@your-domain>');
+  if (env.SES_REGION && !/^[a-z]{2}(-[a-z]+)+-\d$/.test(env.SES_REGION)) fail('SES_REGION', 'has to be an AWS region such as us-east-1');
+  if (Boolean(env.SES_ACCESS_KEY_ID) !== Boolean(env.SES_SECRET_ACCESS_KEY)) fail('SES_SECRET_ACCESS_KEY', 'SES_ACCESS_KEY_ID and SES_SECRET_ACCESS_KEY belong together: set both or neither');
+  if (env.SES_SNS_TOPIC_ARN && !/^arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:[\w-]+$/.test(env.SES_SNS_TOPIC_ARN)) fail('SES_SNS_TOPIC_ARN', 'has to look like arn:aws:sns:us-east-1:123456789012:counterdesk-mail');
+
+  if (env.PILOT_REQUESTS_TO && !env.SMTP_URL && !env.SES_REGION) fail('PILOT_REQUESTS_TO', 'needs SMTP_URL or SES_REGION, because pilot requests go out by email');
 
   if (env.LLM_PRIMARY_PROVIDER === 'mock') {
     if (env.NODE_ENV === 'production') {

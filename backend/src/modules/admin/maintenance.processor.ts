@@ -8,9 +8,11 @@ import { PlanNoticesService } from '../billing/plan-notices.service.js';
 import { PlanService } from '../billing/plan.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
+import { SetupReminders } from './setup-reminders.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { SEND_UPDATES, UpdatesSender } from '../updates/updates-sender.service.js';
 import { ExportsService } from './exports.service.js';
 
 const ALERTS = 'alerts.email';
@@ -26,10 +28,12 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly storage: StorageService,
     private readonly exportsSvc: ExportsService,
     private readonly weekly: WeeklyService,
+    private readonly setupReminders: SetupReminders,
     private readonly alerts: AlertsService,
     private readonly plans: PlanService,
     private readonly planNotices: PlanNoticesService,
     private readonly tenancy: TenancyService,
+    private readonly updates: UpdatesSender,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -46,7 +50,10 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
   }
 
   async process(job: Job): Promise<void> {
+    if (job.name === SEND_UPDATES) return this.updates.run();
     if (job.name === ALERTS) {
+      // One that waited for the mail account, or was cut off by a restart.
+      await this.updates.run().catch((err) => reportError(err, { where: 'maintenance: product updates' }));
       for (const t of await this.platform.listActiveTenants()) await this.attempt('alert emails', t.id, () => this.alerts.runFor(t.id));
       return;
     }
@@ -57,6 +64,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
       await this.attempt('plan notices', t.id, () => this.planNotices.runFor(t.id));
       await this.attempt('kept mail', t.id, () => this.plans.readKeptMail(t.id));
       await this.attempt('weekly results', t.id, () => this.weekly.runFor(t.id));
+      await this.attempt('setup reminder', t.id, () => this.setupReminders.runFor(t.id));
     }
   }
 

@@ -129,7 +129,7 @@ export class HealthService implements OnApplicationBootstrap, OnApplicationShutd
     } else await this.alarms.clear('backlog');
     if (failed >= MANY_FAILED) {
       await this.alarms.raise('failures', `${failed} requests failed within an hour`, [
-        'So many at once usually have one cause. System in the panel shows the reasons.',
+        'So many at once usually have one cause. The page of each customer in the panel lists what failed and at which step.',
         'Once it is solved, use “Read them again” on the customer’s page.',
       ], ONCE_A_DAY);
     }

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
@@ -151,6 +151,7 @@ export function WorkbenchPage() {
     if (await change(() => apiFetch(`/v1/rfqs/${id}/close`, { method: 'POST', body: JSON.stringify({ reason }) }), 'Request closed. It is under Requests, Closed.')) navigate('/inbox');
   };
 
+  const quoteInstead = () => void change(() => apiFetch(`/v1/rfqs/${id}/quote-instead`, { method: 'POST' }), 'The email is read as a request for a quote');
   const readAgain = () =>
     void change(() => apiFetch(`/v1/rfqs/${id}/retry`, { method: 'POST' }), 'Reading it again. The quote appears here when it is done.');
 
@@ -310,6 +311,7 @@ export function WorkbenchPage() {
   });
 
   if (!data) return <Unopened what="the request" error={loadError} onRetry={() => void refetch()} back={{ to: '/inbox', label: 'Back to requests' }} />;
+  if (data.orderId && !quote) return <Navigate to={`/orders/${data.orderId}`} replace />;
 
   const { rfq } = data;
   const answer = !quote && rfq.status === 'needs_attention' ? rfq.header?.changes : undefined;
@@ -449,7 +451,7 @@ export function WorkbenchPage() {
                 }}
               />
             ) : !quote || !version ? (
-              <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={canEdit ? readAgain : undefined} />
+              <NoQuoteYet rfq={rfq} reason={data.failureReason} busy={busy} onReadAgain={canEdit ? readAgain : undefined} onQuoteInstead={canEdit ? quoteInstead : undefined} />
             ) : (
               <>
                 <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-1 text-sm">
@@ -704,11 +706,13 @@ function NoQuoteYet({
   reason,
   busy,
   onReadAgain,
+  onQuoteInstead,
 }: {
   rfq: RfqDetail['rfq'];
   reason: string | null;
   busy: boolean;
   onReadAgain?: () => void;
+  onQuoteInstead?: () => void;
 }) {
   const again = (label: string) =>
     onReadAgain && (
@@ -737,7 +741,14 @@ function NoQuoteYet({
       <div>
         <h2 className="font-semibold">This request could not be read</h2>
         <p className="text-slate-600">{reason ?? 'Something went wrong while reading it.'} The original is still here.</p>
-        {again('Read it again')}
+        <div className="flex flex-wrap items-center gap-2">
+          {again('Read it again')}
+          {rfq.intent === 'PURCHASE_ORDER' && onQuoteInstead && (
+            <button type="button" className="btn mt-3" disabled={busy} onClick={onQuoteInstead}>
+              It is a request for a quote
+            </button>
+          )}
+        </div>
       </div>
     );
   }

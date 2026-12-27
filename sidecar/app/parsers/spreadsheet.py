@@ -136,6 +136,17 @@ def _within_width(row: list[Any], sheet_name: str, warnings: list[str]) -> list[
     return row[:MAX_COLS]
 
 
+def _said_above(rows: list[list[str]]) -> str:
+    """The number, address and dates of an order stand above its items. A merged cell is said once."""
+    lines = []
+    for row in rows:
+        cells = [" ".join(c.split()) for c in row]
+        said = [c for i, c in enumerate(cells) if c and (i == 0 or c != cells[i - 1])]
+        if said:
+            lines.append("   ".join(said))
+    return "\n".join(lines)
+
+
 def _extract_table_from_rows(
     attachment_id: str,
     sheet_name: str,
@@ -211,6 +222,7 @@ def _extract_table_from_rows(
     return {
         "ref": {"attachmentId": attachment_id, "sheet": sheet_name},
         "headerRowIndex": (header_row_index + 1) if header_row_index is not None else None,
+        "above": _said_above(norm_rows[:header_row_index]) if header_row_index else "",
         "headers": headers,
         "rows": data_rows,
         "rowRefs": row_refs,

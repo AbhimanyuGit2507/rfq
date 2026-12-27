@@ -23,7 +23,8 @@ async function reachedErp(tx: TenantTx, keys: string[]): Promise<Set<string>> {
   return new Set(logs.filter((l) => !stopped(l)).map((l) => l.idempotency_key));
 }
 
-async function ordersInErp(tx: TenantTx, tenantId: string, orders: InboundOrder[]): Promise<Set<string>> {
+/** Orders the ERP has, may have, or was given a file of. */
+export async function ordersInErp(tx: TenantTx, tenantId: string, orders: InboundOrder[]): Promise<Set<string>> {
   const keys = await reachedErp(tx, orders.map((o) => orderWriteKey(tenantId, o.id)));
   return new Set(orders.filter((o) => o.status === 'written' || keys.has(orderWriteKey(tenantId, o.id))).map((o) => o.id));
 }
@@ -67,7 +68,7 @@ export async function createAcceptanceOrder(
       quote_version: version,
       customer_id: quote.customer_id,
       buyer_po_number: buyer.poNumber,
-      header: { source: ACCEPTANCE, acceptedBy: buyer.buyerName, buyerReference: buyer.poNumber ?? header.buyerReference ?? null },
+      header: { source: ACCEPTANCE, acceptedBy: buyer.buyerName, buyerReference: buyer.poNumber, requestReference: header.buyerReference ?? null },
       status: 'pending_review',
     },
   });
@@ -113,15 +114,39 @@ export async function acceptedSince(tx: TenantTx, order: InboundOrder): Promise<
   };
 }
 
-/** Cancels acceptance orders that have gone stale, leaving any that may already be in the ERP. */
-export async function retireAcceptanceOrders(tx: TenantTx, tenantId: string, quotationId: string, keepOrderId?: string): Promise<void> {
+/**
+ * Cancels acceptance orders that have gone stale, leaving any that may already be in the ERP. One that a purchase order
+ * replaces remembers which, and an acceptance of a newer version than was ordered from is not replaced by it.
+ */
+export async function retireAcceptanceOrders(tx: TenantTx, tenantId: string, quotationId: string, by?: Pick<InboundOrder, 'id' | 'quote_version'>): Promise<void> {
   const open = await tx.inboundOrder.findMany({
     where: { quote_id: quotationId, status: { in: ['pending_review', 'approved'] } },
   });
-  const others = open.filter((o) => o.id !== keepOrderId && isAcceptance(o.header));
+  const others = open.filter((o) => o.id !== by?.id && isAcceptance(o.header) && (o.quote_version ?? 0) <= (by?.quote_version ?? Infinity));
   const written = await ordersInErp(tx, tenantId, others);
-  const ids = others.filter((o) => !written.has(o.id)).map((o) => o.id);
-  if (ids.length) await tx.inboundOrder.updateMany({ where: { id: { in: ids } }, data: { status: 'cancelled', updated_at: new Date() } });
+  for (const o of others.filter((x) => !written.has(x.id))) {
+    await tx.inboundOrder.update({
+      where: { id: o.id },
+      data: { status: 'cancelled', updated_at: new Date(), ...(by ? { header: { ...(o.header as object), retiredBy: by.id } } : {}) },
+    });
+  }
+}
+
+/** Opens the online acceptance again that this purchase order had replaced, because the order is gone and the sale is not. */
+export async function giveBackAcceptance(tx: TenantTx, orderId: string): Promise<void> {
+  const retired = await tx.inboundOrder.findMany({ where: { status: 'cancelled', header: { path: ['retiredBy'], equals: orderId } } });
+  for (const o of retired) {
+    const { retiredBy: _, ...header } = o.header as Record<string, unknown>;
+    const stands = await tx.quoteVersion.count({ where: { quotation_id: o.quote_id!, version: o.quote_version!, status: { not: 'superseded' } } });
+    const other = await tx.inboundOrder.findFirst({
+      where: { quote_id: o.quote_id, id: { notIn: [o.id, orderId] }, status: { not: 'cancelled' }, quote_version: { gte: o.quote_version ?? 0 } },
+      select: { id: true },
+    });
+    await tx.inboundOrder.update({
+      where: { id: o.id },
+      data: { header: { ...header, ...(stands && other ? { retiredBy: other.id } : {}) } as object, ...(stands && !other ? { status: 'pending_review' } : {}), updated_at: new Date() },
+    });
+  }
 }
 
 /** Stops the same sale reaching the ERP twice: once from "Accept", once from the purchase order. */

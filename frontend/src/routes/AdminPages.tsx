@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { useAuth } from '../lib/auth';
@@ -11,7 +12,7 @@ import { CompanyDetails } from './CompanyDetails';
 import { HexMark } from '../components/HexMark';
 import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
 import { formatDateTime, usualSign } from '../lib/format';
-import { activityName, meterName } from '../lib/words';
+import { activityName, meterName, PRODUCTS } from '../lib/words';
 
 const asPercent = (share: string) => String(Number((Number(share) * 100).toFixed(2)));
 
@@ -51,6 +52,14 @@ export function SettingsPage() {
       setValidityDays(String(settings.quote_validity_days));
     }
   }, [settings]);
+
+  // The sections above grow while they load, so a link to one of them is followed after that.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!settings || !hash) return;
+    const t = setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' }), 300);
+    return () => clearTimeout(t);
+  }, [Boolean(settings), hash]);
 
   useEffect(() => {
     const mf = thresholds?.items.find((t) => t.scope === 'tenant' && t.key === 'margin.floor') ??
@@ -128,9 +137,11 @@ export function SettingsPage() {
               <div>
                 <label htmlFor="vertical" className="label">Products</label>
                 <select id="vertical" value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="field">
-                  <option value="fasteners">Fasteners, inch and metric</option>
-                  <option value="pvf">Pipe, valves and fittings</option>
-                  <option value="electrical">Electrical and wire</option>
+                  {PRODUCTS.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -153,7 +164,7 @@ export function SettingsPage() {
             </form>
           </SectionCard>
 
-          <SectionCard title="Approval rules" subtitle="A quote needs a manager’s approval when one of these limits is passed.">
+          <SectionCard id="approval" title="Approval rules" subtitle="A quote needs a manager’s approval when one of these limits is passed.">
             <form onSubmit={saveThreshold} className="space-y-3">
               <div>
                 <label className="label" htmlFor="margin-floor">
@@ -183,7 +194,7 @@ export function SettingsPage() {
 
         {can('admin:connectors') && <ErpSettingsSection />}
 
-        {can('admin:mailboxes') && <SectionCard title="Email addresses" subtitle="Have your mail server send a copy of buyer emails to the address shown and they become requests. Setup has the steps for Microsoft 365 and Google. An ordinary forward does not work: it hides who the buyer is.">
+        {can('admin:mailboxes') && <SectionCard id="email" title="Email addresses" subtitle="Have your mail server send a copy of buyer emails to the address shown and they become requests. Setup has the steps for Microsoft 365 and Google. An ordinary forward does not work: it hides who the buyer is.">
           <form onSubmit={addMailbox} className="mb-3 flex gap-2">
             <input
               type="email"

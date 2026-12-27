@@ -61,6 +61,36 @@ export function FileButton({ label, busy, onFile }: { label: string; busy: boole
   );
 }
 
+/** What a file can look like, for whoever starts from nothing. */
+export function SampleFile({ name, rows }: { name: string; rows: string[][] }) {
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([rows.map((r) => r.map((c) => (/[",]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join(',')).join('\r\n')], { type: 'text/csv' }));
+    Object.assign(document.createElement('a'), { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <button type="button" className="link" onClick={save}>
+      Download a sample file
+    </button>
+  );
+}
+
+const SAMPLES = {
+  customers: [
+    ['Customer number', 'Name', 'Email domain', 'Price level', 'Terms', 'Sales rep'],
+    ['C-1001', 'Example Manufacturing', 'example.com', 'Standard', 'Net 30', 'rep@example.com'],
+  ],
+  prices: [
+    ['Customer number', 'Item number', 'Price', 'Unit', 'Minimum quantity'],
+    ['C-1001', 'HCS-38-150-G8', '0.38', 'EA', '100'],
+  ],
+  part_numbers: [
+    ['Customer number', 'Customer part number', 'Item number'],
+    ['C-1001', 'EX-4471', 'HCS-38-150-G8'],
+  ],
+  past_quotes: null,
+};
+
 /** Which column of the file holds each field. */
 export function ColumnChoice({
   fields,
@@ -187,7 +217,7 @@ export function ListImport<R = never>({
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
         <FileButton label={file ? 'Choose another file' : 'Choose a CSV or Excel file'} busy={busy} onFile={(f) => void choose(f)} />
-        {file && <span className="text-slate-600">{file.name}</span>}
+        {file ? <span className="text-slate-600">{file.name}</span> : SAMPLES[kind] && <SampleFile name={`sample-${kind.replace('_', '-')}.csv`} rows={SAMPLES[kind]} />}
       </div>
       {error && (
         <p role="alert" className="font-medium text-red-700">

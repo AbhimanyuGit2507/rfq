@@ -1,6 +1,7 @@
 import type { QuoteLine } from '@prisma/client';
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { sameUnit, unitCode } from '@cd/contracts';
 import { dec } from '@cd/pricing';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -288,18 +289,14 @@ export class SourcingService {
   ) {
     const want = line.uom.toUpperCase();
     const got = vendorUom.toUpperCase();
-    if (got === want) return dec(1);
-    const FIXED: Record<string, number> = { EA: 1, PC: 1, PCS: 1, EACH: 1, C: 100, M: 1000 };
+    if (sameUnit(got, want)) return dec(1);
+    const FIXED: Record<string, string> = { EA: '1', C: '100', M: '1000' };
     const item = line.catalog_item_id ? await tx.catalogItem.findUnique({ where: { id: line.catalog_item_id } }) : null;
-    const known = new Map<string, string>();
-    if (item) {
-      known.set(item.base_uom.toUpperCase(), '1');
-      for (const c of (Array.isArray(item.uom_conversions) ? item.uom_conversions : []) as Array<{ uom: string; factor: string }>) {
-        known.set(c.uom.toUpperCase(), String(c.factor));
-      }
-    }
-    const eachBased = !item || item.base_uom.toUpperCase() === 'EA';
-    const size = (u: string) => known.get(u) ?? (eachBased && FIXED[u] ? String(FIXED[u]) : undefined);
+    const known: Array<{ uom: string; factor: string }> = item
+      ? [{ uom: item.base_uom, factor: '1' }, ...((Array.isArray(item.uom_conversions) ? item.uom_conversions : []) as Array<{ uom: string; factor: string }>)]
+      : [];
+    const eachBased = !item || sameUnit(item.base_uom, 'EA');
+    const size = (u: string) => known.find((k) => sameUnit(k.uom, u))?.factor ?? (eachBased ? FIXED[unitCode(u) ?? u] : undefined);
     const wantSize = size(want);
     const gotSize = size(got);
     if (!wantSize || !gotSize) {

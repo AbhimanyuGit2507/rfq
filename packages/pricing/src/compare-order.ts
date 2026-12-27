@@ -1,3 +1,4 @@
+import { sameUnit } from '@cd/contracts';
 import { dec } from './decimal.js';
 
 export interface CompareQuoteLine {
@@ -43,7 +44,8 @@ export interface OrderDiffItem {
     | 'QUOTE_EXPIRED'
     | 'NEWER_VERSION'
     | 'QUOTE_NOT_THEIRS'
-    | 'ACCEPTED_ONLINE';
+    | 'ACCEPTED_ONLINE'
+    | 'FILE_NOT_READ';
   severity: 'info' | 'warning' | 'critical';
   orderLineId?: string;
   quoteLineId?: string;
@@ -64,8 +66,7 @@ function quotedPriceIn(ol: CompareOrderLine, ql: CompareQuoteLine): Dec | null {
   if (ql.unitFactor && ol.unitFactor) {
     return dec(ql.unitPrice).div(dec(ql.unitFactor)).mul(dec(ol.unitFactor)).toDecimalPlaces(6);
   }
-  const sameUnit = ol.uom?.trim().toUpperCase() === ql.uom.trim().toUpperCase();
-  return sameUnit ? dec(ql.unitPrice) : null;
+  return ol.uom && sameUnit(ol.uom, ql.uom) ? dec(ql.unitPrice) : null;
 }
 
 /**
@@ -146,26 +147,30 @@ export function compareOrder(params: {
     const qEntry = quoteByItem.get(itemId);
     const firstOrd = ord.lines[0]!;
     if (!qEntry) {
-      diffs.push({
-        kind: 'NEW_LINE',
-        severity: 'warning',
-        orderLineId: firstOrd.orderLineId,
-        message: `Line ${firstOrd.lineNo} was not on the quote`,
-        data: { catalogItemId: itemId },
-      });
+      // Each line has a price of its own to accept, so each is asked about.
+      for (const ol of ord.lines) {
+        diffs.push({
+          kind: 'NEW_LINE',
+          severity: 'warning',
+          orderLineId: ol.orderLineId,
+          message: `Line ${ol.lineNo} was not on the quote`,
+          data: { catalogItemId: itemId },
+        });
+      }
       continue;
     }
 
     if (ord.totalBaseQty === null) {
-      const unread = ord.lines.find((l) => l.baseQty === null)!;
-      diffs.push({
-        kind: 'QTY_CHANGED',
-        severity: 'critical',
-        orderLineId: unread.orderLineId,
-        quoteLineId: qEntry.firstLineId,
-        message: `${qEntry.sku ?? itemId}: the quantity or unit${unread.uom ? ` "${unread.uom}"` : ''} on line ${unread.lineNo} could not be read. The quote had ${qEntry.totalBaseQty.toFixed()}`,
-        data: { quotedQty: qEntry.totalBaseQty.toFixed(), orderQty: null },
-      });
+      for (const unread of ord.lines.filter((l) => l.baseQty === null)) {
+        diffs.push({
+          kind: 'QTY_CHANGED',
+          severity: 'critical',
+          orderLineId: unread.orderLineId,
+          quoteLineId: qEntry.firstLineId,
+          message: `${qEntry.sku ?? itemId}: the quantity or unit${unread.uom ? ` "${unread.uom}"` : ''} on line ${unread.lineNo} could not be read. The quote had ${qEntry.totalBaseQty.toFixed()}`,
+          data: { quotedQty: qEntry.totalBaseQty.toFixed(), orderQty: null },
+        });
+      }
     } else if (!ord.totalBaseQty.eq(qEntry.totalBaseQty)) {
       diffs.push({
         kind: 'QTY_CHANGED',

@@ -62,3 +62,7 @@ platform.link_sign_in
 platform.unlink_sign_in
 platform.list_linked_sign_ins
 platform.join_with_sign_in
+platform.update_subscribers
+platform.updates
+platform.update_sends
+platform.email_blocks

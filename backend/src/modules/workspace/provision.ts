@@ -20,6 +20,15 @@ export interface NewWorkspace {
   plan?: PlanId;
 }
 
+function isTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: name });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function newIntakeAddress(slug: string): string {
   return `${slug}-${crypto.randomBytes(3).toString('hex')}@${getConfig().INTAKE_DOMAIN}`;
 }
@@ -30,13 +39,15 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
   const tenancy = app.get(TenancyService);
   const auth = app.get(AuthService);
   const email = p.adminEmail.trim().toLowerCase();
-  if (await platform.lookupLogin(email)) {
+  if (p.timezone && !isTimeZone(p.timezone)) {
+    throw new AppError('VALIDATION_FAILED', `“${p.timezone}” is not a time zone. Write it like America/Chicago`, HttpStatus.BAD_REQUEST);
+  }
+  if (await platform.emailTaken(email)) {
     throw new AppError('INVALID_TRANSITION', `${email} already signs in to a workspace`, HttpStatus.CONFLICT);
   }
 
   const base = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'workspace';
-  const taken = new Set((await platform.listActiveTenants()).map((t) => t.slug));
-  const slug = taken.has(base) ? `${base}-${crypto.randomBytes(2).toString('hex')}` : base;
+  const slug = (await platform.slugTaken(base)) ? `${base}-${crypto.randomBytes(2).toString('hex')}` : base;
   const [tenantId, userId, mailboxId] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
   const intakeAddress = newIntakeAddress(slug);
 

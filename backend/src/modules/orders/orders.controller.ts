@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { page, pageLimit } from '../../common/page-limit.js';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -19,6 +19,17 @@ const ResolveDiffSchema = z.object({
 });
 
 const LinkQuoteSchema = z.object({ quotationId: z.string().uuid(), version: z.number().int().positive().optional() });
+
+const ChangeLineSchema = z
+  .object({
+    qty: z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Give the quantity as a number').refine((q) => Number(q) > 0, 'The quantity has to be more than zero').optional(),
+    uom: z.string().trim().min(1).max(40).optional(),
+    catalogItemId: z.string().uuid().optional(),
+  })
+  .refine((c) => Object.values(c).some((v) => v !== undefined), 'Nothing to change');
+const said = (max: number) => z.string().trim().max(max).transform((v) => v || null).nullable().optional();
+const ChangeDetailsSchema = z.object({ buyerPoNumber: said(100), shipTo: said(500) });
+const ReconsiderSchema = z.object({ diffId: z.string().uuid() });
 
 @Controller('v1/orders')
 export class OrdersController {
@@ -73,6 +84,41 @@ export class OrdersController {
       session.userId,
       session.permissions.includes('quote:approve_exceptions'),
     );
+  }
+
+  @Post(':id/reconsider')
+  @RequirePermission('quote:edit')
+  async reconsider(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string, @Body(new ZodValidationPipe(ReconsiderSchema)) body: z.infer<typeof ReconsiderSchema>) {
+    return this.orders.reconsider(session.tenantId, id, body.diffId);
+  }
+
+  @Patch(':id')
+  @RequirePermission('quote:edit')
+  async change(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string, @Body(new ZodValidationPipe(ChangeDetailsSchema)) body: z.infer<typeof ChangeDetailsSchema>) {
+    return this.orders.changeDetails(session.tenantId, id, body, session.userId);
+  }
+
+  @Patch(':id/lines/:lineId')
+  @RequirePermission('quote:edit')
+  async changeLine(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+    @Param('lineId', ParseUUIDPipe) lineId: string,
+    @Body(new ZodValidationPipe(ChangeLineSchema)) body: z.infer<typeof ChangeLineSchema>,
+  ) {
+    return this.orders.changeLine(session.tenantId, id, lineId, body, session.userId);
+  }
+
+  @Post(':id/cancel')
+  @RequirePermission('quote:edit')
+  async cancel(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    return this.orders.cancelOrder(session.tenantId, id, session.userId);
+  }
+
+  @Post(':id/reopen')
+  @RequirePermission('quote:edit')
+  async reopen(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    return this.orders.reopenOrder(session.tenantId, id, session.userId);
   }
 
   @Post(':id/link')

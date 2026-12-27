@@ -1,12 +1,14 @@
 import { getQueueToken } from '@nestjs/bullmq';
-import type { Queue } from 'bullmq';
+import { type Queue, UnrecoverableError } from 'bullmq';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { PlanService } from '../src/modules/billing/plan.service.js';
 import { HealthService } from '../src/modules/health/health.service.js';
 import { RecoveryService } from '../src/modules/admin/recovery.service.js';
 import { LlmService } from '../src/modules/llm/llm.service.js';
 import { OperatorAlarms } from '../src/modules/operator/alarms.service.js';
+import { OperatorService } from '../src/modules/operator/operator.service.js';
 import { RedisService } from '../src/modules/redis/redis.service.js';
+import { StorageService } from '../src/modules/storage/storage.service.js';
 import { TenancyService, type TenantTx } from '../src/modules/tenancy/tenancy.service.js';
 import { SidecarClient } from '../src/modules/understanding/sidecar.client.js';
 import { QUEUES } from '../src/modules/understanding/pipeline.constants.js';
@@ -53,11 +55,11 @@ it('reads mail whose jobs were lost, at whatever step that happened', async () =
   await loseJobs(QUEUES.MATCH, () => mail('Lost before matching', 13));
   // Nothing is touched while it may still be on its way.
   expect(await s.get(RecoveryService).recover(TENANT)).toBe(0);
-  expect(await s.get(RecoveryService).recover(TENANT, Date.now() + LATER)).toBe(3);
+  expect(await s.get(RecoveryService).recover(TENANT, { now: Date.now() + LATER })).toBe(3);
   await drafted('Lost on arrival');
   await drafted('Lost before reading');
   await drafted('Lost before matching');
-  expect(await s.get(RecoveryService).recover(TENANT, Date.now() + LATER)).toBe(0);
+  expect(await s.get(RecoveryService).recover(TENANT, { now: Date.now() + LATER })).toBe(0);
 });
 
 it('reads mail again that a restored database does not know', async () => {
@@ -69,7 +71,7 @@ it('reads mail again that a restored database does not know', async () => {
     await tx.messageFingerprint.deleteMany({ where: { message_id: id } });
     await tx.message.delete({ where: { id } });
   });
-  expect(await s.get(RecoveryService).recover(TENANT, Date.now() + LATER)).toBe(1);
+  expect(await s.get(RecoveryService).recover(TENANT, { now: Date.now() + LATER })).toBe(1);
   await until('the message', known);
 });
 
@@ -169,4 +171,37 @@ it('raises an alarm when a part stops, and takes it back', async () => {
   await old.remove();
   await queue(QUEUES.RULES).resume();
   vi.restoreAllMocks();
+});
+
+it('keeps the mail of a paused workspace and reads it when it is let back in', async () => {
+  const op = s.get(OperatorService);
+  const by = { id: null as never, name: 'Owner' } as never;
+  await op.suspend(by, TENANT, 'Acme Fasteners');
+  await mail('Sent during the pause', 21);
+  await new Promise((r) => setTimeout(r, 1_500));
+  expect(await rfqCalled('Sent during the pause')).toBeNull();
+  await op.resume(by, TENANT);
+  await drafted('Sent during the pause');
+});
+
+it('reads mail again whose first step failed for good', async () => {
+  const intake = queue(QUEUES.INTAKE);
+  const save = vi.spyOn(s.get(StorageService), 'getObjectBuffer').mockRejectedValue(new UnrecoverableError('storage is away'));
+  await mail('Failed on arrival', 22);
+  await until('the failure', async () => (await intake.getFailed()).length > 0);
+  save.mockRestore();
+  expect(await s.get(RecoveryService).recover(TENANT, { now: Date.now() + LATER })).toBe(0);
+  expect(await s.get(RecoveryService).recover(TENANT, { now: Date.now() + LATER, failed: true })).toBe(1);
+  await drafted('Failed on arrival');
+});
+
+it('does not read held flood mail because somebody runs failed work again', async () => {
+  const held = await inTenant((tx) => tx.rfq.findFirst({ where: { failure_code: 'sender.limit' } }));
+  expect(held).not.toBeNull();
+  const op = s.get(OperatorService);
+  const before = (await op.workspace(TENANT)) as any;
+  expect(before.strangers).toBeGreaterThan(0);
+  expect(before.failedWork.map((f: any) => f.id)).not.toContain(held!.id);
+  await op.retryFailed({ id: null as never, name: 'Owner' } as never, TENANT);
+  expect((await inTenant((tx) => tx.rfq.findUnique({ where: { id: held!.id } })))!.status).toBe('failed');
 });

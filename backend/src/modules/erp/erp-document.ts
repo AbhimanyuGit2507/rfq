@@ -1,5 +1,5 @@
-import { currencySign, type DocType, type DraftErpDocument, type ItemPricingData } from '@cd/contracts';
-import { convertUnits, dec, getUomFactor, requestedUnit, roundHalfUp } from '@cd/pricing';
+import { currencySign, type DocType, type DraftErpDocument, type ItemPricingData, sameUnit } from '@cd/contracts';
+import { convertUnits, dec, getUomFactor, perMany, requestedUnit, roundHalfUp } from '@cd/pricing';
 
 /** ERP items that carry what the catalog has no item for. Set per connection by an admin. */
 export interface ErpChargeMapping {
@@ -109,7 +109,7 @@ function offCatalogLine(
     });
   }
   // The general-purpose ERP item has no unit set, so the quoted unit goes in the description
-  const isEach = l.uom.toUpperCase() === 'EA';
+  const isEach = sameUnit(l.uom, 'EA');
   return {
     erpItemId: target.mapping.miscItemId ?? '',
     qty: l.qty,
@@ -156,8 +156,8 @@ export function convertOrderLine(
   uomSynonyms: Record<string, string>,
 ): ConvertedOrderLine {
   const raw = line.uom?.trim() || null;
-  if (!raw && ['C', 'M'].includes(item.baseUom.toUpperCase())) {
-    const per = item.baseUom.toUpperCase() === 'C' ? 'hundred' : 'thousand';
+  const per = perMany(item.baseUom);
+  if (!raw && per) {
     return { sellQty: '0', sellUom: item.baseUom, sellFactor: '1', baseQty: null, priceUom: item.baseUom, priceFactor: null, problem: `No unit was given, and ${item.sku ?? 'this item'} is priced per ${per}` };
   }
   const named = raw ? requestedUnit(item, raw, uomSynonyms) : item.baseUom.toUpperCase();
@@ -219,7 +219,7 @@ export function buildOrderDocument(params: {
       const q = l.offCatalog;
       if (!l.decision.useQuotedQty && (l.qty === null || dec(l.qty).lte(0))) {
         fail('QTY_NOT_CONVERTED', 'the quantity is missing');
-      } else if (!l.decision.useQuotedQty && l.uom && l.uom.trim().toUpperCase() !== q.uom.toUpperCase()) {
+      } else if (!l.decision.useQuotedQty && l.uom && !sameUnit(l.uom, q.uom)) {
         fail('QTY_NOT_CONVERTED', `they ordered by ${l.uom}, it was quoted by ${q.uom}. Keep the quoted quantity, or remove the line`);
       } else {
         const unitPrice = l.decision.usePoPrice && l.poPrice !== null ? l.poPrice : q.unitPrice;
