@@ -41,6 +41,7 @@ export function SecurityPage() {
       <Part title="Data export and deletion">
         <p>An admin can download everything as spreadsheets, together with the original files.</p>
         <p>An admin can also delete the whole workspace. Everyone in it sees a notice for seven days and any admin can stop it. After that it is removed. Backups hold it until they expire.</p>
+        <p>Until then your emails, requests and quotes stay. The raw answers of the AI provider are deleted after 90 days, and the list of calls to it, with their time and cost, after 13 months.</p>
       </Part>
       <Part title="What we do not have yet">
         <p>

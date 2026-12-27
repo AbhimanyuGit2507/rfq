@@ -8,7 +8,7 @@ import { type InboxItem, RequestRow } from '../components/RequestRow';
 import { HexMark } from '../components/HexMark';
 import { FirstSteps } from '../components/FirstSteps';
 import { UnreadMail, useUnreadMail } from '../components/UnreadMail';
-import { EmptyState, PageHeader } from '../components/ui';
+import { EmptyState, Loading, LoadFailed, PageHeader } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { useSetup } from '../lib/setup';
 import { formatDate, formatMoney, formatRelativeAge } from '../lib/format';
@@ -67,36 +67,39 @@ function News({ title, items }: { title: string; items: Notice[] }) {
 /** What needs this person now, most urgent first. Empty sections are left out. */
 export function TodayPage() {
   const { session, can } = useAuth();
-  const { data: notices } = useNotices();
-  const { data: requests, isLoading } = useQuery({
+  const noticesQuery = useNotices();
+  const requestsQuery = useQuery({
     queryKey: ['rfqs', 'to_review', 'today'],
     queryFn: () => apiFetch<{ items: InboxItem[] }>('/v1/rfqs?tab=to_review&limit=100'),
   });
-  const { data: approvals } = useQuery({
+  const approvalsQuery = useQuery({
     queryKey: ['rfqs', 'awaiting_approval', 'badge'],
     queryFn: () => apiFetch<{ items: InboxItem[] }>('/v1/rfqs?tab=awaiting_approval'),
     enabled: can('quote:approve_exceptions'),
   });
-  const { data: stale } = useQuery({
+  const staleQuery = useQuery({
     queryKey: ['today', 'stale'],
     queryFn: () =>
       apiFetch<{ items: Array<{ id: string; quoteNumber: string; customerName: string | null; total: string | null; validUntil: string }> }>(
         '/v1/today/stale-quotes',
       ),
   });
-  const { data: followups } = useQuery({
+  const followupsQuery = useQuery({
     queryKey: ['followups', 'drafted'],
     queryFn: () =>
       apiFetch<{ items: Array<{ id: string; quotation_id: string; draft_subject: string | null; due_at: string }> }>(
         '/v1/followups?status=drafted',
       ),
   });
-  const { data: orders } = useQuery({
+  const ordersQuery = useQuery({
     queryKey: ['orders', 'badge'],
-    queryFn: () => apiFetch<{ items: OrderRow[] }>(
-        '/v1/orders',
-      ),
+    queryFn: () => apiFetch<{ items: OrderRow[] }>('/v1/orders?status=pending_review'),
   });
+  const all = [requestsQuery, staleQuery, followupsQuery, ordersQuery, noticesQuery, ...(can('quote:approve_exceptions') ? [approvalsQuery] : [])];
+  // What did not load is not the same as nothing being there.
+  const failed = all.filter((q) => q.isError && !q.data);
+  const loading = all.some((q) => q.isLoading);
+  const [notices, requests, approvals, stale, followups, orders] = [noticesQuery.data, requestsQuery.data, approvalsQuery.data, staleQuery.data, followupsQuery.data, ordersQuery.data];
   const news = (notices?.items ?? []).filter((n) => !n.readAt);
   const replies = news.filter((n) => n.kind.startsWith('buyer.'));
   // What a colleague did that this person has to know about. An approval asked for is in the list below anyway.
@@ -107,7 +110,7 @@ export function TodayPage() {
   const waiting = approvals?.items ?? [];
   const due = followups?.items ?? [];
   const expiring = stale?.items ?? [];
-  const toCheck = (orders?.items ?? []).filter((o) => o.status === 'pending_review');
+  const toCheck = orders?.items ?? [];
   const unread = useUnreadMail().data?.items ?? [];
   const nothing = !unread.length && !replies.length && !fromTeam.length && !money.length && !todo.length && !waiting.length && !due.length && !expiring.length && !toCheck.length;
 
@@ -123,7 +126,9 @@ export function TodayPage() {
         <UnreadMail />
         <FirstSteps />
 
-        {!isLoading && nothing && !notStarted && (
+        {failed.length > 0 && <LoadFailed what={failed.length === all.length ? 'your work' : 'part of your work'} onRetry={() => failed.forEach((q) => void q.refetch())} />}
+        {loading && nothing && !failed.length && <Loading what="your work" />}
+        {!loading && !failed.length && nothing && !notStarted && (
           <EmptyState icon={CircleCheck} title="You’re all caught up" description="New requests and buyer replies appear here." />
         )}
 

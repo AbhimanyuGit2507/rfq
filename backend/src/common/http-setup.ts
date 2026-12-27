@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import { type AppConfig, getConfig } from './config.js';
 import { constantTimeEqual } from './crypto.js';
 import { type Counter, rateLimit } from './rate-limit.js';
+import { storable, storableValue } from './storable.js';
 import { webOrigins } from './web-origins.js';
 
 /** Options for creating the app. Body parsing is set up in configureHttp, per route. */
@@ -24,6 +25,9 @@ const keepRawBody = (req: unknown, _res: unknown, buf: Buffer) => {
   if (buf.length > 0) (req as RawRequest).rawBody = buf;
 };
 
+/** Every value is one text, as the routes expect. Of a name that is there twice, the last one counts. */
+const parseQuery = (query: string) => Object.fromEntries([...new URLSearchParams(query)].map(([k, v]) => [k, storable(v)]));
+
 /** Turns body-parser errors (413, 415, bad JSON) into the API's normal error responses. */
 function withHttpErrors(parser: RequestHandler): RequestHandler {
   return (req, res, next) =>
@@ -38,7 +42,7 @@ function withHttpErrors(parser: RequestHandler): RequestHandler {
 }
 
 function jsonBody(limit: string): RequestHandler {
-  return withHttpErrors(express.json({ limit, verify: keepRawBody }) as unknown as RequestHandler);
+  return withHttpErrors(express.json({ limit, verify: keepRawBody, reviver: storableValue }) as unknown as RequestHandler);
 }
 
 /** Reads a large body only for a caller that at least presents the credential the route checks. */
@@ -49,11 +53,12 @@ function largeJsonBody(limit: string, hasCredential: (req: Request) => boolean):
 
 export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 'CORS_ORIGINS' | 'TRUST_PROXY_HOPS'>, counter: Counter): void {
   app.set('trust proxy', cfg.TRUST_PROXY_HOPS);
+  app.set('query parser', parseQuery);
   app.use((req: RawRequest, res: Response, next: NextFunction) => {
     const rid = (req.headers['x-request-id'] as string | undefined) ?? crypto.randomUUID();
     req.requestId = rid;
     res.setHeader('X-Request-Id', rid);
-    next();
+    next(req.path.includes('%00') ? new HttpException('This address cannot be read', 400) : undefined);
   });
   app.use(helmet());
   app.use(cookieParser());

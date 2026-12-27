@@ -135,6 +135,23 @@ export class StorageService {
     return removed;
   }
 
+  /** Deletes what was stored under a prefix before a date. */
+  async deleteOlderThan(prefix: string, before: Date): Promise<number> {
+    let removed = 0;
+    let next: string | undefined;
+    do {
+      const page = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: next }));
+      const old = (page.Contents ?? []).filter((o) => o.LastModified && o.LastModified < before).map((o) => ({ Key: o.Key! }));
+      if (old.length > 0) {
+        const res = await this.s3.send(new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: old, Quiet: true } }));
+        if (res.Errors?.length) throw new Error(`Storage kept ${res.Errors.length} objects under ${prefix}: ${res.Errors[0]?.Code}`);
+        removed += old.length;
+      }
+      next = page.NextContinuationToken;
+    } while (next);
+    return removed;
+  }
+
   async getPresignedGetUrl(key: string, expiresInSec = 900): Promise<string> {
     return getSignedUrl(
       this.s3,

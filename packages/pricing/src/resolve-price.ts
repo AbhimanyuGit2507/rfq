@@ -72,7 +72,8 @@ function resolveCostInSellUom(
   live: LiveCommercialSnapshot | null,
 ): { unitCost: InstanceType<typeof Decimal> | null; costSource: string | null } {
   const liveItem = item.erpItemId && live ? live.items[item.erpItemId] : undefined;
-  if (liveItem?.unitCost !== undefined) {
+  // An ERP holds 0.00 for an item nobody entered a cost for. Taken as a cost it would read as 100% margin.
+  if (liveItem?.unitCost !== undefined && dec(liveItem.unitCost).gt(0)) {
     const priceUomFactor = liveItem.priceUom ? getUomFactor(item, liveItem.priceUom) : dec(1);
     if (priceUomFactor) {
       return {
@@ -81,7 +82,7 @@ function resolveCostInSellUom(
       };
     }
   }
-  if (item.standardCost !== null) {
+  if (item.standardCost !== null && dec(item.standardCost).gt(0)) {
     return {
       unitCost: dec(item.standardCost).mul(sellFactor),
       costSource: 'STANDARD_COST',
@@ -194,7 +195,7 @@ export function resolvePrice(
   const standardLive = livePriced?.priceKind === 'standard' ? livePrice : null;
   const savedList = item.listPrice !== null && dec(item.listPrice).gt(0) ? dec(item.listPrice).mul(sellFactor) : null;
   const listPriceSell = standardLive ?? savedList;
-  const stdCostSell = item.standardCost !== null ? dec(item.standardCost).mul(sellFactor) : null;
+  const stdCostSell = item.standardCost !== null && dec(item.standardCost).gt(0) ? dec(item.standardCost).mul(sellFactor) : null;
   const resolvedCost = resolveCostInSellUom(item, sellFactor, live);
 
   if (resolvedCost.unitCost === null) {

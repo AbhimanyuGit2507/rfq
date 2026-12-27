@@ -5,44 +5,43 @@ import { CalendarClock, Copy, Download, PackageCheck, RefreshCw } from 'lucide-r
 import { apiFetch, ApiError } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { HexMark } from '../components/HexMark';
+import { Modal, Problem } from '../components/Modal';
 import { type Over, QuotedChart } from '../components/QuotedChart';
-import { DataTable, EmptyState, Loading, PageHeader, SectionCard, StatusBadge, Tabs, useToast } from '../components/ui';
+import { DataTable, EmptyState, Listed, Loading, LoadFailed, PageHeader, SectionCard, StatusBadge, Tabs, useToast } from '../components/ui';
 import { formatDate, formatMinutes, formatMoney } from '../lib/format';
+import { useList } from '../lib/list';
 import { useMail } from '../lib/mail';
 import { PastQuotesCard, ReplayCard } from './ReplayCard';
 
-export function OrdersPage() {
-  const { data, isLoading } = useQuery({
-    queryKey: ['orders'],
-    queryFn: () =>
-      apiFetch<{
-        items: Array<{
-          id: string;
-          buyer_po_number: string | null;
-          header?: { source?: string; acceptedBy?: string | null };
-          status: string;
-          customer: { name: string } | null;
-          created_at: string;
-          differences: Array<{ id: string; resolved_at: string | null; severity: string }>;
-        }>;
-      }>('/v1/orders'),
-  });
+interface OrderListRow {
+  id: string;
+  buyer_po_number: string | null;
+  header?: { source?: string; acceptedBy?: string | null };
+  status: string;
+  customer: { name: string } | null;
+  created_at: string;
+  differences: Array<{ id: string; resolved_at: string | null; severity: string }>;
+}
 
-  const items = data?.items ?? [];
+export function OrdersPage() {
+  const list = useList<OrderListRow>(['orders'], '/v1/orders');
 
   return (
     <div className="min-h-full">
       <PageHeader title="Orders" subtitle="Purchase orders and online acceptances, checked against the quote they answer." />
       <div className="page">
-        {isLoading ? (
-          <Loading what="orders" />
-        ) : items.length === 0 ? (
+        <Listed
+          list={list}
+          what="orders"
+          empty={
           <EmptyState
             icon={PackageCheck}
             title="No orders yet"
             description="When a buyer emails a purchase order, it appears here with every difference from your quote."
           />
-        ) : (
+          }
+        >
+          {(items) => (
           <DataTable label="Orders">
             <thead>
               <tr>
@@ -84,7 +83,8 @@ export function OrdersPage() {
               })}
             </tbody>
           </DataTable>
-        )}
+          )}
+        </Listed>
       </div>
     </div>
   );
@@ -100,42 +100,40 @@ const STOPPED: Record<string, string> = {
 };
 
 const FOLLOWUP_TABS = [
-  { id: '', label: 'All' },
   { id: 'drafted', label: 'Ready to send' },
   { id: 'scheduled', label: 'Scheduled' },
   { id: 'sent', label: 'Sent' },
   { id: 'cancelled', label: 'Stopped' },
+  { id: '', label: 'All' },
 ] as const;
 type FollowupFilter = (typeof FOLLOWUP_TABS)[number]['id'];
 
 const DONE = { skip: 'Follow-up skipped', 'mark-sent': 'Marked as sent' };
 
+interface Followup {
+  id: string;
+  quotation_id: string;
+  step: number;
+  due_at: string;
+  status: string;
+  cancelled_reason: string | null;
+  draft_subject: string | null;
+  draft_body: string | null;
+  quoteNumber: string | null;
+  customerName: string | null;
+  total: string | null;
+}
+
 export function FollowupsPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const canSend = useAuth().can('quote:send');
-  const [filter, setFilter] = useState<FollowupFilter>('');
-  const { data, isLoading } = useQuery({
-    queryKey: ['followups', filter],
-    queryFn: () =>
-      apiFetch<{
-        items: Array<{
-          id: string;
-          quotation_id: string;
-          step: number;
-          due_at: string;
-          status: string;
-          cancelled_reason: string | null;
-          draft_subject: string | null;
-          draft_body: string | null;
-          quoteNumber: string | null;
-          customerName: string | null;
-          total: string | null;
-        }>;
-      }>(`/v1/followups${filter ? `?status=${filter}` : ''}`),
-  });
+  const { can } = useAuth();
+  const canSend = can('quote:send');
+  const canEdit = can('quote:edit');
+  const [filter, setFilter] = useState<FollowupFilter>('drafted');
+  const list = useList<Followup>(['followups', filter], `/v1/followups${filter ? `?status=${filter}` : ''}`);
+  const [editing, setEditing] = useState<Followup | null>(null);
 
-  const items = data?.items ?? [];
   const { data: mail } = useMail();
   const mailbox = mail?.account?.status === 'connected';
   const [sending, setSending] = useState<string | null>(null);
@@ -190,15 +188,18 @@ export function FollowupsPage() {
       <div className="page space-y-5">
         <Tabs label="Follow-ups" items={FOLLOWUP_TABS} value={filter} onChange={setFilter} />
 
-        {isLoading ? (
-          <Loading what="follow-ups" />
-        ) : items.length === 0 ? (
+        <Listed
+          list={list}
+          what="follow-ups"
+          empty={
           <EmptyState
             icon={CalendarClock}
-            title="No follow-ups here"
+            title={filter === 'drafted' ? 'Nothing to send' : 'No follow-ups here'}
             description="Mark a quote as sent and its follow-ups are scheduled for you."
           />
-        ) : (
+          }
+        >
+          {(items) => (
           <ul className="sheet divide-y divide-slate-200">
             {items.map((f) => {
               const open = f.status === 'drafted' || f.status === 'scheduled';
@@ -217,6 +218,11 @@ export function FollowupsPage() {
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       {!open || f.status === 'scheduled' ? <StatusBadge value={f.status} /> : null}
+                      {f.status === 'drafted' && canEdit && (
+                        <button type="button" onClick={() => setEditing(f)} className="btn btn-quiet">
+                          Edit
+                        </button>
+                      )}
                       {open && canSend && (
                         <button type="button" onClick={() => void act(f.id, 'skip')} className="btn btn-quiet">
                           Skip
@@ -256,15 +262,63 @@ export function FollowupsPage() {
               );
             })}
           </ul>
-        )}
+          )}
+        </Listed>
       </div>
+      {editing && <FollowupText followup={editing} onClose={() => setEditing(null)} />}
     </div>
+  );
+}
+
+/** The wording of one reminder, before it goes out. */
+function FollowupText({ followup, onClose }: { followup: Followup; onClose: () => void }) {
+  const qc = useQueryClient();
+  const { notify } = useToast();
+  const [subject, setSubject] = useState(followup.draft_subject ?? '');
+  const [body, setBody] = useState(followup.draft_body ?? '');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiFetch(`/v1/followups/${followup.id}`, { method: 'PATCH', body: JSON.stringify({ subject, body }) });
+      notify('success', 'Follow-up saved');
+      void qc.invalidateQueries({ queryKey: ['followups'] });
+      onClose();
+    } catch (err) {
+      setProblem(err instanceof ApiError ? err.message : 'The text was not saved. Check your connection and try again.');
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open onClose={onClose} title={`Follow-up on ${followup.quoteNumber ?? 'the quote'}`} maxWidthClass="max-w-2xl">
+      <Problem text={problem} />
+      <form onSubmit={(e) => void save(e)} className="space-y-4">
+        <label className="block">
+          <span className="label">Subject</span>
+          <input required maxLength={300} value={subject} onChange={(e) => setSubject(e.target.value)} className="field" />
+        </label>
+        <label className="block">
+          <span className="label">Message</span>
+          <textarea required rows={10} maxLength={10_000} value={body} onChange={(e) => setBody(e.target.value)} className="field" />
+        </label>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" disabled={busy} className="btn btn-primary">
+            Save
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
 export function ReportsPage() {
   const [days, setDays] = useState('30');
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: ['reports', 'executive', days],
     placeholderData: keepPreviousData,
     queryFn: () =>
@@ -311,6 +365,7 @@ export function ReportsPage() {
       />
 
       <div className="page space-y-5">
+        {!data && (isError ? <LoadFailed what="the results" onRetry={() => void refetch()} /> : <Loading what="the results" />)}
         {data && (
           <section aria-label="Results" className="sheet">
             <dl className="grid divide-slate-200 max-sm:divide-y sm:grid-cols-2 lg:grid-cols-4 lg:divide-x">
@@ -352,10 +407,10 @@ export function ReportsPage() {
             }
           >
             <p className="flex items-center gap-2">
-              <HexMark state={erp && !erpHealth?.ok ? 'manager' : 'settled'} />
-              <span className="font-semibold">{erp ? `${erp}, ${erpHealth?.ok ? 'working' : 'not reachable'}` : 'Files only'}</span>
+              <HexMark state={!erpHealth ? 'open' : erp && !erpHealth.ok ? 'manager' : 'settled'} />
+              <span className="font-semibold">{!erpHealth ? 'Not known at the moment' : erp ? `${erp}, ${erpHealth?.ok ? 'working' : 'not reachable'}` : 'Files only'}</span>
             </p>
-            <p className="mt-2 text-slate-600">{erpHealth?.message ?? 'Items and prices come from the files you add.'}</p>
+            <p className="mt-2 text-slate-600">{erpHealth ? (erpHealth.message ?? 'Items and prices come from the files you add.') : 'The state of the connection has not been read.'}</p>
           </SectionCard>
         </div>
       </div>

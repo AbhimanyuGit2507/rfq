@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { MailService } from '../src/modules/mail/mail.service.js';
 import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
 import { type Stack, TENANT, startStack } from './harness.js';
 
@@ -79,6 +80,16 @@ describe('sending from a rep’s own mailbox', () => {
     await stack.api('post', `/v1/quotes/${quoteId}/send-email`, email()).expect(409);
     google.fail = false;
     expect((await stack.api('get', `/v1/quotes/${quoteId}`).expect(200)).body.quotation.status).toBe('approved');
+  });
+
+  it('does not send prices that have run out', async () => {
+    // An approved quote cannot be changed, so the day changes here. The sign-in would run out too, hence without HTTP.
+    const account = await stack.get(TenancyService).withTenant(TENANT, (tx) => tx.mailAccount.findFirstOrThrow());
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 86_400_000);
+    const late = stack.get(MailService).sendQuote({ tenantId: TENANT, userId: account.user_id } as never, quoteId, email());
+    await expect(late).rejects.toThrow(/expired/);
+    clock.mockRestore();
+    expect(google.sent).toHaveLength(0);
   });
 
   it('sends once with the PDF and a working link, and marks the quote sent', async () => {

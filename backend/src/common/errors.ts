@@ -21,6 +21,17 @@ export class AppError extends HttpException {
   }
 }
 
+/** What the database refused because of what was sent, which is not a fault on our side. */
+function refusedByDatabase(exception: unknown): { status: HttpStatus; code: ApiErrorCode; message: string } | null {
+  const { code, message = '' } = (exception ?? {}) as { code?: string; message?: string };
+  if (code === 'P2002') return { status: HttpStatus.CONFLICT, code: 'VERSION_CONFLICT', message: 'This is already there. Reload the page to see it.' };
+  if (code === 'P2025' || code === 'P2003') return { status: HttpStatus.NOT_FOUND, code: 'NOT_FOUND', message: 'This is not there any more. Reload the page.' };
+  if (code === 'P2020' || /numeric field overflow|out of range for type/.test(message)) {
+    return { status: HttpStatus.BAD_REQUEST, code: 'VALIDATION_FAILED', message: 'One of the numbers is too large' };
+  }
+  return null;
+}
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
@@ -55,7 +66,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
                 ? 'VERSION_CONFLICT'
                 : status === 429
                   ? 'RATE_LIMITED'
-                  : 'VALIDATION_FAILED';
+                  : status >= 500
+                    ? 'INTERNAL'
+                    : 'VALIDATION_FAILED';
       const msg =
         typeof body === 'string'
           ? body
@@ -72,6 +85,20 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    // An id that is not one, as in a link that was cut off: there is nothing under it.
+    const text = exception instanceof Error ? exception.message : '';
+    if (/Error creating UUID|invalid input syntax for type uuid/.test(text)) {
+      res.status(HttpStatus.NOT_FOUND).json({ error: { code: 'NOT_FOUND', message: 'Not found', requestId } });
+      return;
+    }
+
+    const refused = refusedByDatabase(exception);
+    if (refused) {
+      logJson('warn', 'Refused by the database', { requestId, err: text });
+      res.status(refused.status).json({ error: { code: refused.code, message: refused.message, requestId } });
+      return;
+    }
+
     logJson('error', 'Unhandled exception', {
       requestId,
       err: exception instanceof Error ? exception.message : String(exception),
@@ -81,6 +108,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       requestId,
       tenantId: req?.session?.tenantId,
     });
+
+    // Redis is away for a moment. What was sent is asked for again under the same id, so nothing doubles.
+    if (text === 'Command timed out') {
+      res.status(HttpStatus.SERVICE_UNAVAILABLE).json({ error: { code: 'INTERNAL', message: 'This could not be finished. Try again in a minute.', requestId } });
+      return;
+    }
 
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       error: {

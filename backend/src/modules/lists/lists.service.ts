@@ -1,8 +1,9 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import crypto from 'node:crypto';
+import { chunks } from '../../common/chunks.js';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
-import { parseCsvLines } from '../catalog/catalog.service.js';
+import { decodeText, parseCsvLines } from '../catalog/csv.js';
 import { normId } from '../catalog/normalise.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
@@ -20,7 +21,6 @@ import {
   readList,
 } from './list-reading.js';
 
-const SAVE_ROWS = 2_000;
 const SAVE_MS = 120_000;
 const SHOWN_PROBLEMS = 200;
 /** After prices made by hand, which someone chose on purpose. */
@@ -35,8 +35,6 @@ interface Item {
   base_uom: string;
   uom_conversions: unknown;
 }
-
-const chunks = <T>(all: T[]): T[][] => Array.from({ length: Math.ceil(all.length / SAVE_ROWS) }, (_, i) => all.slice(i * SAVE_ROWS, (i + 1) * SAVE_ROWS));
 
 /** Reads lists a distributor keeps in a spreadsheet: customers, their prices, their part numbers, and quotes sent before. */
 @Injectable()
@@ -127,7 +125,7 @@ export class ListsService {
 
   private async rowsOf(tenantId: string, name: string, data: Buffer): Promise<string[][]> {
     const type = /\.([a-z]+)$/i.exec(name)?.[1]?.toLowerCase();
-    if (type === 'csv' || type === 'txt') return parseCsvLines(data.toString('utf8').replace(/^\uFEFF/, ''));
+    if (type === 'csv' || type === 'txt') return parseCsvLines(decodeText(data));
     if (type !== 'xlsx' && type !== 'xls') {
       throw new AppError('VALIDATION_FAILED', 'Choose a CSV or an Excel file', HttpStatus.BAD_REQUEST);
     }

@@ -71,6 +71,8 @@ export const ErpWriteResultSchema = z.object({
   /** `csv_export` means nothing was written to an accounting system; `exportCsv` holds the file to import. */
   mode: z.enum(['erp', 'csv_export']).optional(),
   exportCsv: z.string().optional(),
+  /** Where the saved document is not what was sent. */
+  differences: z.array(z.string()).optional(),
 });
 export type ErpWriteResult = z.infer<typeof ErpWriteResultSchema>;
 

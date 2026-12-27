@@ -1,15 +1,20 @@
 # Production on one server. PostgreSQL 16 with pgvector, Redis and S3 storage are yours to provide.
 #   cp infra/production.env.example infra/production.env   (fill it in, keep it out of git)
-#   docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --build
+#   VERSION=$(git rev-parse --short HEAD) docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --build
+# VERSION names the images, so the earlier ones stay on the server to go back to.
 # See docs/runbooks/going-live.md.
 name: counterdesk
 
 x-backend: &backend
-  image: counterdesk-backend:${VERSION:-latest}
+  image: counterdesk-backend:${VERSION:?Set it to the version you start, see docs/runbooks/going-live.md}
   build:
     context: ..
     dockerfile: infra/Dockerfile.backend
   env_file: [production.env]
+  # Only for a database or Redis whose certificate comes from the provider's own authority.
+  volumes: ['./certs:/certs:ro']
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
   logging: &logging
     driver: json-file
     options: { max-size: 20m, max-file: '5' }
@@ -23,30 +28,34 @@ services:
 
   api:
     <<: *backend
-    environment: { MODE: api, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', TRUST_PROXY_HOPS: '${TRUST_PROXY_HOPS:-1}', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
+    environment: { MODE: api, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', TRUST_PROXY_HOPS: '${TRUST_PROXY_HOPS:-1}', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', CD_BACKUP_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
     depends_on:
       release: { condition: service_completed_successfully }
+    mem_limit: ${API_MEMORY:-1g}
     restart: unless-stopped
     stop_grace_period: 30s
 
   worker:
     <<: *backend
-    environment: { MODE: worker, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
+    environment: { MODE: worker, PORT: 3001, SIDECAR_URL: 'http://sidecar:8001', ADMIN_DATABASE_URL: '', CD_APP_PASSWORD: '', CD_MIGRATOR_PASSWORD: '', CD_BACKUP_PASSWORD: '', DATABASE_MIGRATE_URL: '' }
     depends_on:
       release: { condition: service_completed_successfully }
       sidecar: { condition: service_healthy }
+    mem_limit: ${WORKER_MEMORY:-2g}
     restart: unless-stopped
     # Long enough to finish the request it is reading.
     stop_grace_period: 2m
 
   sidecar:
-    image: counterdesk-sidecar:${VERSION:-latest}
+    image: counterdesk-sidecar:${VERSION:?Set it to the version you start, see docs/runbooks/going-live.md}
     build:
       context: ../sidecar
       dockerfile: ../infra/Dockerfile.sidecar
     environment:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Start with --env-file infra/production.env}
     mem_limit: 1536m
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -56,7 +65,7 @@ services:
       retries: 5
 
   web:
-    image: counterdesk-web:${VERSION:-latest}
+    image: counterdesk-web:${VERSION:?Set it to the version you start, see docs/runbooks/going-live.md}
     build:
       context: ..
       dockerfile: infra/Dockerfile.web
@@ -69,6 +78,10 @@ services:
       API_UPSTREAM: api:3001
     ports: ['${HTTP_PORT:-80}:80', '${HTTPS_PORT:-443}:443']
     volumes: ['caddy_data:/data']
+    mem_limit: 256m
+    # Only to open ports 80 and 443.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     depends_on:
       api: { condition: service_healthy }
     restart: unless-stopped

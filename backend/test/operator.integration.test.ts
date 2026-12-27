@@ -1,5 +1,7 @@
 import * as OTPAuth from 'otpauth';
 import request from 'supertest';
+import { getQueueToken } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SystemMailService } from '../src/modules/mail/system-mail.service.js';
 import { saveOperator } from '../src/modules/operator/save-operator.js';
@@ -196,6 +198,21 @@ describe('what operators did', () => {
     expect(sys).toMatchObject({ database: true, redis: true, reader: true, mail: true, ai: { provider: 'mock' } });
     expect(sys.queues.find((q: any) => q.name === 'understand')).toMatchObject({ waiting: 0 });
   });
+
+  it('counts the requests that wait, and still answers while Redis is away', async () => {
+    const queue = s.get<Queue>(getQueueToken('understand'));
+    const waiting = async () => (await as('get', '/system').expect(200)).body.queues.find((q: any) => q.name === 'understand').waiting;
+    await queue.pause();
+    try {
+      for (const n of [1, 2]) await s.deliver({ from: 'Pat <pat@buyerco.test>', subject: `Waits ${n}`, body: '5 ea hex nut' });
+      for (let i = 0; i < 50 && (await waiting()) < 2; i++) await new Promise((r) => setTimeout(r, 100));
+      expect(await waiting()).toBe(2);
+    } finally {
+      await queue.resume();
+    }
+    const sys = (await s.withoutRedis(() => as('get', '/system').expect(200))).body;
+    expect(sys).toMatchObject({ database: true, redis: false, queues: [] });
+  }, 60_000);
 
   it('ends with signing out, and a blocked operator is out at once', async () => {
     await as('post', '/logout').expect(200);

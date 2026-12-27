@@ -14,6 +14,7 @@ import {
   SyncCursor,
   ValidationReport,
 } from '@cd/contracts';
+import { compareSaved } from './compare-saved.js';
 import { ConductorClient, ConductorOptions } from './conductor-client.js';
 import { applyPercent, decimalPlaces, multiply, subtract, trimZeros } from './exact-decimal.js';
 import { FREE_MAIL } from './free-mail.js';
@@ -93,6 +94,8 @@ interface QbTransaction {
   id: string;
   refNumber: string | null;
   externalId: string | null;
+  customer?: { id: string | null } | null;
+  lines?: Array<{ quantity?: number | null; amount?: string | null }>;
 }
 
 type CatalogItem = CatalogPage['items'][number];
@@ -515,7 +518,19 @@ export class QbdConductorConnector implements ErpConnector {
         : {}),
       lines,
     });
-    return { erpExternalId: created.id, erpReference: doc.reference, rawResponse: created, mode: 'erp' };
+    // Conductor answers with the transaction as QuickBooks saved it.
+    const sent = [
+      ...doc.lines.map((l) => ({ qty: l.qty, money: multiply(l.qty, l.unitPrice, 2) })),
+      ...(doc.freight ? [{ qty: null, money: multiply(doc.freight.amount, '1', 2) }] : []),
+    ];
+    const differences = created.lines
+      ? compareSaved(
+          sent,
+          created.lines.map((l) => ({ qty: l.quantity ?? null, money: l.amount ?? null })),
+          { sameCustomer: !created.customer?.id || created.customer.id === doc.erpCustomerId, moneyIs: 'comes to', within: 0.005 },
+        )
+      : ['QuickBooks did not send back the lines, so they could not be compared'];
+    return { erpExternalId: created.id, erpReference: doc.reference, rawResponse: created, mode: 'erp', differences };
   }
 
   /** Creates the transaction. Exposed for `write` and its error handling tests. */

@@ -39,6 +39,6 @@ export async function documentFromQuote(
         unitPrice: l.unit_price.toFixed(),
       })),
     freightAmount: version.freight_amount?.toFixed() ?? '0',
-    target,
+    target: { ...target, currency: hdr.currency ?? undefined },
   });
 }

@@ -1,9 +1,14 @@
-import { Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { page, pageLimit } from '../../common/page-limit.js';
+import { z } from 'zod';
+import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { visiblePage } from '../auth/request-visibility.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { FollowupsService } from './followups.service.js';
+
+const TextSchema = z.object({ subject: z.string().trim().min(1).max(300), body: z.string().trim().min(1).max(10_000) });
 
 @Controller('v1/followups')
 export class FollowupsController {
@@ -13,14 +18,18 @@ export class FollowupsController {
   ) {}
 
   @Get()
-  async list(@CurrentSession() session: AuthenticatedSession, @Query('status') status?: string) {
+  async list(@CurrentSession() session: AuthenticatedSession, @Query('status') status?: string, @Query('limit') limitRaw?: string) {
+    const limit = pageLimit(limitRaw, 50);
+    // What is still to do: the most overdue first. What has been: the latest first.
+    const oldestFirst = status === 'drafted' || status === 'scheduled';
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const visible = await visiblePage(tx, session, 'followup', { limit: 100, oldestFirst: true, status });
-      const items = await tx.followup.findMany({
+      const visible = await visiblePage(tx, session, 'followup', { limit: limit + 1, oldestFirst, status });
+      const rows = await tx.followup.findMany({
         where: { ...(status ? { status } : {}), ...(visible ? { id: { in: visible } } : {}) },
-        orderBy: [{ due_at: 'asc' }],
-        take: 100,
+        orderBy: [{ due_at: oldestFirst ? 'asc' : 'desc' }],
+        take: limit + 1,
       });
+      const { items, hasMore } = page(rows, limit);
       const quotes = await tx.quotation.findMany({
         where: { id: { in: items.map((f) => f.quotation_id) } },
         select: {
@@ -46,6 +55,7 @@ export class FollowupsController {
             total: q?.versions[0]?.total?.toFixed(2) ?? null,
           };
         }),
+        hasMore,
       };
     });
   }
@@ -54,6 +64,13 @@ export class FollowupsController {
   @RequirePermission('quote:edit')
   async tick(@CurrentSession() session: AuthenticatedSession) {
     return this.followups.runTick(session.tenantId);
+  }
+
+  /** The wording, before it goes out. */
+  @Patch(':id')
+  @RequirePermission('quote:edit')
+  async edit(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string, @Body(new ZodValidationPipe(TextSchema)) body: z.infer<typeof TextSchema>) {
+    return this.followups.editText(session.tenantId, id, session.userId, body);
   }
 
   @Post(':id/skip')

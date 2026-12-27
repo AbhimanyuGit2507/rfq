@@ -26,7 +26,7 @@ export class IntakeProcessor extends WorkerHost {
       jobId: job.id,
       stage: 'intake.receive',
     });
-    return this.intake.processRawMime(job.data);
+    return this.intake.processRawMime({ ...job.data, receivedAt: new Date(job.timestamp) });
   }
 }
 

@@ -62,6 +62,9 @@ services:
       LOG_LEVEL: info
     ports:
       - "${SIDECAR_PORT:-8001}:8001"
+    # The backend runs outside Docker and signs file links for localhost, so that name has to reach storage from here too.
+    extra_hosts:
+      - "localhost:host-gateway"
     mem_limit: 1536m
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/healthz')"]

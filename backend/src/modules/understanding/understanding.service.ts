@@ -26,6 +26,8 @@ import { newText } from './message-text.js';
 import { QUEUES } from './pipeline.constants.js';
 import { inTurn } from './turns.js';
 import { FinalError } from './final-error.js';
+import { chunks } from '../../common/chunks.js';
+import { readQuantity, sureQuantity } from './quantity.js';
 import { SidecarClient } from './sidecar.client.js';
 import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
 import { asWritten, inOrderWritten, splitText } from './text-chunks.js';
@@ -76,31 +78,6 @@ function fillHeader(into: ExtractedHeader, from: ExtractedHeader): ExtractedHead
 }
 
 const LOGO_BYTES = 20_000n;
-
-function parseQtyAndUom(rawQty: string | undefined, rawUom: string | undefined): {
-  qty: string | null;
-  uomRaw: string | null;
-} {
-  const qRaw = (rawQty ?? '').trim();
-  const uom = (rawUom ?? '').trim() || null;
-  if (!qRaw) return { qty: null, uomRaw: uom };
-
-  // Split combined e.g. "24ea", "2 bx" (§12.5)
-  const combined = qRaw.match(/^([\d,]+(?:\.\d+)?)\s*([a-zA-Z]+)$/);
-  if (combined) {
-    const num = combined[1]!.replace(/,/g, '');
-    if (/^\d+(?:\.\d+)?$/.test(num)) {
-      return { qty: num, uomRaw: uom ?? combined[2]! };
-    }
-  }
-
-  // Handle "1,000" -> "1000"
-  const noCommas = qRaw.replace(/,/g, '');
-  if (/^\d+(?:\.\d+)?$/.test(noCommas)) {
-    return { qty: noCommas, uomRaw: uom };
-  }
-  return { qty: null, uomRaw: uom };
-}
 
 @Injectable()
 export class UnderstandingService {
@@ -497,7 +474,7 @@ export class UnderstandingService {
       extractedLines.push({
         lineNo: lineNoCounter++,
         rawText: l.rawText,
-        qty: l.qty,
+        qty: sureQuantity(l.qty, l.rawText),
         uomRaw: l.uomRaw,
         partNumberRaw: l.partNumberRaw,
         descriptionRaw: l.descriptionRaw,
@@ -593,12 +570,12 @@ export class UnderstandingService {
             .filter(Boolean)
             .join(' ');
 
-          const { qty, uomRaw } = parseQtyAndUom(qtyCell, uomCell);
+          const { qty, unit } = readQuantity(qtyCell);
           extractedLines.push({
             lineNo: lineNoCounter++,
             rawText: [qtyCell, uomCell, pnRaw, custPnRaw, description].filter(Boolean).join(' '),
             qty,
-            uomRaw,
+            uomRaw: uomCell || unit,
             partNumberRaw: pnRaw || custPnRaw || null,
             descriptionRaw: description || null,
             attributes: mergeAttributes(pack, pack.extract(`${pnRaw} ${description}`), {
@@ -723,9 +700,9 @@ export class UnderstandingService {
 
     const fileProblems = state.parsedDocs.flatMap((d) => d.warnings);
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
-      for (const l of extractedLines) {
-        await tx.rfqLine.create({
-          data: {
+      for (const some of chunks(extractedLines)) {
+        await tx.rfqLine.createMany({
+          data: some.map((l) => ({
             tenant_id: params.tenantId,
             rfq_id: params.rfqId,
             line_no: l.lineNo,
@@ -736,7 +713,7 @@ export class UnderstandingService {
             description_raw: l.descriptionRaw,
             attributes: l.attributes as object,
             source: l.source as object,
-          },
+          })),
         });
       }
 

@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { Body, Controller, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
-import { hasPermission } from '@cd/contracts';
+import { FreightSchema, NonNegativeDecimalSchema, hasPermission } from '@cd/contracts';
 import { z } from 'zod';
+import { getRegionPack } from '@cd/vertical-packs';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -33,11 +34,11 @@ const BrandingSchema = z.object({
 });
 
 const PatchSettingsSchema = z.object({
-  verticalPack: z.string().optional(),
+  verticalPack: z.enum(['fasteners', 'pvf', 'electrical']).optional(),
   regionPack: z.enum(['us', 'ca', 'uk']).optional(),
   branding: BrandingSchema.optional(),
   quoteValidityDays: z.number().int().min(1).max(365).optional(),
-  defaultFreight: z.record(z.string(), z.unknown()).nullable().optional(),
+  defaultFreight: FreightSchema.extend({ value: NonNegativeDecimalSchema }).nullable().optional(),
   repViewAll: z.boolean().optional(),
   requireShipTo: z.boolean().optional(),
   requireDueDate: z.boolean().optional(),
@@ -51,6 +52,7 @@ const share = (label: string) =>
 const THRESHOLD_VALUES: Record<string, z.ZodType<string>> = {
   'confidence.green': share('Confidence'),
   'margin.floor': share('The lowest margin'),
+  'approval.no_cost': z.enum(['true', 'false']),
   'approval.total': z.string().regex(/^\d{1,9}(\.\d{1,2})?$/, 'Has to be an amount, or 0 for no limit'),
   'qty.anomaly.multiplier': z.string().regex(/^[1-9]\d*(\.\d+)?$/, 'Has to be a number of at least 1'),
   'cost.stale.days': z.string().regex(/^\d+$/, 'Has to be a whole number of days'),
@@ -118,7 +120,7 @@ export class SettingsController {
         where: { tenant_id: session.tenantId },
         data: {
           ...(body.verticalPack !== undefined ? { vertical_pack: body.verticalPack } : {}),
-          ...(body.regionPack !== undefined ? { region_pack: body.regionPack } : {}),
+          ...(body.regionPack !== undefined ? { region_pack: body.regionPack, currency: getRegionPack(body.regionPack).currency } : {}),
           ...(body.branding !== undefined ? { branding: body.branding as object } : {}),
           ...(body.quoteValidityDays !== undefined ? { quote_validity_days: body.quoteValidityDays } : {}),
           ...(body.defaultFreight !== undefined ? { default_freight: body.defaultFreight as object } : {}),
@@ -204,6 +206,10 @@ export class SettingsController {
     @CurrentSession() session: AuthenticatedSession,
     @Body(new ZodValidationPipe(CreateMailboxSchema)) body: z.infer<typeof CreateMailboxSchema>,
   ) {
+    const address = body.displayAddress.toLowerCase();
+    if (await this.tenancy.withTenant(session.tenantId, (tx) => tx.mailbox.findFirst({ where: { display_address: address } }))) {
+      throw new AppError('VERSION_CONFLICT', `${address} is already in the list`, HttpStatus.CONFLICT);
+    }
     const tenantRows = await this.platform.listActiveTenants();
     const t = tenantRows.find((r) => r.id === session.tenantId);
     const intakeAddress = newIntakeAddress(t?.slug ?? session.tenantId.slice(0, 8));
@@ -215,7 +221,7 @@ export class SettingsController {
           id: mailboxId,
           tenant_id: session.tenantId,
           kind: 'redirect',
-          display_address: body.displayAddress.toLowerCase(),
+          display_address: address,
           intake_address: intakeAddress,
           status: 'active',
         },

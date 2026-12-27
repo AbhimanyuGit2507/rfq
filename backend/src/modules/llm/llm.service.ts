@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { type AppConfig, getConfig } from '../../common/config.js';
+import { storableValue } from '../../common/storable.js';
 import { assistantUsed, planEnded, planRow, readingUsed } from '../billing/plan.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
@@ -116,7 +117,7 @@ export class LlmService {
     const parse = (raw: string): { data: T } | { problem: string } => {
       let json: unknown;
       try {
-        json = JSON.parse(stripJsonFences(raw));
+        json = JSON.parse(stripJsonFences(raw), storableValue);
       } catch (err) {
         return { problem: `Not valid JSON: ${(err as Error).message}` };
       }

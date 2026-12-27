@@ -1,4 +1,17 @@
+import { Queue, type QueueOptions } from 'bullmq';
 import type { RedisOptions } from 'ioredis';
+
+/** Redis answers in a millisecond. After this long it is away. */
+export const REDIS_ANSWER_MS = 8_000;
+
+/** Somebody who hands in a job gets an answer while Redis is away. */
+export class AnsweringQueue extends Queue {
+  constructor(name: string, opts: QueueOptions) {
+    super(name, { ...opts, connection: { ...opts.connection, commandTimeout: REDIS_ANSWER_MS } as QueueOptions['connection'] });
+    // The worker of this queue is made with the same options, and it waits for its next job as long as it takes.
+    this.opts.connection = opts.connection;
+  }
+}
 
 /**
  * BullMQ connection options from a Redis URL. Hosted Redis usually needs TLS (rediss://), a user

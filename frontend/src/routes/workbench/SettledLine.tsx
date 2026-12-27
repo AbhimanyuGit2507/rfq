@@ -10,7 +10,7 @@ import { EVIDENCE_WORD, lineState, priceSource, type QuoteIssue, type QuoteLine 
 export const SETTLED_COLUMNS = 'grid-cols-[1.25rem_minmax(0,1fr)_auto] sm:grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_6rem_6rem_4.5rem]';
 
 /** A line with its item and price. Opening it shows why that item was chosen. */
-export function SettledLine({
+export const SettledLine = React.memo(function SettledLine({
   line,
   issues,
   selected,
@@ -20,16 +20,18 @@ export function SettledLine({
   onEditDone,
   actions,
   memory,
+  currency,
 }: {
   line: QuoteLine;
   issues: QuoteIssue[];
   selected: boolean;
   editing: 'qty' | 'price' | null;
   frozen: boolean;
-  onSelect: () => void;
+  onSelect: (lineId: string) => void;
   onEditDone: () => void;
   actions: LineActions;
   memory?: PriceMemory;
+  currency?: string;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -44,7 +46,7 @@ export function SettledLine({
 
   return (
     <li ref={ref} className={`bg-white [content-visibility:auto] [contain-intrinsic-size:auto_4rem] ${selected ? 'relative z-10 rounded-lg ring-2 ring-blue-600' : ''}`}>
-      <div onClick={onSelect} className={`grid ${SETTLED_COLUMNS} cursor-pointer items-start gap-x-3 px-4 py-2.5 text-sm`}>
+      <div onClick={() => onSelect(line.id)} className={`grid ${SETTLED_COLUMNS} cursor-pointer items-start gap-x-3 px-4 py-2.5 text-sm`}>
         <HexMark state={lineState(issues)} className="mt-0.5 h-5 w-5" />
         {/* The row handles the click, so this button must not handle it a second time. */}
         <button type="button" aria-expanded={selected} className="min-w-0 text-left">
@@ -73,8 +75,8 @@ export function SettledLine({
         <div className="col-start-2 sm:col-start-auto sm:text-right">
           <EditableCell
             label={`Unit price for line ${line.line_no}`}
-            display={formatUnitPrice(line.unit_price)}
-            value={formatUnitPrice(line.unit_price).replace(/[$,]/g, '')}
+            display={formatUnitPrice(line.unit_price, currency)}
+            value={formatUnitPrice(line.unit_price).replace(/[^\d.]/g, '')}
             disabled={frozen}
             editing={editing === 'price'}
             onDone={onEditDone}
@@ -82,7 +84,7 @@ export function SettledLine({
           />
           <PriceHint memory={memory} frozen={frozen} onUse={(price) => actions.editPrice(line, price)} />
         </div>
-        <div className="text-right font-semibold tabular-nums">{formatMoney(line.extended_price)}</div>
+        <div className="text-right font-semibold tabular-nums">{formatMoney(line.extended_price, currency)}</div>
         <div className="hidden text-right text-slate-600 tabular-nums sm:block">{Number(line.margin) < 0 ? 'Below cost' : formatPct(line.margin)}</div>
       </div>
 
@@ -136,10 +138,22 @@ export function SettledLine({
               <dd>{line.description_snapshot}</dd>
               <dt className="text-slate-500">Price</dt>
               <dd>
-                {formatUnitPrice(line.unit_price)}, {priceSource(line.price_source)}
+                {formatUnitPrice(line.unit_price, currency)}, {priceSource(line.price_source)}
               </dd>
               <dt className="text-slate-500">In stock</dt>
               <dd>{stock === null ? 'Not known' : `${formatQty(String(stock))} ${line.uom.toUpperCase()}`}</dd>
+              {line.lead_time_days !== null && line.lead_time_days > 0 && (
+                <>
+                  <dt className="text-slate-500">Lead time</dt>
+                  <dd>{line.lead_time_days === 1 ? '1 day' : `${line.lead_time_days} days`}</dd>
+                </>
+              )}
+              {line.note && (
+                <>
+                  <dt className="text-slate-500">Note</dt>
+                  <dd className="whitespace-pre-line">{line.note}</dd>
+                </>
+              )}
             </dl>
             {!frozen && (
               <div className="-ml-3 mt-2 flex flex-wrap">
@@ -151,6 +165,9 @@ export function SettledLine({
                     See substitutes
                   </button>
                 )}
+                <button type="button" className="btn btn-quiet" onClick={() => actions.note(line)}>
+                  {line.note || line.lead_time_days ? 'Edit note and lead time' : 'Add a note or lead time'}
+                </button>
                 <button type="button" className="btn btn-quiet" onClick={() => actions.sendToSuppliers(line.id)}>
                   Request supplier price
                 </button>
@@ -164,4 +181,4 @@ export function SettledLine({
       )}
     </li>
   );
-}
+});

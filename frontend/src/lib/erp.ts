@@ -2,6 +2,8 @@
 export interface ErpWriteResult {
   status: string;
   erp_reference?: string | null;
+  /** What the ERP saved differently from what was approved. */
+  differences?: string[];
   file_name?: string;
   csv?: string;
 }
@@ -19,6 +21,9 @@ export function finishErpWrite(doc: string, res: ErpWriteResult): { kind: 'succe
     a.click();
     URL.revokeObjectURL(url);
     return { kind: 'info', message: `No ERP is connected, so the ${doc.toLowerCase()} was saved as a CSV file. Nothing was written to an ERP.` };
+  }
+  if (res.status === 'SUCCESS' && res.differences?.length) {
+    return { kind: 'error', message: `${doc} ${res.erp_reference ?? ''} is in the ERP, but check it there. ${res.differences.join('. ')}.`.replace('  ', ' ') };
   }
   if (res.status === 'SUCCESS') {
     return { kind: 'success', message: `${doc} ${res.erp_reference ?? ''} is in the ERP`.replace('  ', ' ') };

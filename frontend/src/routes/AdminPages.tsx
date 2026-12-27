@@ -10,7 +10,7 @@ import { AssistantTexts } from './AssistantTexts';
 import { CompanyDetails } from './CompanyDetails';
 import { HexMark } from '../components/HexMark';
 import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, usualSign } from '../lib/format';
 import { activityName, meterName } from '../lib/words';
 
 const asPercent = (share: string) => String(Number((Number(share) * 100).toFixed(2)));
@@ -24,6 +24,8 @@ export function SettingsPage() {
   const [validityDays, setValidityDays] = useState('30');
   const [marginFloorDraft, setMarginFloorDraft] = useState('');
   const [approvalTotal, setApprovalTotal] = useState('');
+  const [askNoCost, setAskNoCost] = useState(false);
+  const { can } = useAuth();
 
   const { data: settings } = useQuery({
     queryKey: ['settings'],
@@ -40,6 +42,7 @@ export function SettingsPage() {
     queryKey: ['mailboxes'],
     queryFn: () =>
       apiFetch<{ items: Array<{ id: string; display_address: string; intake_address: string; status: string }> }>('/v1/mailboxes'),
+    enabled: can('admin:mailboxes'),
   });
   useEffect(() => {
     if (settings) {
@@ -56,6 +59,7 @@ export function SettingsPage() {
     if (thresholds) {
       setMarginFloorDraft(asPercent(mf?.value ?? DEFAULT_MARGIN_FLOOR));
       setApprovalTotal(Number(total ?? 0) > 0 ? total! : '');
+      setAskNoCost(thresholds.items.some((t) => t.scope === 'tenant' && t.key === 'approval.no_cost' && t.value === 'true'));
     }
   }, [thresholds]);
 
@@ -87,6 +91,7 @@ export function SettingsPage() {
           items: [
             { key: 'margin.floor', scope: 'tenant', scopeRef: '', value: String(Number((Number(marginFloorDraft) / 100).toFixed(4))) },
             { key: 'approval.total', scope: 'tenant', scopeRef: '', value: approvalTotal.trim() || '0' },
+            { key: 'approval.no_cost', scope: 'tenant', scopeRef: '', value: String(askNoCost) },
           ],
         }),
       });
@@ -148,7 +153,7 @@ export function SettingsPage() {
             </form>
           </SectionCard>
 
-          <SectionCard title="Approval rules" subtitle="A quote needs a manager’s approval when either limit is passed.">
+          <SectionCard title="Approval rules" subtitle="A quote needs a manager’s approval when one of these limits is passed.">
             <form onSubmit={saveThreshold} className="space-y-3">
               <div>
                 <label className="label" htmlFor="margin-floor">
@@ -158,10 +163,17 @@ export function SettingsPage() {
               </div>
               <div>
                 <label className="label" htmlFor="approval-total">
-                  Maximum quote total without approval
+                  Maximum quote total without approval ({usualSign()})
                 </label>
                 <input id="approval-total" type="number" min="0" step="0.01" placeholder="No limit" value={approvalTotal} onChange={(e) => setApprovalTotal(e.target.value)} className="field" />
               </div>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" className="mt-1" checked={askNoCost} onChange={(e) => setAskNoCost(e.target.checked)} />
+                <span>
+                  Also ask when an item’s cost is not known
+                  <span className="block text-xs text-slate-600">Without a cost, the margin on that line cannot be checked.</span>
+                </span>
+              </label>
               <button type="submit" className="btn btn-primary">
                 Save rules
               </button>
@@ -169,9 +181,9 @@ export function SettingsPage() {
           </SectionCard>
         </div>
 
-        <ErpSettingsSection />
+        {can('admin:connectors') && <ErpSettingsSection />}
 
-        <SectionCard title="Email addresses" subtitle="Have your mail server send a copy of buyer emails to the address shown and they become requests. Setup has the steps for Microsoft 365 and Google. An ordinary forward does not work: it hides who the buyer is.">
+        {can('admin:mailboxes') && <SectionCard title="Email addresses" subtitle="Have your mail server send a copy of buyer emails to the address shown and they become requests. Setup has the steps for Microsoft 365 and Google. An ordinary forward does not work: it hides who the buyer is.">
           <form onSubmit={addMailbox} className="mb-3 flex gap-2">
             <input
               type="email"
@@ -195,7 +207,7 @@ export function SettingsPage() {
               </div>
             ))}
           </div>
-        </SectionCard>
+        </SectionCard>}
 
         <WorkspaceData />
       </div>

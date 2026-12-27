@@ -5,7 +5,8 @@ import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { SendEmailModal } from '../components/SendEmailModal';
 import { useMail } from '../lib/mail';
-import { StatusBadge, useToast } from '../components/ui';
+import { Modal, Problem } from '../components/Modal';
+import { StatusBadge, Unopened, usePageTitle, useToast } from '../components/ui';
 import { docName, type ErpWriteResult, finishErpWrite } from '../lib/erp';
 import { formatDate, formatMoney, formatQty, formatRelativeAge, formatUnitPrice } from '../lib/format';
 import { useAuth } from '../lib/auth';
@@ -55,7 +56,7 @@ export function QuotePreviewPage() {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [buyerLinkUrl, setBuyerLinkUrl] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, error: loadError, refetch } = useQuery({
     queryKey: ['quote', id],
     queryFn: () =>
       apiFetch<{
@@ -84,6 +85,8 @@ export function QuotePreviewPage() {
             uom: string;
             unit_price: string;
             extended_price: string;
+            note: string | null;
+            lead_time_days: number | null;
           }>;
         };
       }>(`/v1/quotes/${id}`),
@@ -151,17 +154,25 @@ export function QuotePreviewPage() {
     }
   };
 
-  const handleOutcome = async (outcome: 'won' | 'lost') => {
+  const [asking, setAsking] = useState<'won' | 'lost' | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const handleOutcome = async (outcome: 'won' | 'lost', reason: string) => {
     try {
       await apiFetch(`/v1/quotes/${id}/outcome`, {
         method: 'POST',
-        body: JSON.stringify({ outcome }),
+        body: JSON.stringify({ outcome, ...(reason ? { reason } : {}) }),
       });
       notify('success', `Quote marked ${outcome}`);
+      setAsking(null);
       void qc.invalidateQueries({ queryKey: ['quote', id] });
     } catch (e) {
-      notify('error', e instanceof ApiError ? e.message : 'The result was not saved. Try again.');
+      setProblem(e instanceof ApiError ? e.message : 'The result was not saved. Check your connection and try again.');
     }
+  };
+
+  const ask = (outcome: 'won' | 'lost') => {
+    setProblem(null);
+    setAsking(outcome);
   };
 
   const handleWriteToErp = async () => {
@@ -219,9 +230,11 @@ export function QuotePreviewPage() {
     }
   };
 
-  if (isLoading || !data) return <p className="p-6 text-slate-600">Opening the quote…</p>;
+  usePageTitle(data?.quotation.quote_number);
+  if (!data) return <Unopened what="the quote" error={loadError} onRetry={() => void refetch()} back={{ to: '/inbox', label: 'Back to requests' }} />;
 
   const { quotation, version } = data;
+  const currency = version.header.currency ?? undefined;
   const emlEnabled = Boolean(session?.settings?.featureFlags?.eml_draft);
   const approved = version.status === 'approved';
   const final = approved || version.status === 'sent';
@@ -261,10 +274,10 @@ export function QuotePreviewPage() {
           )}
           {version.status === 'sent' && !quotation.outcome && canSend && (
             <>
-              <button type="button" onClick={() => void handleOutcome('won')} className="btn btn-primary">
+              <button type="button" onClick={() => ask('won')} className="btn btn-primary">
                 Won
               </button>
-              <button type="button" onClick={() => void handleOutcome('lost')} className="btn">
+              <button type="button" onClick={() => ask('lost')} className="btn">
                 Lost
               </button>
             </>
@@ -333,30 +346,38 @@ export function QuotePreviewPage() {
             {version.lines.map((l) => (
               <tr key={l.id} className="align-top">
                 <td className="py-2.5 pr-3">
-                  <div className="font-semibold">{l.sku_snapshot ?? 'Item not chosen'}</div>
-                  <div className="text-slate-600">{l.description_snapshot}</div>
+                  <div className="font-semibold">{l.sku_snapshot ?? (Number(l.unit_price) > 0 ? l.description_snapshot : 'Item not chosen')}</div>
+                  {(l.sku_snapshot || Number(l.unit_price) === 0) && <div className="text-slate-600">{l.description_snapshot}</div>}
+                  {l.note && <div className="whitespace-pre-line text-slate-600">{l.note}</div>}
+                  {Boolean(l.lead_time_days) && <div className="text-slate-600">Ships in about {l.lead_time_days === 1 ? '1 day' : `${l.lead_time_days} days`}</div>}
                   <div className="tabular-nums sm:hidden">
-                    {formatQty(l.qty)} {l.uom.toUpperCase()} at {formatUnitPrice(l.unit_price)}
+                    {formatQty(l.qty)} {l.uom.toUpperCase()} at {formatUnitPrice(l.unit_price, currency)}
                   </div>
                 </td>
                 <td className="hidden whitespace-nowrap px-3 py-2.5 text-right tabular-nums sm:table-cell">
                   {formatQty(l.qty)} {l.uom.toUpperCase()}
                 </td>
-                <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{formatUnitPrice(l.unit_price)}</td>
-                <td className="py-2.5 pl-3 text-right tabular-nums">{formatMoney(l.extended_price)}</td>
+                <td className="hidden px-3 py-2.5 text-right tabular-nums sm:table-cell">{formatUnitPrice(l.unit_price, currency)}</td>
+                <td className="py-2.5 pl-3 text-right tabular-nums">{formatMoney(l.extended_price, currency)}</td>
               </tr>
             ))}
           </tbody>
         </table>
         <dl className="ml-auto mt-4 grid w-64 grid-cols-2 gap-y-1 border-t-2 border-blue-900 pt-3 text-sm tabular-nums">
           <dt className="text-slate-600">Subtotal</dt>
-          <dd className="text-right">{formatMoney(version.subtotal)}</dd>
-          <dt className="text-slate-600">Freight</dt>
-          <dd className="text-right">{formatMoney(version.freight_amount)}</dd>
+          <dd className="text-right">{formatMoney(version.subtotal, currency)}</dd>
+          {Number(version.freight_amount) > 0 && (
+            <>
+              <dt className="text-slate-600">Freight</dt>
+              <dd className="text-right">{formatMoney(version.freight_amount, currency)}</dd>
+            </>
+          )}
           <dt className="text-lg font-semibold">Total</dt>
-          <dd className="text-right text-lg font-semibold">{formatMoney(version.total)}</dd>
+          <dd className="text-right text-lg font-semibold">{formatMoney(version.total, currency)}</dd>
         </dl>
+        {version.header.notes && <p className="mt-6 whitespace-pre-line text-sm">{version.header.notes}</p>}
       </article>
+      {asking && <OutcomeDialog outcome={asking} quote={quotation.quote_number} problem={problem} onSave={(reason) => handleOutcome(asking, reason)} onClose={() => setAsking(null)} />}
 
       {final && canSend && (
         <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -386,5 +407,62 @@ export function QuotePreviewPage() {
         </ul>
       )}
     </div>
+  );
+}
+
+const WHY_LOST = ['Price', 'Lead time', 'Not in stock', 'Bought elsewhere', 'Project cancelled', 'No answer'];
+
+/** Won and lost end the follow-ups, so they are asked once more. Why a quote was lost is worth knowing, and may be left out. */
+function OutcomeDialog({
+  outcome,
+  quote,
+  problem,
+  onSave,
+  onClose,
+}: {
+  outcome: 'won' | 'lost';
+  quote: string;
+  problem: string | null;
+  onSave: (reason: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    await onSave([reason, note.trim()].filter(Boolean).join(': '));
+    setBusy(false);
+  };
+  return (
+    <Modal open onClose={onClose} title={`Mark ${quote} as ${outcome}?`} subtitle="Its follow-ups stop. You can still open the quote." maxWidthClass="max-w-md">
+      <Problem text={problem} />
+      <form onSubmit={(e) => void save(e)} className="space-y-4">
+        {outcome === 'lost' && (
+          <label className="block">
+            <span className="label">Why was it lost? (optional)</span>
+            <select value={reason} onChange={(e) => setReason(e.target.value)} className="field">
+              <option value="">Not known</option>
+              {WHY_LOST.map((w) => (
+                <option key={w}>{w}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="block">
+          <span className="label">Note (optional)</span>
+          <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} className="field" />
+        </label>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" disabled={busy} className="btn btn-primary">
+            Mark as {outcome}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

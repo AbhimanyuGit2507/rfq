@@ -65,7 +65,7 @@ export function CustomersPage() {
               <h2 id="needs-you" className="px-5 pb-2 pt-4 font-semibold">
                 Needs you
               </h2>
-              {news.length === 0 && data.totals.newRequests === 0 ? (
+              {news.length === 0 && data.totals.newRequests === 0 && data.unknownMail.length === 0 ? (
                 <p className="px-5 pb-5 text-slate-600">Nothing right now.</p>
               ) : (
                 <ul className="divide-y divide-slate-100">
@@ -78,6 +78,16 @@ export function CustomersPage() {
                       </Link>
                     </li>
                   )}
+                  {data.unknownMail.map((m) => (
+                    <li key={m.address} className="flex flex-wrap gap-x-4 px-5 py-2.5">
+                      <span className="w-52 shrink-0 truncate font-medium" title={m.address}>
+                        {m.address}
+                      </span>
+                      <span className="text-slate-700">
+                        {m.count === 1 ? 'One email' : `${m.count.toLocaleString()} emails`} came in for this address, which belongs to nobody. It may be mistyped in a customer’s mail rule.
+                      </span>
+                    </li>
+                  ))}
                   {(allNews ? news : news.slice(0, SHOWN)).map((a) => (
                     <li key={`${a.workspaceId}${a.kind}`}>
                       <Link to={`/super-admin/customers/${a.workspaceId}`} className="flex flex-wrap gap-x-4 px-5 py-2.5 -outline-offset-2 hover:bg-blue-50">

@@ -44,6 +44,8 @@ export interface Attention {
 export interface Overview {
   totals: { monthly: number; paying: number; pilots: number; aiCost30Days: number; newRequests: number };
   attention: Attention[];
+  /** Mail to addresses that belong to nobody, in the last seven days. */
+  unknownMail: Array<{ address: string; count: number; lastAt: string }>;
   workspaces: Workspace[];
 }
 
@@ -93,6 +95,7 @@ export interface PilotRequest {
 }
 
 export interface SystemState {
+  worker: boolean;
   database: boolean;
   redis: boolean;
   storage: boolean;

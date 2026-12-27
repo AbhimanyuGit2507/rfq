@@ -96,7 +96,7 @@ async function extract(opts: {
     },
     tenantSettings: { findUnique: async () => ({ vertical_pack: 'fasteners' }) },
     attachment: { findUnique: async () => ({ storage_key: `att/${TENANT}/x` }) },
-    rfqLine: { create: async ({ data }: Row) => saved.push(data) },
+    rfqLine: { createMany: async ({ data }: { data: Row['data'][] }) => saved.push(...data) },
   };
   const svc = new UnderstandingService(
     { withTenant: async (_t: string, fn: (t: unknown) => unknown) => fn(tx) } as never,

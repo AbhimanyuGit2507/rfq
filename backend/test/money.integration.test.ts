@@ -113,9 +113,16 @@ describe.each(all)('exceptions in $name', (books) => {
     expect(body.coverage.kinds.every((k: any) => k.count === 0)).toBe(true);
   });
 
-  it('then copies every document, line by line', async () => {
+  it('then starts, also when several ask for it in the same moment', async () => {
     const { documents, tenancy } = await services();
     await stack.api('post', '/v1/money/records', { on: true }).expect(200);
+    await tenancy.withTenant(TENANT, (tx) => tx.syncCursor.deleteMany({ where: { entity: 'documents' } }));
+    await Promise.all(Array.from({ length: 6 }, () => documents.refresh(TENANT, { now, budgetMs: 0 })));
+    expect(await tenancy.withTenant(TENANT, (tx) => tx.syncCursor.count({ where: { entity: 'documents' } }))).toBe(1);
+  });
+
+  it('then copies every document, line by line', async () => {
+    const { documents, tenancy } = await services();
     const from = Date.now();
     for (let i = 0; i < 60; i++) {
       await documents.refresh(TENANT, { now });
@@ -207,6 +214,19 @@ describe.each(all)('exceptions in $name', (books) => {
     } finally {
       erp.checkHealth = health;
     }
+  }, 60_000);
+
+  it('writes amounts in the currency of the company', async () => {
+    const { money, tenancy } = await services();
+    await money.check(TENANT, now);
+    const listed = async () => JSON.stringify((await stack.api('get', '/v1/money/findings?limit=200').expect(200)).body.items.map((f: any) => [f.proof.title, f.proof.detail]));
+    expect(await listed()).toMatch(/\$\d/);
+    const currency = (value: string) => tenancy.withTenant(TENANT, (tx) => tx.tenantSettings.updateMany({ data: { currency: value } }));
+    await currency('GBP');
+    const inPounds = await listed();
+    await currency('USD');
+    expect(inPounds).toMatch(/£\d/);
+    expect(inPounds).not.toMatch(/\$\d/);
   }, 60_000);
 
   it('finds every planted mistake with the right amount, and nothing else', async () => {

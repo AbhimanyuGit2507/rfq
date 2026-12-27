@@ -325,6 +325,42 @@ describe('writing documents', () => {
     });
   });
 
+  it('says so when QuickBooks saved something else than what was sent', async () => {
+    const saved = (change: object) =>
+      company({
+        onCreate: (_url, init) => {
+          const body = JSON.parse(String(init.body));
+          return {
+            body: {
+              id: 'EST-1',
+              refNumber: body.refNumber,
+              customer: { id: 'C1' },
+              lines: [{ item: { id: 'I-BOLT' }, quantity: 3, amount: '721.50' }, { item: { id: 'I-PLAIN' }, quantity: 7, amount: '0.70' }],
+              ...change,
+            },
+          };
+        },
+      });
+    const doc = estimate({
+      lines: [
+        { erpItemId: 'I-BOLT', qty: '3', uom: 'BX', unitPrice: '240.50' },
+        { erpItemId: 'I-PLAIN', qty: '7', uom: 'EA', unitPrice: '0.10' },
+      ],
+    });
+    const write = async (change: object) => {
+      stub(saved(change));
+      return (await new QbdConductorConnector().write(ctx, doc, 'k')).differences;
+    };
+    expect(await write({})).toEqual([]);
+    expect(await write({ customer: { id: 'C9' } })).toEqual(['It is for another customer']);
+    expect(await write({ lines: [{ item: { id: 'I-BOLT' }, quantity: 3, amount: '721.50' }] })).toEqual(['It has 1 line, not 2']);
+    expect(await write({ lines: [{ item: { id: 'I-BOLT' }, quantity: 3, amount: '700.00' }, { item: { id: 'I-PLAIN' }, quantity: 6, amount: '0.70' }] })).toEqual([
+      'Line 1 comes to 700.00, not 721.50',
+      'Line 2 has a quantity of 6, not 7',
+    ]);
+    expect(await write({ lines: undefined })).toEqual(['QuickBooks did not send back the lines, so they could not be compared']);
+  });
+
   it('writes sales orders to the sales order endpoint and omits a unit for items without a unit set', async () => {
     stub(company());
     const conn = new QbdConductorConnector();

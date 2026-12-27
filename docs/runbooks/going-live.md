@@ -7,14 +7,29 @@ S3 storage come from a provider, because backups and failover are their job.
 
 1. Copy `infra/production.env.example` to `infra/production.env` and fill it in. Git ignores the file.
 2. Redis: persistence on, `maxmemory-policy noeviction`. Jobs live there.
-3. Storage: turn on object versioning. It is the backup of the emails and attachments.
+3. Storage: turn on object versioning. It is the backup of the emails and attachments. Add a lifecycle rule that removes
+   older versions after 30 days, or what Counterdesk deletes stays there for good.
 4. DNS: `SITE_ADDRESS` points to the server. The web container gets its certificate itself, so ports 80 and 443 have to be open.
    Behind another proxy, set three values: `SITE_ADDRESS=:80`, `TRUST_PROXY_HOPS=2`, and `TRUSTED_PROXIES` to the address
    range of that proxy (such as `10.0.0.0/8`). Without the last one every visitor counts as one, and they share one limit.
 
+### Encryption
+
+The database holds costs and margins, so its connection has to be encrypted unless it is on the same private network.
+
+- `DATABASE_URL` and `ADMIN_DATABASE_URL` end with `?sslmode=verify-full`, `DATABASE_MIGRATE_URL` with `?sslmode=require&sslaccept=strict`.
+  Then the certificate is checked too. `rediss://` in `REDIS_URL` does the same for Redis.
+- Some providers sign with their own certificate. Download it as `infra/certs/ca.pem`, add `NODE_EXTRA_CA_CERTS=/certs/ca.pem`
+  to `production.env`, and `&sslcert=/certs/ca.pem` to `DATABASE_MIGRATE_URL`. The backup takes
+  `?sslmode=verify-full&sslrootcert=/path/to/ca.pem`.
+- When the connection is not encrypted, the log says so at every start.
+
+The app does not start when `DATABASE_URL` signs in as a superuser, or as any login that can read past the walls between customers.
+
 ## 2. Start, and every new version
 
 ```
+export VERSION=$(git rev-parse --short HEAD)
 docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --build
 ```
 
@@ -24,9 +39,18 @@ wait for it. If it fails they do not start, and `docker compose logs release` sa
 Building the images needs the internet, also `huggingface.co` for the 67 MB model that orders suggestions. Its checksum is
 fixed in `infra/Dockerfile.sidecar`. Running it needs no outside host: the model works on this server.
 
-After the first start, empty `ADMIN_DATABASE_URL`, `CD_APP_PASSWORD` and `CD_MIGRATOR_PASSWORD`.
+After the first start, empty `ADMIN_DATABASE_URL`, `CD_APP_PASSWORD`, `CD_MIGRATOR_PASSWORD` and `CD_BACKUP_PASSWORD`.
 
-To go back, check out the previous version and run the same command. Migrations stay.
+`VERSION` names the images, so every earlier version stays on the server. `docker images counterdesk-backend` lists them. To go back:
+
+```
+VERSION=<the earlier one> docker compose --env-file infra/production.env -f infra/docker-compose.prod.yml up -d --no-build
+```
+
+Migrations stay, and the earlier version works with them. Delete images older than the last few now and then.
+
+A new version waits for the job that is running, two minutes at most. None of the containers runs as root. Memory is limited:
+the API to 1 GB and the worker to 2 GB, or what `API_MEMORY` and `WORKER_MEMORY` say.
 
 ## 3. Mail coming in
 
@@ -90,8 +114,11 @@ looks after their email:
 - Google Workspace: a Routing rule that adds the intake address as another recipient.
 
 An ordinary forward replaces the sender, and then every request seems to come from the customer. Neither rule has been tried on a
-real Microsoft or Google account yet. Do it together with the first customer, send one test email from an outside address, and
-check that the request shows the right sender. Setup marks the step done when the first email has arrived.
+real Microsoft or Google account yet. Do it together with the first customer, with the list in
+[pilot-runbooks.md](pilot-runbooks.md), section 14. Setup marks the step done when the first email has arrived.
+
+Mail to an intake address that no customer has is kept for 30 days. The panel lists the address under "Needs you", and the
+people who can open the panel get an email, at most once a day.
 
 **Alerts.** Assignments, approvals and buyer answers that nobody has seen after ten minutes are emailed, at most once an hour for
 each person. That needs `SMTP_URL`.
@@ -106,23 +133,32 @@ The same web container serves the home page, `/pricing`, `/security` and `/priva
 - Read `/pricing` once more: those prices are a promise from the day the site is open. Set `SUPPORT_EMAIL`.
 - `WEB_BASE_URL` is built into the pages for search engines and link previews. Build the web image again when it changes.
 - Add the company's legal name and address to `frontend/src/site/PrivacyPage.tsx`, and let a lawyer read it and the security
-  page. There are no terms of service yet.
+  page. There are no terms of service, no data processing agreement and no support promise yet. A business will ask for them
+  before it signs.
 - `frontend/src/site/SecurityPage.tsx` describes what the code does. Change the page when the code changes.
 - The photos and where they come from: `docs/photo-credits.md`.
 
 ## 7. Backups
 
 - Turn on point-in-time recovery at the database provider, seven days or more.
-- Every night, on another machine with the PostgreSQL 16 tools: `ADMIN_DATABASE_URL=… sh scripts/backup-db.sh /backups`.
-  It keeps 14 days (`KEEP_DAYS`) and fails when the backup cannot be read back.
+- Every night, on another machine with the PostgreSQL 16 tools: `BACKUP_DATABASE_URL=… sh scripts/backup-db.sh /backups`.
+  Sign in as `cd_backup`, with the password from `CD_BACKUP_PASSWORD`. It reads every customer and can change nothing, so no superuser
+  is needed. The script keeps 14 days (`KEEP_DAYS`). It saves nothing and fails when the login cannot see all rows or the backup
+  cannot be read back. Have the machine tell you when it fails.
 - Every three months, restore the newest one into an empty database:
-  `RESTORE_DATABASE_URL=… sh scripts/restore-db.sh /backups/<file>`. It prints the number of workspaces, requests and quotes.
+  `RESTORE_DATABASE_URL=… sh scripts/restore-db.sh /backups/<file>`, with the provider's admin login, which does not have to be a
+  superuser. On another server run `scripts/create-db-roles.mjs` first. It prints the number of workspaces, requests and quotes.
+  Every change to the code runs a backup and a restore like this in the automatic tests.
 - Keep `TOKEN_ENCRYPTION_KEY` with the backups' owner, not with the backups.
 
 ## 8. Watch
 
-- `https://<SITE_ADDRESS>/v1/health` answers 200 while the database and Redis do. Point an uptime check at it.
-- The worker has the same check inside its container: `docker compose ps` shows it as healthy.
+- `https://<SITE_ADDRESS>/v1/health` answers 200 while the database and Redis do. `/v1/health/worker` answers 200 while the worker
+  has been heard in the last four minutes, and 503 otherwise. Point an uptime check at both.
+- When the worker has stopped, everybody who can open the super admin panel also gets an email, and the error tracker an event. That
+  needs `SMTP_URL`, and an API that runs, so it does not replace the uptime check.
+- Once a day these are deleted: sign-ins that ended 30 days ago, the AI's answers after 90 days, records of AI calls after 13 months,
+  and mail to unknown addresses after 30 days. Customers' own mail, requests and quotes stay until they delete their workspace.
 - **System** in the super admin panel shows the database, queues, storage, document reader and AI of all customers.
 - Each workspace may use the AI for reading up to `LLM_DAILY_CALL_LIMIT` calls and `LLM_DAILY_USD_LIMIT` dollars a day, and the assistant up to
   `ASSISTANT_DAILY_CALL_LIMIT` and `ASSISTANT_DAILY_USD_LIMIT` (1,000 calls, 10 dollars). At the limit the assistant says so; reading goes on.

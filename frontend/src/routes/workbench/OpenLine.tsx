@@ -11,12 +11,15 @@ export interface LineActions {
   editQty: (line: QuoteLine, value: string) => void;
   editPrice: (line: QuoteLine, value: string) => void;
   remove: (lineId: string) => void;
+  /** A price of the rep's own, for something without a price or that is not in the catalog. */
+  setPrice: (line: QuoteLine) => void;
+  note: (line: QuoteLine) => void;
   sendToSuppliers: (lineId: string) => void;
   substitutes: (line: QuoteLine) => void;
 }
 
 /** A line nobody has settled yet: what the buyer wrote, the question, and the answers to pick from. */
-export function OpenLine({
+export const OpenLine = React.memo(function OpenLine({
   line,
   issues,
   selected,
@@ -30,7 +33,7 @@ export function OpenLine({
   selected: boolean;
   frozen: boolean;
   canEdit: boolean;
-  onSelect: () => void;
+  onSelect: (lineId: string) => void;
   actions: LineActions;
 }) {
   const ref = useRef<HTMLLIElement>(null);
@@ -45,7 +48,7 @@ export function OpenLine({
   return (
     <li
       ref={ref}
-      onClick={onSelect}
+      onClick={() => onSelect(line.id)}
       className={`rounded-xl bg-white px-4 py-4 ${selected ? 'ring-2 ring-blue-600' : ''}`}
     >
       <div className="flex items-start gap-3">
@@ -110,6 +113,9 @@ export function OpenLine({
               <button type="button" className="btn btn-quiet" onClick={() => actions.search(line.id)}>
                 Search the catalog
               </button>
+              <button type="button" className="btn btn-quiet" onClick={() => actions.setPrice(line)}>
+                {unmatched ? 'Quote without a catalog item' : 'Enter a price'}
+              </button>
               <button type="button" className="btn btn-quiet" onClick={() => actions.sendToSuppliers(line.id)}>
                 Request supplier price
               </button>
@@ -122,4 +128,4 @@ export function OpenLine({
       </div>
     </li>
   );
-}
+});

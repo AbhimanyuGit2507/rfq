@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpStatus, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { page, pageLimit } from '../../common/page-limit.js';
 import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
@@ -26,20 +27,22 @@ export class OrdersController {
   ) {}
 
   @Get()
-  async list(@CurrentSession() session: AuthenticatedSession) {
+  async list(@CurrentSession() session: AuthenticatedSession, @Query('status') status?: string, @Query('limit') limitRaw?: string) {
+    const limit = pageLimit(limitRaw, 100);
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const visible = await visiblePage(tx, session, 'order', { limit: 100 });
-      const items = await tx.inboundOrder.findMany({
-        ...(visible ? { where: { id: { in: visible } } } : {}),
+      const visible = await visiblePage(tx, session, 'order', { limit: limit + 1, status });
+      const rows = await tx.inboundOrder.findMany({
+        where: { ...(status ? { status } : {}), ...(visible ? { id: { in: visible } } : {}) },
         include: { differences: true, lines: true },
         orderBy: { created_at: 'desc' },
-        take: 100,
+        take: limit + 1,
       });
+      const { items, hasMore } = page(rows, limit);
       const customers = await tx.customer.findMany({
         where: { id: { in: items.flatMap((o) => o.customer_id ?? []) } },
         select: { id: true, name: true },
       });
-      return { items: items.map((o) => ({ ...o, customer: customers.find((c) => c.id === o.customer_id) ?? null })) };
+      return { items: items.map((o) => ({ ...o, customer: customers.find((c) => c.id === o.customer_id) ?? null })), hasMore };
     });
   }
 

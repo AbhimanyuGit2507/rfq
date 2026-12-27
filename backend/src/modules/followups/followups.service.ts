@@ -1,5 +1,4 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { getRegionPack } from '@cd/vertical-packs';
 import { reportError } from '../../common/error-tracking.js';
 import { AppError } from '../../common/errors.js';
 import { planEnded } from '../billing/plan.service.js';
@@ -122,7 +121,8 @@ export class FollowupsService {
     for (const f of due) {
       const quote = await this.tenancy.withTenant(tenantId, async (tx) => {
         const current = await tx.followup.findUnique({ where: { id: f.id } });
-        if (!current || current.status !== 'scheduled') return null;
+        // Another run, or a person, has dealt with this one. The later ones are still wanted.
+        if (current?.status !== 'scheduled') return 'done' as const;
         const q = await tx.quotation.findUnique({ where: { id: f.quotation_id } });
         if (!q || q.outcome) return null;
         const v = await tx.quoteVersion.findUnique({
@@ -134,11 +134,11 @@ export class FollowupsService {
             },
           },
         });
-        const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId } });
-        return { q, v, currency: getRegionPack(settings?.region_pack).currency };
+        return { q, v };
       });
 
-      if (!quote || !quote.v) {
+      if (quote === 'done') continue;
+      if (!quote?.v) {
         await this.tenancy.withTenant(tenantId, (tx) =>
           this.cancelAllForQuotation(tx, f.quotation_id, 'outcome_set'),
         );
@@ -159,7 +159,7 @@ export class FollowupsService {
       }
 
       const subject = `Follow-up: Quote ${quote.q.quote_number}`;
-      const body = `Hi ${hdr.contactName ?? 'there'},\n\n${opener}\n\nQuote ${quote.q.quote_number} total: ${quote.currency} ${Number(quote.v.total ?? 0).toFixed(2)} (valid until ${hdr.validUntil ?? 'TBD'}).\n\nPlease let us know if we can help move this forward.`;
+      const body = `Hi ${hdr.contactName ?? 'there'},\n\n${opener}\n\nQuote ${quote.q.quote_number} total: ${hdr.currency ?? 'USD'} ${Number(quote.v.total ?? 0).toFixed(2)} (valid until ${hdr.validUntil ?? 'TBD'}).\n\nPlease let us know if we can help move this forward.`;
 
       const wonRace = await this.tenancy.withTenant(tenantId, async (tx) => {
         const claimed = await tx.followup.updateMany({
@@ -189,6 +189,20 @@ export class FollowupsService {
     }
 
     return drafted;
+  }
+
+  async editText(tenantId: string, id: string, userId: string, text: { subject: string; body: string }) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
+      const { count } = await tx.followup.updateMany({
+        where: { id, status: 'drafted' },
+        data: { draft_subject: text.subject, draft_body: text.body, updated_at: new Date() },
+      });
+      const f = await tx.followup.findUnique({ where: { id } });
+      if (!f) throw new AppError('NOT_FOUND', 'Follow-up not found', HttpStatus.NOT_FOUND);
+      if (count === 0) throw new AppError('INVALID_TRANSITION', 'This follow-up is not waiting to be sent any more', HttpStatus.CONFLICT);
+      await this.audit.log(tx, { tenantId, actorType: 'user', actorId: userId, action: 'followup.edited', entity: 'followup', entityId: id });
+      return f;
+    });
   }
 
   async updateStatus(

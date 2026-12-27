@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -60,9 +60,9 @@ export function Modal({
     >
       <div className="flex items-start justify-between px-5 pt-5">
         <div>
-          <h1 id={titleId} className="text-lg font-semibold text-slate-900">
+          <h2 id={titleId} className="text-lg font-semibold text-slate-900">
             {title}
-          </h1>
+          </h2>
           {subtitle && <p className="mt-0.5 text-sm text-slate-600">{subtitle}</p>}
         </div>
         <button
@@ -79,3 +79,39 @@ export function Modal({
   );
 }
 
+/** Why it was not saved, inside the dialog that is still open. */
+export function Problem({ text }: { text: string | null | undefined }) {
+  if (!text) return null;
+  return (
+    <p role="alert" className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
+      {text}
+    </p>
+  );
+}
+
+/** Asks before something that cannot be taken back. */
+export function ConfirmDialog({ title, text, action, onConfirm, onClose }: { title: string; text?: React.ReactNode; action: string; onConfirm: () => unknown; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal open onClose={onClose} title={title} maxWidthClass="max-w-md">
+      {text && <div className="text-sm text-slate-700">{text}</div>}
+      <div className="mt-5 flex justify-end gap-2">
+        <button type="button" className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          autoFocus
+          className="btn btn-primary"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void Promise.resolve(onConfirm()).finally(() => setBusy(false));
+          }}
+        >
+          {action}
+        </button>
+      </div>
+    </Modal>
+  );
+}

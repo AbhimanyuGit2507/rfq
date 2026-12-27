@@ -103,6 +103,8 @@
     font-size: 0.90625rem;
     line-height: 1.5;
     color: var(--color-slate-900);
+    /* A long part number or link stays inside its box. */
+    overflow-wrap: break-word;
   }
 
   .font-mono,

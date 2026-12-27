@@ -370,3 +370,28 @@ def test_pdf_heading_in_a_side_column_that_spans_its_items_is_given_to_each_of_t
     page.insert_textbox(fitz.Rect(40, 220, 540, 400), "Please quote the items above for delivery to our yard. " * 6, fontsize=10)
     table = parse_pdf(ID, doc.tobytes())["tables"][0]
     assert table["rows"] == [["Zinc nuts", "M8", "10"], ["Zinc nuts", "M10", "20"], ["Washers", "M8", "30"]]
+
+
+HEAD = "Qty,UOM,Part\n"
+
+
+def test_items_after_a_gap_of_blank_rows_are_kept():
+    out = parse_csv("a", (HEAD + "5,EA,HB-1\n" + ",,\n" * 8 + "7,EA,HB-2\n" + ",,\n" * 300).encode())
+    assert [r[2] for r in out["tables"][0]["rows"]] == ["HB-1", "HB-2"]
+    assert out["warnings"] == []
+
+
+def test_items_under_the_total_are_reported_and_not_lost_in_silence():
+    below = parse_csv("a", (HEAD + "5,EA,HB-1\nTotal,,5\n,,\nPlease also add\n7,EA,HB-2\n").encode())
+    assert [r[2] for r in below["tables"][0]["rows"]] == ["HB-1"]
+    assert below["warnings"] == ["There is more under the total in “CSV”, from row 6 on, that was not read"]
+    # What a list ends with anyway is nothing to look at.
+    usual = parse_csv("a", (HEAD + "5,EA,HB-1\nTotal,,5\nTax,8%,1.20\nFreight,,40\nGrand total,,46.20\nPrepared by Jo, 555-0100\n").encode())
+    assert usual["warnings"] == []
+
+
+def test_a_file_with_nothing_in_it_is_reported():
+    assert parse_csv("a", b"")["warnings"] == ["There are no items in this file"]
+    book = io.BytesIO()
+    openpyxl.Workbook().save(book)
+    assert parse_xlsx("a", book.getvalue())["warnings"] == ["There are no items in this file"]

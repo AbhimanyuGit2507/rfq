@@ -17,3 +17,6 @@ golden/real/
 *.tsbuildinfo
 
 infra/production.env
+
+infra/certs/*
+!infra/certs/README.md

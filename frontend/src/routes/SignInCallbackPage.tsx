@@ -3,8 +3,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiFetch, ApiError, setCsrfToken } from '../api/client';
 import { Brand } from '../components/PublicPage';
-import { useToast } from '../components/ui';
+import { usePageTitle, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
+import { placeToReturn } from '../lib/return-to';
 
 type Finished = { done: 'signed_in'; csrfToken: string; to: string } | { done: 'code_needed'; pendingToken: string } | { done: 'connected'; name: string };
 
@@ -16,6 +17,7 @@ export function SignInCallbackPage() {
   const { session } = useAuth();
   const [params] = useSearchParams();
   const [problem, setProblem] = useState<string | null>(null);
+  usePageTitle('Sign in');
   const used = useRef(false);
 
   useEffect(() => {
@@ -38,7 +40,7 @@ export function SignInCallbackPage() {
         }
         await qc.refetchQueries({ queryKey: ['auth', 'me'] });
         if (res.done === 'connected') notify('success', `You can now sign in with ${res.name}`);
-        navigate(res.done === 'connected' ? '/email' : res.to, { replace: true });
+        navigate(res.done === 'connected' ? '/email' : res.to === '/today' ? placeToReturn() : res.to, { replace: true });
       } catch (err) {
         setProblem(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection and try again.');
       }

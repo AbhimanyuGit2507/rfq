@@ -8,11 +8,14 @@ import { PlanNoticesService } from '../billing/plan-notices.service.js';
 import { PlanService } from '../billing/plan.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
+import { TenancyService } from '../tenancy/tenancy.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { ExportsService } from './exports.service.js';
 
 const ALERTS = 'alerts.email';
+const FORGET = 'maintenance.forget';
+const DAY = 86_400_000;
 
 /** Hourly housekeeping: expired downloads, and workspaces whose deletion is due (§23.6). */
 @Injectable()
@@ -26,6 +29,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly alerts: AlertsService,
     private readonly plans: PlanService,
     private readonly planNotices: PlanNoticesService,
+    private readonly tenancy: TenancyService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -37,6 +41,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
       { every: 60 * 60_000 },
       { name: 'maintenance.tick', opts: { removeOnComplete: true, removeOnFail: 20 } },
     );
+    await this.queue.upsertJobScheduler('forget-tick', { every: 24 * 60 * 60_000 }, { name: FORGET, opts: { removeOnComplete: true, removeOnFail: 20 } });
     await this.queue.upsertJobScheduler('alerts-tick', { every: 5 * 60_000 }, { name: ALERTS, opts: { removeOnComplete: true, removeOnFail: 20 } });
   }
 
@@ -45,13 +50,25 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
       for (const t of await this.platform.listActiveTenants()) await this.attempt('alert emails', t.id, () => this.alerts.runFor(t.id));
       return;
     }
+    if (job.name === FORGET) return this.forgetOld();
     await this.deleteDueWorkspaces();
-    await this.platform.forgetOld();
     for (const t of await this.platform.listActiveTenants()) {
       await this.attempt('export clean-up', t.id, () => this.exportsSvc.cleanUp(t.id));
       await this.attempt('plan notices', t.id, () => this.planNotices.runFor(t.id));
       await this.attempt('kept mail', t.id, () => this.plans.readKeptMail(t.id));
       await this.attempt('weekly results', t.id, () => this.weekly.runFor(t.id));
+    }
+  }
+
+  /** Once a day: what nobody needs any more. Requests, quotes and the customer's own mail stay. */
+  async forgetOld(today = Date.now()): Promise<void> {
+    await this.platform.forgetOld();
+    await this.storage.deleteOlderThan('quarantine/', new Date(today - 30 * DAY));
+    for (const t of await this.platform.listActiveTenants()) {
+      await this.attempt('old AI answers', t.id, async () => {
+        await this.storage.deleteOlderThan(`llm/${t.id}/`, new Date(today - 90 * DAY));
+        await this.tenancy.withTenant(t.id, (tx) => tx.$executeRaw`DELETE FROM public.llm_calls WHERE created_at < now() - interval '13 months'`);
+      });
     }
   }
 

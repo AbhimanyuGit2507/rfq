@@ -4,6 +4,7 @@ import { limitProblem, limitsOf, MONEY_LIMITS, MONEY_WORDS, type MoneyKind, type
 import { apiFetch, ApiError } from '../api/client';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/ui';
+import { inUsualCurrency, usualSign } from '../lib/format';
 
 /** Sets from when on something counts as an exception, and says what the report then does. */
 export function LimitsForm({ kind, limits, onClose }: { kind: MoneyKind; limits: MoneyLimits; onClose: () => void }) {
@@ -43,7 +44,7 @@ export function LimitsForm({ kind, limits, onClose }: { kind: MoneyKind; limits:
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="label" htmlFor="limit-amount">
-                Leave out amounts under ($)
+                Leave out amounts under ({usualSign()})
               </label>
               <input id="limit-amount" type="number" inputMode="decimal" min={0} step="any" required value={amount} onChange={(e) => setAmount(e.target.value)} className="field" />
             </div>
@@ -59,7 +60,7 @@ export function LimitsForm({ kind, limits, onClose }: { kind: MoneyKind; limits:
           </div>
         )}
         <p className={problem ? 'text-red-700' : 'text-slate-600'} aria-live="polite">
-          {problem ?? (on ? MONEY_WORDS[kind].how(wanted) : 'Its open exceptions disappear until you turn it on again. Resolved and dismissed ones stay.')}
+          {(problem && inUsualCurrency(problem)) ?? (on ? inUsualCurrency(MONEY_WORDS[kind].how(wanted)) : 'Its open exceptions disappear until you turn it on again. Resolved and dismissed ones stay.')}
         </p>
         <div className="flex flex-wrap gap-2">
           <button type="submit" className="btn btn-primary" disabled={busy || Boolean(problem)}>

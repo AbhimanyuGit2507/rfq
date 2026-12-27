@@ -123,6 +123,7 @@ export function SystemPage() {
   const parts: Array<[string, boolean, string, string]> = data
     ? [
         ['Database', data.database, 'Works', 'Does not answer'],
+        ['Worker', data.worker, 'Works', 'Has stopped. New mail is kept and not read until it runs again.'],
         ['Queue', data.redis, 'Works', 'Does not answer'],
         ['File storage', data.storage, 'Works', 'Does not answer'],
         ['Document reader', data.reader, 'Works', 'Does not answer. Requests wait.'],

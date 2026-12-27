@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { formatDate, formatMoney } from '../lib/format';
+import { formatDate, formatMoney, usualCurrency } from '../lib/format';
 
 export interface Over {
   step: 'day' | 'week' | 'month';
@@ -17,7 +17,7 @@ export function roundUp(most: number): number {
 }
 
 const compact = (n: number) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: n < 10 ? 2 : 0, ...(n >= 10_000 ? { notation: 'compact' as const, maximumFractionDigits: 1 } : {}) }).format(n);
+  new Intl.NumberFormat('en-US', { style: 'currency', currency: usualCurrency(), maximumFractionDigits: n < 10 ? 2 : 0, ...(n >= 10_000 ? { notation: 'compact' as const, maximumFractionDigits: 1 } : {}) }).format(n);
 
 const named = (step: Over['step'], from: string) =>
   step === 'month'

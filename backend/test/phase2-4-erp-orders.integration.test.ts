@@ -271,6 +271,26 @@ describe('ERP write-back and purchase orders', () => {
     expect(qb.docs).toHaveLength(before + 1);
   });
 
+  it('does not claim a change is in the ERP when an earlier attempt had already written the document', async () => {
+    const quote = await approvedQuote();
+    const before = qb.docs.length;
+    qb.offlineAfterCommit = true;
+    await write(quote.id).expect(502);
+    const sent = (await logOf(quote.id)).request_payload as { lines: Array<{ qty: string }> };
+
+    // Someone corrects the quantity while nobody knows whether the first attempt arrived.
+    await inTenant(async (tx) => {
+      await tx.quoteVersion.updateMany({ where: { quotation_id: quote.id }, data: { frozen_at: null } });
+      const v = await tx.quoteVersion.findFirstOrThrow({ where: { quotation_id: quote.id } });
+      await tx.quoteLine.updateMany({ where: { version_id: v.id }, data: { qty: '999' } });
+    });
+    qb.online = true;
+    const res = await write(quote.id).expect(201);
+    expect(res.body).toMatchObject({ status: 'SUCCESS', request_payload: { lines: [{ qty: sent.lines[0]!.qty }] } });
+    expect(res.body.differences).toEqual([expect.stringMatching(/already in the ERP.*before it was changed/)]);
+    expect(qb.docs).toHaveLength(before + 1);
+  });
+
   it('stops when freight or a non-catalog line has no ERP item, and writes both once they are mapped', async () => {
     const quote = await approvedQuote({ freight: '35.00', extraLine: { text: 'Cut to length', qty: '3', uom: 'FT', price: '4.00' } });
     const before = qb.docs.length;

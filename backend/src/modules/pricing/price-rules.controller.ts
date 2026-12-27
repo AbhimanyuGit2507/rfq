@@ -11,6 +11,7 @@ import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { assertCustomer, assertItem } from '../tenancy/belongs.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
 const TestRuleSchema = z.object({
@@ -22,6 +23,10 @@ const TestRuleSchema = z.object({
   standardCost: z.string().default('12.00'),
   priceLevel: z.string().nullable().optional(),
 });
+
+const { ruleType, rulePayload } = PriceRuleCreateSchema.shape;
+// Without the default a create has: leaving the priority out must not change it.
+const PatchRuleSchema = z.object({ ruleType, rulePayload }).partial().extend({ priority: z.number().int().min(0).max(10000).optional() });
 
 @Controller('v1/price-rules')
 export class PriceRulesController {
@@ -36,12 +41,20 @@ export class PriceRulesController {
       const items = await tx.customerPriceRule.findMany({
         orderBy: [{ priority: 'asc' }, { created_at: 'desc' }],
         where: { source: 'ADMIN' },
-        take: 200,
+        take: 1000,
       });
       // Rules read from the ERP are replaced on every sync, so they are counted here and changed there.
       const fromErp = await tx.customerPriceRule.count({ where: { source: 'ERP_IMPORT' } });
       const fromFile = await tx.customerPriceRule.count({ where: { source: 'FILE_IMPORT' } });
-      return { items, fromErp, fromFile };
+      const customers = await tx.customer.findMany({ where: { id: { in: items.flatMap((r) => r.customer_id ?? []) } }, select: { id: true, name: true } });
+      const goods = await tx.catalogItem.findMany({ where: { id: { in: items.flatMap((r) => r.catalog_item_id ?? []) } }, select: { id: true, sku: true } });
+      const nameOf = new Map(customers.map((c) => [c.id, c.name]));
+      const skuOf = new Map(goods.map((g) => [g.id, g.sku]));
+      return {
+        items: items.map((r) => ({ ...r, customerName: nameOf.get(r.customer_id ?? '') ?? null, itemSku: skuOf.get(r.catalog_item_id ?? '') ?? null })),
+        fromErp,
+        fromFile,
+      };
     });
   }
 
@@ -63,6 +76,8 @@ export class PriceRulesController {
     }
 
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      await assertCustomer(tx, body.customerId);
+      await assertItem(tx, body.catalogItemId);
       const created = await tx.customerPriceRule.create({
         data: {
           tenant_id: session.tenantId,
@@ -95,7 +110,7 @@ export class PriceRulesController {
   async patch(
     @CurrentSession() session: AuthenticatedSession,
     @Param('id') id: string,
-    @Body() body: Partial<z.infer<typeof PriceRuleCreateSchema>>,
+    @Body(new ZodValidationPipe(PatchRuleSchema)) body: z.infer<typeof PatchRuleSchema>,
   ) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const existing = await tx.customerPriceRule.findUnique({ where: { id } });

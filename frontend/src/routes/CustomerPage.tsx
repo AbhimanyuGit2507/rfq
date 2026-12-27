@@ -2,13 +2,16 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
-import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
+import { ConfirmDialog, Modal, Problem } from '../components/Modal';
+import { PageHeader, SectionCard, StatusBadge, Unopened, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { useTeam } from '../lib/team';
 import { CustomerMemory } from './CustomerMemory';
 import { customerNumber, formatDate, formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 
 interface CustomerDetail {
+  /** The name and terms are read from the ERP, and changed there. */
+  keptByErp: boolean;
   customer: {
     name: string;
     erp_customer_id: string;
@@ -16,7 +19,7 @@ interface CustomerDetail {
     owner_user_id: string | null;
     owner_name: string | null;
     email_domains: string[];
-    contacts: Array<{ id: string; name: string | null; email: string }>;
+    contacts: Array<{ id: string; name: string | null; email_norm: string | null }>;
     ship_tos: Array<{ id: string; label: string | null; address: unknown }>;
   };
   history: Array<{
@@ -78,13 +81,14 @@ const none = (text: string) => <p className="text-sm text-slate-600">{text}</p>;
 /** Everything about one buyer, so a rep can answer them without searching. */
 export function CustomerPage() {
   const { id } = useParams();
-  const { data, error } = useQuery({
+  const canManage = useAuth().can('rules:manage');
+  const [editing, setEditing] = useState(false);
+  const { data, error, refetch } = useQuery({
     queryKey: ['customers', id],
     queryFn: () => apiFetch<CustomerDetail>(`/v1/customers/${id}`),
   });
 
-  if (error) return <p className="p-6 text-slate-700">That customer was not found.</p>;
-  if (!data) return <p className="p-6 text-slate-600">Loading…</p>;
+  if (!data) return <Unopened what="the customer" error={error} onRetry={() => void refetch()} back={{ to: '/customers', label: 'All customers' }} />;
   const { customer, history, quotes, orders } = data;
 
   return (
@@ -93,9 +97,16 @@ export function CustomerPage() {
         title={customer.name}
         subtitle={[`Customer ${customerNumber(customer.erp_customer_id)}`, customer.terms, customer.email_domains.join(', ')].filter(Boolean).join(', ')}
         actions={
-          <Link to="/customers" className="btn">
-            All customers
-          </Link>
+          <>
+            <Link to="/customers" className="btn">
+              All customers
+            </Link>
+            {canManage && (
+              <button type="button" className="btn" onClick={() => setEditing(true)}>
+                Edit details
+              </button>
+            )}
+          </>
         }
       />
       <div className="page grid gap-5 lg:grid-cols-3">
@@ -165,23 +176,8 @@ export function CustomerPage() {
           <SectionCard title="Sales rep">
             <Rep id={id!} owner={customer.owner_user_id} ownerName={customer.owner_name} />
           </SectionCard>
-          <SectionCard title="People">
-            {!customer.contacts.length ? (
-              none('No contacts yet.')
-            ) : (
-              <ul className="space-y-2 text-sm">
-                {customer.contacts.map((c) => (
-                  <li key={c.id}>
-                    {c.name && <span className="block font-medium">{c.name}</span>}
-                    {c.email && (
-                      <a href={`mailto:${c.email}`} className="link break-all">
-                        {c.email}
-                      </a>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
+          <SectionCard title="Contacts">
+            <Contacts id={id!} contacts={customer.contacts} canManage={canManage} />
           </SectionCard>
           {customer.ship_tos.length > 0 && (
             <SectionCard title="Delivery addresses">
@@ -214,6 +210,151 @@ export function CustomerPage() {
           <CustomerMemory key={id} customerId={id!} customerName={customer.name} />
         </div>
       </div>
+      {editing && <EditCustomer id={id!} customer={customer} keptByErp={data.keptByErp} onClose={() => setEditing(false)} />}
     </div>
+  );
+}
+
+/** Saves something about a customer. Null when it worked, else why not. */
+function useSave(id: string) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const save = async (path: string, method: string, body?: unknown) => {
+    setBusy(true);
+    try {
+      await apiFetch(`/v1/customers/${id}${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+      await qc.invalidateQueries({ queryKey: ['customers'] });
+      return null;
+    } catch (err) {
+      return err instanceof ApiError ? err.message : 'This was not saved. Check your connection and try again.';
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { save, busy };
+}
+
+function EditCustomer({ id, customer, keptByErp, onClose }: { id: string; customer: CustomerDetail['customer']; keptByErp: boolean; onClose: () => void }) {
+  const { notify } = useToast();
+  const { save, busy } = useSave(id);
+  const [name, setName] = useState(customer.name);
+  const [terms, setTerms] = useState(customer.terms ?? '');
+  const [domains, setDomains] = useState(customer.email_domains.join(', '));
+  const [problem, setProblem] = useState<string | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const emailDomains = domains.split(/[\s,;]+/).filter(Boolean);
+    const why = await save('', 'PATCH', { emailDomains, ...(keptByErp ? {} : { name, terms: terms.trim() || null }) });
+    if (why) return setProblem(why);
+    notify('success', 'Customer saved');
+    onClose();
+  };
+  return (
+    <Modal open onClose={onClose} title={customer.name} subtitle={keptByErp ? 'The name and payment terms come from your ERP. Change them there.' : undefined}>
+      <Problem text={problem} />
+      <form onSubmit={(e) => void submit(e)} className="space-y-4">
+        {!keptByErp && (
+          <>
+            <label className="block">
+              <span className="label">Company name</span>
+              <input required maxLength={200} className="field" value={name} onChange={(e) => setName(e.target.value)} />
+            </label>
+            <label className="block">
+              <span className="label">Payment terms</span>
+              <input maxLength={100} className="field" placeholder="Net 30" value={terms} onChange={(e) => setTerms(e.target.value)} />
+            </label>
+          </>
+        )}
+        <label className="block">
+          <span className="label">Email domains</span>
+          <input className="field" placeholder="theircompany.com, theirothername.com" value={domains} onChange={(e) => setDomains(e.target.value)} />
+          <span className="mt-1 block text-xs text-slate-600">Requests from these domains are matched to this customer.</span>
+        </label>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            Save customer
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function Contacts({ id, contacts, canManage }: { id: string; contacts: CustomerDetail['customer']['contacts']; canManage: boolean }) {
+  const { notify } = useToast();
+  const { save, busy } = useSave(id);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [leaving, setLeaving] = useState<CustomerDetail['customer']['contacts'][number] | null>(null);
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const why = await save('/contacts', 'POST', { name: name.trim(), email: email.trim() });
+    if (why) return notify('error', why);
+    setName('');
+    setEmail('');
+    setAdding(false);
+  };
+  return (
+    <>
+      {!contacts.length ? (
+        none('No contacts yet.')
+      ) : (
+        <ul className="space-y-2 text-sm">
+          {contacts.map((c) => (
+            <li key={c.id} className="flex items-start justify-between gap-3">
+              <span className="min-w-0">
+                {c.name && <span className="block font-medium">{c.name}</span>}
+                {c.email_norm && (
+                  <a href={`mailto:${c.email_norm}`} className="link break-all">
+                    {c.email_norm}
+                  </a>
+                )}
+              </span>
+              {canManage && (
+                <button type="button" className="link shrink-0" aria-label={`Remove ${c.name ?? c.email_norm}`} onClick={() => setLeaving(c)}>
+                  Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canManage &&
+        (adding ? (
+          <form onSubmit={(e) => void add(e)} className="mt-3 space-y-2">
+            <input aria-label="Name of the contact" placeholder="Name" required className="field" value={name} onChange={(e) => setName(e.target.value)} />
+            <input aria-label="Email of the contact" type="email" required placeholder="Email" className="field" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <div className="flex gap-2">
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                Add contact
+              </button>
+              <button type="button" className="btn" onClick={() => setAdding(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <button type="button" className="btn mt-3" onClick={() => setAdding(true)}>
+            Add a contact
+          </button>
+        ))}
+      {leaving && (
+        <ConfirmDialog
+          title={`Remove ${leaving.name ?? leaving.email_norm}?`}
+          text="Requests from this address are then matched by the email domain only."
+          action="Remove contact"
+          onClose={() => setLeaving(null)}
+          onConfirm={async () => {
+            const why = await save(`/contacts/${leaving.id}`, 'DELETE');
+            if (why) notify('error', why);
+            setLeaving(null);
+          }}
+        />
+      )}
+    </>
   );
 }

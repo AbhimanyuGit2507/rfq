@@ -33,6 +33,7 @@ export interface QuoteLine {
   source_via: string | null;
   alternatives: Suggestion[] | null;
   note: string | null;
+  lead_time_days: number | null;
 }
 
 export interface QuoteIssue {

@@ -2,15 +2,20 @@ import crypto from 'node:crypto';
 import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { simpleParser } from 'mailparser';
+import { type Attachment, type ParsedMail, simpleParser } from 'mailparser';
 import sanitizeHtml from 'sanitize-html';
 import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
+import { logJson } from '../../common/logger.js';
+import { keyName, storable } from '../../common/storable.js';
 import { BUYER_REPLIED, FollowupsService } from '../followups/followups.service.js';
 import { htmlToText } from './html-text.js';
+import { OperatorAlarms } from '../operator/alarms.service.js';
 import { PlatformService } from '../platform/platform.service.js';
+import { RedisService } from '../redis/redis.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { assertUploadKey } from '../storage/tenant-keys.js';
+import { assertCustomer } from '../tenancy/belongs.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js';
 import { inTurn } from '../understanding/turns.js';
@@ -47,6 +52,28 @@ export function sanitiseEmailHtml(html: string): string {
   });
 }
 
+/** Messages inside messages inside messages. Nobody forwards deeper than this. */
+const MAX_NESTED = 3;
+
+const textOf = (mail: ParsedMail): string => (mail.text?.trim() ? mail.text : htmlToText(mail.html || ''));
+
+/** What an email says and brings. A message attached to it counts as if it had been forwarded, with its own files. */
+async function unfold(mail: ParsedMail, depth = 0): Promise<{ text: string; files: Attachment[] }> {
+  const texts = [textOf(mail)];
+  const files: Attachment[] = [];
+  for (const file of mail.attachments) {
+    if (file.contentType !== 'message/rfc822' || depth >= MAX_NESTED) {
+      files.push(file);
+      continue;
+    }
+    const inner = await simpleParser(file.content, { skipHtmlToText: true });
+    const opened = await unfold(inner, depth + 1);
+    texts.push(`---------- Forwarded message ----------\nFrom: ${inner.from?.text ?? ''}\nSubject: ${inner.subject ?? ''}\n\n${opened.text}`);
+    files.push(...opened.files);
+  }
+  return { text: texts.filter((t) => t.trim()).join('\n\n'), files };
+}
+
 const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024;
 
 /** The same words again within this time are the same request sent twice. */
@@ -59,6 +86,8 @@ export class IntakeService {
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
     private readonly followups: FollowupsService,
+    private readonly alarms: OperatorAlarms,
+    private readonly redis: RedisService,
     @InjectQueue(QUEUES.INTAKE) private readonly intakeQueue: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) private readonly understandQueue: Queue,
   ) {}
@@ -77,6 +106,18 @@ export class IntakeService {
     if (!route) {
       const quarantineKey = `quarantine/${yyyy}/${mm}/${id}.eml`;
       await this.storage.putObject(quarantineKey, params.rawMime, 'message/rfc822');
+      const address = params.recipient.trim().toLowerCase().slice(0, 320);
+      await this.platform.noteUnknownMail(address);
+      logJson('warn', 'Mail came in for an unknown address', { address, rawKey: quarantineKey });
+      await this.alarms.raise(
+        'unknown-mail',
+        'Mail came in for an address that belongs to nobody',
+        [
+          `It was sent to ${address}. No customer has this address, or their workspace is switched off, so it was not read.`,
+          'It may be spam, or the address was mistyped in the rule that forwards a customer’s mail. The email is kept for 30 days.',
+        ],
+        'This email comes at most once a day. The super admin panel lists every such address.',
+      );
       return { status: 'quarantined', rawKey: quarantineKey };
     }
 
@@ -93,7 +134,7 @@ export class IntakeService {
         rawKey,
         requestId: params.requestId,
       },
-      { ...DEFAULT_JOB_OPTS, jobId },
+      { ...DEFAULT_JOB_OPTS, jobId, priority: await this.arrivalTurn(route.tenant_id) },
     );
 
     return { status: 'accepted', tenantId: route.tenant_id, rawKey };
@@ -117,8 +158,7 @@ export class IntakeService {
           throw new AppError('VALIDATION_FAILED', `File ${f.filename} exceeds 40 MB limit`, HttpStatus.BAD_REQUEST);
         }
         const attachmentId = crypto.randomUUID();
-        const safeName = f.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const storageKey = `att/${params.tenantId}/${yyyy}/${mm}/${attachmentId}-${safeName}`;
+        const storageKey = `att/${params.tenantId}/${yyyy}/${mm}/${attachmentId}-${keyName(f.filename)}`;
         const putUrl = await this.storage.getPresignedPutUrl(storageKey, f.mimeType);
         return { attachmentId, filename: f.filename, storageKey, putUrl };
       }),
@@ -144,12 +184,13 @@ export class IntakeService {
     // The browser asks again after an error. The upload is then already saved, and what may be
     // missing is only its place in the queue.
     const uploadRef = `upload:${params.uploadId}`;
-    const saved = await this.tenancy.withTenant(params.tenantId, (tx) =>
-      tx.message.findFirst({
+    const saved = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await assertCustomer(tx, params.customerId);
+      return tx.message.findFirst({
         where: { channel: 'UPLOAD', external_message_id: uploadRef },
         include: { rfqs: { select: { id: true } } },
-      }),
-    );
+      });
+    });
     if (saved) {
       if (saved.rfqs.length === 0) {
         await this.enqueueClassify({
@@ -264,6 +305,15 @@ export class IntakeService {
     return { messageId: msgId, rfqIds: [] };
   }
 
+  /** How many emails this distributor got within the minute: a pile of theirs lets a single one of somebody else go first. */
+  private async arrivalTurn(tenantId: string): Promise<number> {
+    const key = `intake:turn:${tenantId}:${Math.floor(Date.now() / 60_000)}`;
+    const redis = this.redis.getClient();
+    const turn = await redis.incr(key);
+    if (turn === 1) await redis.expire(key, 120);
+    return turn;
+  }
+
   /**
    * The message this one repeats word for word, or null. Buyers send the same order every week, so
    * only a recent one counts; after that the fingerprint belongs to the new message.
@@ -352,6 +402,7 @@ export class IntakeService {
     channel: string;
     rawKey: string;
     requestId: string;
+    receivedAt?: Date;
   }): Promise<{ messageId: string; duplicate: boolean; autoReply: boolean }> {
     // A retry of this job after the message was saved: only the hand-over to the next stage is left.
     const saved = await this.tenancy.withTenant(params.tenantId, (tx) =>
@@ -370,32 +421,37 @@ export class IntakeService {
 
     const rawBuf = await this.storage.getObjectBuffer(params.rawKey);
     const parsed = await simpleParser(rawBuf, { skipHtmlToText: true });
+    const { text, files } = await unfold(parsed);
 
-    const extMsgId = parsed.messageId ?? null;
-    const inReplyTo = parsed.inReplyTo ?? null;
-    const references = Array.isArray(parsed.references)
-      ? parsed.references
-      : parsed.references
-        ? [parsed.references]
-        : [];
+    const orNull = (value: string | null | undefined) => (value ? storable(value) : null);
+    const extMsgId = orNull(parsed.messageId);
+    const inReplyTo = orNull(parsed.inReplyTo);
+    const references = [parsed.references ?? []].flat().map(storable);
     const fromFirst = parsed.from?.value?.[0];
-    const senderAddress = (fromFirst?.address ?? 'unknown@unknown.invalid').toLowerCase();
-    const senderName = fromFirst?.name ?? null;
-    const subject = parsed.subject ?? null;
-    const bodyText = parsed.text?.trim() ? parsed.text : htmlToText(parsed.html || '');
-    const receivedAt = parsed.date ?? new Date();
+    const senderAddress = storable(fromFirst?.address || 'unknown@unknown.invalid').toLowerCase();
+    const senderName = orNull(fromFirst?.name);
+    const subject = orNull(parsed.subject);
+    const bodyText = storable(text);
+    // The date in an email is whatever the sender's computer thinks it is.
+    const receivedAt = params.receivedAt ?? new Date();
 
     const toAddresses = (Array.isArray(parsed.to) ? parsed.to : parsed.to ? [parsed.to] : [])
-      .flatMap((a) => a.value.map((v) => v.address ?? ''))
+      .flatMap((a) => a.value.map((v) => storable(v.address ?? '')))
       .filter(Boolean);
     const ccAddresses = (Array.isArray(parsed.cc) ? parsed.cc : parsed.cc ? [parsed.cc] : [])
-      .flatMap((a) => a.value.map((v) => v.address ?? ''))
+      .flatMap((a) => a.value.map((v) => storable(v.address ?? '')))
       .filter(Boolean);
 
     const autoSub = String(parsed.headers.get('auto-submitted') ?? '').toLowerCase();
     const xAuto = String(parsed.headers.get('x-autoreply') ?? '').toLowerCase();
+    // "auto-generated" is also what a purchasing system puts on the requests it sends. Only what a mail server
+    // wrote about a message of ours is an answer nobody has to read.
+    const isReport =
+      /^(?:mailer-daemon|postmaster)@/i.test(senderAddress) || /multipart\/report/i.test(String((parsed.headers.get('content-type') as { value?: string } | undefined)?.value ?? ''));
     const isAutoReply =
-      (autoSub !== '' && autoSub !== 'no') ||
+      autoSub.startsWith('auto-replied') ||
+      autoSub.startsWith('auto-notified') ||
+      (autoSub !== '' && autoSub !== 'no' && isReport) ||
       xAuto === 'yes' ||
       parsed.headers.has('x-autorespond') ||
       /^\s*(?:automatic reply|auto(?:matic)?[- ]?(?:reply|response)|out of (?:the )?office)\b/i.test(subject ?? '');
@@ -421,15 +477,15 @@ export class IntakeService {
       sha256: string;
     }> = [];
 
-    for (const att of parsed.attachments) {
+    for (const att of files) {
       const attId = crypto.randomUUID();
       const sha = sha256Hex(att.content);
-      const safeName = (att.filename ?? 'attachment.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
-      const key = `att/${params.tenantId}/${yyyy}/${mm}/${attId}-${safeName}`;
+      const filename = storable(att.filename ?? 'attachment.bin');
+      const key = `att/${params.tenantId}/${yyyy}/${mm}/${attId}-${keyName(filename)}`;
       await this.storage.putObject(key, att.content, att.contentType);
       storedAttachments.push({
         id: attId,
-        filename: att.filename ?? 'attachment.bin',
+        filename,
         mimeType: att.contentType,
         sizeBytes: att.size,
         storageKey: key,

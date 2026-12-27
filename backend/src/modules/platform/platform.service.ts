@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import pg from 'pg';
@@ -55,7 +55,7 @@ export interface PilotRequestRow {
 }
 
 @Injectable()
-export class PlatformService implements OnModuleInit, OnModuleDestroy {
+export class PlatformService implements OnModuleInit, OnApplicationShutdown {
   private pool: pg.Pool;
   private prisma: PrismaClient;
 
@@ -73,7 +73,8 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
     await this.prisma.$connect();
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** The last step of stopping: jobs and open requests still need the database before it (see StopWorkers). */
+  async onApplicationShutdown(): Promise<void> {
     await this.prisma.$disconnect();
     await this.pool.end();
   }
@@ -450,5 +451,25 @@ export class PlatformService implements OnModuleInit, OnModuleDestroy {
   async forgetOld(): Promise<void> {
     await this.prisma.$executeRaw`DELETE FROM platform.pilot_requests WHERE created_at < now() - interval '1 year'`;
     await this.prisma.$executeRaw`DELETE FROM platform.operator_sessions WHERE expires_at < now()`;
+    await this.prisma.$executeRaw`DELETE FROM platform.unknown_mail WHERE last_at < now() - interval '30 days'`;
+    await this.prisma.$executeRaw`SELECT platform.forget_old_sessions(now() - interval '30 days')`;
+  }
+
+  /** Counts mail to an address that belongs to nobody. */
+  async noteUnknownMail(address: string): Promise<void> {
+    await this.prisma.$executeRaw`
+      INSERT INTO platform.unknown_mail (address_norm) VALUES (${address})
+      ON CONFLICT (address_norm) DO UPDATE SET count = platform.unknown_mail.count + 1, last_at = now()`;
+  }
+
+  async listUnknownMail(): Promise<Array<{ address: string; count: number; lastAt: Date }>> {
+    return this.prisma.$queryRaw`
+      SELECT address_norm AS address, count, last_at AS "lastAt" FROM platform.unknown_mail
+      WHERE last_at > now() - interval '7 days' ORDER BY last_at DESC LIMIT 20`;
+  }
+
+  async operatorAddresses(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ email: string }>>`SELECT email_norm AS email FROM platform.operators WHERE disabled_at IS NULL`;
+    return rows.map((r) => r.email);
   }
 }

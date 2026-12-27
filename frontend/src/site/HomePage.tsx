@@ -124,7 +124,7 @@ export function HomePage() {
                 They get your quote as a PDF and as a page under your name, and can accept it or ask a question from a phone.
               </Step>
               <Step n={5} title="The order is in your ERP">
-                Counterdesk writes the quote and the order once, then reads them back to check.
+                Counterdesk writes the quote and the order once, then compares the total your ERP saved with the one you approved.
               </Step>
             </ol>
             <img

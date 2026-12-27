@@ -45,6 +45,7 @@ jobs:
       - run: npm run build -w @cd/contracts -w @cd/pricing -w @cd/vertical-packs -w @cd/connectors -w @cd/eval
       # The integration tests start this image by name.
       - run: docker build -t cd-sidecar-test -f infra/Dockerfile.sidecar sidecar
+      - run: test "$(docker run --rm --entrypoint id cd-sidecar-test -un)" = reader
       - run: docker run --rm -v "$PWD/sidecar/tests:/app/tests:ro" cd-sidecar-test python -m pytest -q -p no:cacheprovider tests
       - run: npm run test:integration -w @cd/backend
 
@@ -60,6 +61,12 @@ jobs:
       - run: docker run --rm cd-backend node node_modules/prisma/build/index.js version
       - run: docker build -t cd-web -f infra/Dockerfile.web .
       - run: docker run --rm cd-web caddy validate --config /etc/caddy/Caddyfile
+      # The setup for production has to be readable, and nothing in it runs as root.
+      - run: |
+          cp infra/production.env.example infra/production.env
+          VERSION=ci INTERNAL_API_KEY=ci STORAGE_ORIGIN=https://files.example docker compose -f infra/docker-compose.prod.yml config --quiet
+          test "$(docker run --rm --entrypoint id cd-web -un)" = web
+          test "$(docker run --rm --entrypoint id cd-backend -un)" = node
       # The public pages and the app come from the same server, so a wrong rule shows one in place of the other.
       - run: |
           docker run -d --name web -p 8088:80 cd-web && sleep 2
