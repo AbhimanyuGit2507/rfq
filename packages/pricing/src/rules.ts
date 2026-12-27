@@ -90,6 +90,7 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
     out.push({ code: 'OVER_APPROVAL_TOTAL', severity: 'critical', message: `Quotes over ${limit} go to a manager` });
   }
 
+  if (live?.live && live.priceNote) out.push({ code: 'PRICES_NOT_LIVE', severity: 'warning', message: live.priceNote });
   if (!live || !live.live) {
     out.push({
       code: 'PRICES_NOT_LIVE',
@@ -378,6 +379,7 @@ export const BLOCKING_CODES: ReadonlySet<string> = new Set([
   'ITEM_INACTIVE',
   'UNMATCHED_LINE',
   'MISSING_QTY',
+  'FILE_NOT_READ',
 ]);
 
 const REQUIRES_MANAGER_APPROVAL = new Set([

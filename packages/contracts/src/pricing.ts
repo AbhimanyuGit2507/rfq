@@ -47,6 +47,8 @@ export const LiveCommercialSnapshotSchema = z.object({
   live: z.boolean(),
   /** An ERP is connected but gave no answer, so the customer's own prices may be missing. */
   unchecked: z.boolean().optional(),
+  /** Prices the ERP has for this customer that could not be used, and why. */
+  priceNote: z.string().optional(),
   items: z.record(z.string(), LiveItemSchema),
   customer: z
     .object({

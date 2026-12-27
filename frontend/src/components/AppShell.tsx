@@ -107,7 +107,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   });
   const { data: orderQueue } = useQuery({
     queryKey: ['orders', 'badge'],
-    queryFn: () => apiFetch<{ items: Array<{ id: string }> }>('/v1/orders?status=pending_review'),
+    queryFn: () => apiFetch<{ items: Array<{ id: string }> }>('/v1/orders?status=open'),
     enabled: Boolean(session),
     staleTime: 15_000,
   });

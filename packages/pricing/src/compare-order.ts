@@ -2,7 +2,9 @@ import { dec } from './decimal.js';
 
 export interface CompareQuoteLine {
   quoteLineId: string;
+  /** The catalog item, or any other key an order line of the same thing has too. */
   catalogItemId: string;
+  /** What to call it: the SKU, or the description when it has none. */
   sku: string | null;
   baseQty: string;
   unitPrice: string;
@@ -25,6 +27,8 @@ export interface CompareOrderLine {
   unitFactor?: string | null;
   matchReason?: string | null;
   alternatives?: unknown[];
+  /** Quoted lines without a catalog item, any of which this line may be. */
+  quoteLines?: Array<{ quoteLineId: string; text: string }>;
 }
 
 export interface OrderDiffItem {
@@ -36,7 +40,10 @@ export interface OrderDiffItem {
     | 'PRICE_BELOW_QUOTE'
     | 'PRICE_ABOVE_QUOTE'
     | 'SHIP_TO_CHANGED'
-    | 'QUOTE_EXPIRED';
+    | 'QUOTE_EXPIRED'
+    | 'NEWER_VERSION'
+    | 'QUOTE_NOT_THEIRS'
+    | 'ACCEPTED_ONLINE';
   severity: 'info' | 'warning' | 'critical';
   orderLineId?: string;
   quoteLineId?: string;
@@ -121,7 +128,7 @@ export function compareOrder(params: {
         severity: 'critical',
         orderLineId: ol.orderLineId,
         message: `Line ${ol.lineNo}: choose the item${ol.matchReason ? `. ${ol.matchReason}` : ''}`,
-        data: { needsChoice: true, alternatives: ol.alternatives ?? [] },
+        data: { needsChoice: true, alternatives: ol.alternatives ?? [], ...(ol.quoteLines?.length ? { quoteLines: ol.quoteLines } : {}) },
       });
       continue;
     }

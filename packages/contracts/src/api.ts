@@ -66,6 +66,8 @@ export const QuoteHeaderPatchSchema = z.object({
   terms: z.string().max(5000).nullable().optional(),
   notes: z.string().max(10000).nullable().optional(),
   freight: FreightSchema.extend({ value: NonNegativeDecimalSchema }).nullable().optional(),
+  /** Somebody opened the files that could not be read, and nothing is missing from the quote. */
+  filesChecked: z.literal(true).optional(),
 });
 
 export const QuoteLinePatchSchema = z.object({

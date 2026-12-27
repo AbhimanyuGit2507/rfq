@@ -8,6 +8,7 @@ import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { keyName, storable } from '../../common/storable.js';
+import { knownToQuote } from '../customers/quote-sender.js';
 import { BUYER_REPLIED, FollowupsService } from '../followups/followups.service.js';
 import { htmlToText } from './html-text.js';
 import { OperatorAlarms } from '../operator/alarms.service.js';
@@ -581,7 +582,9 @@ export class IntakeService {
       });
 
       // Any answer from the buyer stops the reminders (§19), whatever the message turns out to say.
-      if (relatedQuoteId && !duplicateOfMessageId && !isAutoReply && !(await this.isColleague(tx, senderAddress))) {
+      // Only from them: a stranger who writes a quote number must not be able to stop anything.
+      const from = { sender_address: senderAddress, in_reply_to: inReplyTo, references_ids: references };
+      if (relatedQuoteId && !duplicateOfMessageId && !isAutoReply && !(await this.isColleague(tx, senderAddress)) && (await knownToQuote(tx, relatedQuoteId, from))) {
         await this.followups.cancelAllForQuotation(tx, relatedQuoteId, BUYER_REPLIED);
       }
 

@@ -133,4 +133,9 @@ describe('convertOrderLine', () => {
   it('assumes the base unit when the PO names none', () => {
     expect(convertOrderLine({ lineNo: 1, qty: '5', uom: null }, bolt, synonyms)).toMatchObject({ baseQty: '5.0000', sellUom: 'EA', priceFactor: '1' });
   });
+
+  it('does not take a bare number for hundreds or thousands', () => {
+    const perHundred = { ...bolt, baseUom: 'C', conversions: [{ uom: 'C', factor: '1', sellable: true }] };
+    expect(convertOrderLine({ lineNo: 1, qty: '500', uom: null }, perHundred, synonyms)).toMatchObject({ baseQty: null, priceFactor: null, problem: expect.stringContaining('No unit') });
+  });
 });

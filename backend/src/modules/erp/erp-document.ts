@@ -17,6 +17,8 @@ export interface BuiltDocument {
   doc: DraftErpDocument;
   /** Reasons the document must not be written. Nothing is ever left out of it silently. */
   problems: DocumentProblem[];
+  /** Which line each line of the document was made from. */
+  lineNos: number[];
 }
 
 export interface DocumentHead {
@@ -58,6 +60,8 @@ export interface OrderDocLine {
   item: ItemPricingData | null;
   erpItemId: string | null;
   description: string | null;
+  /** The quoted line without a catalog item that this one is, as a person matched them. */
+  offCatalog?: { text: string; uom: string; unitPrice: string; qty: string } | null;
   /** Prices this item was quoted at. */
   quoted: Array<{ baseQty: string; unitPrice: string; unitFactor: string }>;
   /** What a person decided about this line's differences. */
@@ -90,6 +94,31 @@ function freightLine(amount: string, target: Target, problems: DocumentProblem[]
   return { erpItemId: target.mapping.freightItemId ?? 'FREIGHT', amount: roundHalfUp(dec(amount), 2) };
 }
 
+/** A line the catalog has no item for goes to the ERP's general-purpose item. */
+function offCatalogLine(
+  l: Pick<QuoteDocLine, 'lineNo' | 'sku' | 'description' | 'qty' | 'uom' | 'unitPrice'>,
+  target: Target,
+  problems: DocumentProblem[],
+): DraftErpDocument['lines'][number] {
+  const text = l.description ?? l.sku ?? `Line ${l.lineNo}`;
+  if (!target.mapping.miscItemId && target.needsErpItems) {
+    problems.push({
+      code: 'LINE_NOT_MAPPED',
+      message: `Line ${l.lineNo} ("${text}") is not a catalog item. Choose a catalog item, or set the ERP item for non-catalog lines in the ERP settings.`,
+      lineNo: l.lineNo,
+    });
+  }
+  // The general-purpose ERP item has no unit set, so the quoted unit goes in the description
+  const isEach = l.uom.toUpperCase() === 'EA';
+  return {
+    erpItemId: target.mapping.miscItemId ?? '',
+    qty: l.qty,
+    uom: target.needsErpItems ? 'EA' : l.uom,
+    unitPrice: l.unitPrice,
+    description: isEach || !target.needsErpItems ? text : `${text} (priced per ${l.uom})`,
+  };
+}
+
 /** The estimate or sales order for a quote version, line by line as quoted. */
 export function buildQuoteDocument(params: {
   head: DocumentHead;
@@ -103,26 +132,10 @@ export function buildQuoteDocument(params: {
     if (l.erpItemId) {
       return { erpItemId: l.erpItemId, qty: l.qty, uom: l.uom, unitPrice: l.unitPrice, description: l.description ?? undefined };
     }
-    const text = l.description ?? l.sku ?? `Line ${l.lineNo}`;
-    if (!target.mapping.miscItemId && target.needsErpItems) {
-      problems.push({
-        code: 'LINE_NOT_MAPPED',
-        message: `Line ${l.lineNo} ("${text}") is not a catalog item. Choose a catalog item, or set the ERP item for non-catalog lines in the ERP settings.`,
-        lineNo: l.lineNo,
-      });
-    }
-    // The general-purpose ERP item has no unit set, so the quoted unit goes in the description
-    const isEach = l.uom.toUpperCase() === 'EA';
-    return {
-      erpItemId: target.mapping.miscItemId ?? '',
-      qty: l.qty,
-      uom: target.needsErpItems ? 'EA' : l.uom,
-      unitPrice: l.unitPrice,
-      description: isEach || !target.needsErpItems ? text : `${text} (priced per ${l.uom})`,
-    };
+    return offCatalogLine(l, target, problems);
   });
   const freight = freightLine(params.freightAmount, target, problems);
-  return { doc: { ...headFields(params.head), lines, freight }, problems };
+  return { doc: { ...headFields(params.head), lines, freight }, problems, lineNos: params.lines.map((l) => l.lineNo) };
 }
 
 export interface ConvertedOrderLine {
@@ -143,6 +156,10 @@ export function convertOrderLine(
   uomSynonyms: Record<string, string>,
 ): ConvertedOrderLine {
   const raw = line.uom?.trim() || null;
+  if (!raw && ['C', 'M'].includes(item.baseUom.toUpperCase())) {
+    const per = item.baseUom.toUpperCase() === 'C' ? 'hundred' : 'thousand';
+    return { sellQty: '0', sellUom: item.baseUom, sellFactor: '1', baseQty: null, priceUom: item.baseUom, priceFactor: null, problem: `No unit was given, and ${item.sku ?? 'this item'} is priced per ${per}` };
+  }
   const named = raw ? requestedUnit(item, raw, uomSynonyms) : item.baseUom.toUpperCase();
   const factor = getUomFactor(item, named);
   const unread: ConvertedOrderLine = {
@@ -187,11 +204,29 @@ export function buildOrderDocument(params: {
 }): BuiltDocument {
   const problems: DocumentProblem[] = [];
   const lines: DraftErpDocument['lines'] = [];
+  const lineNos: number[] = [];
   let subtotal = dec(0);
+  const add = (lineNo: number, line: DraftErpDocument['lines'][number]) => {
+    subtotal = subtotal.plus(dec(roundHalfUp(dec(line.unitPrice).mul(dec(line.qty)), 2)));
+    lines.push(line);
+    lineNos.push(lineNo);
+  };
 
   for (const l of params.lines) {
     if (l.decision.removed) continue;
     const fail = (code: string, message: string) => problems.push({ code, message: `Line ${l.lineNo}: ${message}`, lineNo: l.lineNo });
+    if (!l.item && l.offCatalog) {
+      const q = l.offCatalog;
+      if (!l.decision.useQuotedQty && (l.qty === null || dec(l.qty).lte(0))) {
+        fail('QTY_NOT_CONVERTED', 'the quantity is missing');
+      } else if (!l.decision.useQuotedQty && l.uom && l.uom.trim().toUpperCase() !== q.uom.toUpperCase()) {
+        fail('QTY_NOT_CONVERTED', `they ordered by ${l.uom}, it was quoted by ${q.uom}. Keep the quoted quantity, or remove the line`);
+      } else {
+        const unitPrice = l.decision.usePoPrice && l.poPrice !== null ? l.poPrice : q.unitPrice;
+        add(l.lineNo, offCatalogLine({ lineNo: l.lineNo, sku: null, description: q.text, qty: l.decision.useQuotedQty ? q.qty : l.qty!, uom: q.uom, unitPrice }, params.target, problems));
+      }
+      continue;
+    }
     if (!l.item || !l.erpItemId) {
       fail('ITEM_NOT_CHOSEN', `choose the item for "${l.rawText}"`);
       continue;
@@ -226,8 +261,7 @@ export function buildOrderDocument(params: {
       continue;
     }
     const unitPrice = perBase.mul(factor).toDecimalPlaces(6);
-    subtotal = subtotal.plus(dec(roundHalfUp(unitPrice.mul(dec(qty)), 2)));
-    lines.push({ erpItemId: l.erpItemId, qty, uom, unitPrice: unitPrice.toFixed(), description: l.description ?? undefined });
+    add(l.lineNo, { erpItemId: l.erpItemId, qty, uom, unitPrice: unitPrice.toFixed(), description: l.description ?? undefined });
   }
 
   if (lines.length === 0 && problems.length === 0) {
@@ -238,5 +272,5 @@ export function buildOrderDocument(params: {
       ? subtotal.mul(dec(params.freight.pct)).div(100).toFixed()
       : (params.freight?.amount ?? '0');
   const freight = freightLine(amount, params.target, problems);
-  return { doc: { ...headFields(params.head), lines, freight }, problems };
+  return { doc: { ...headFields(params.head), lines, freight }, problems, lineNos };
 }

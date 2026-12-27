@@ -53,6 +53,30 @@ export function convertUnits(
   const factorMap = buildFactorMap(item);
 
   if (requestedUomRaw === null || requestedUomRaw.trim() === '') {
+    // "500" of something sold by the hundred is 500 pieces to most people, and 50,000 to the price list.
+    if (AMBIGUOUS_UOMS.has(baseUpper)) {
+      return {
+        requestedQty: reqQty.toFixed(),
+        requestedUom: null,
+        sellQty: reqQty.toFixed(),
+        sellUom: baseUpper,
+        conversionFactor: '1.000000',
+        baseQty: reqQty.toFixed(4),
+        deliveredBaseQty: reqQty.toFixed(4),
+        converted: false,
+        roundedUp: false,
+        exceptions: [
+          {
+            code: 'UOM_AMBIGUOUS',
+            severity: 'critical',
+            lineId: lineMeta.lineId,
+            lineNo: lineMeta.lineNo,
+            message: `No unit given, and ${item.sku ?? 'this item'} is priced per ${baseUpper === 'C' ? 'hundred' : 'thousand'}. Is it ${reqQty.toFixed()} pieces, or ${reqQty.toFixed()} ${baseUpper}?`,
+            data: { requestedUom: null, assumedUom: baseUpper },
+          },
+        ],
+      };
+    }
     const baseEntry = factorMap.get(baseUpper)!;
     const baseFactor = dec(baseEntry.factor);
     const baseQty = reqQty.mul(baseFactor);

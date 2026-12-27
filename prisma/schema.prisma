@@ -877,6 +877,8 @@ model InboundOrder {
   customer_id     String?  @db.Uuid
   header          Json     @default("{}")
   status          String   @default("pending_review")
+  /// When it was handed over as a file, because no ERP was connected.
+  exported_at     DateTime? @db.Timestamptz
   created_at      DateTime @default(now()) @db.Timestamptz
   updated_at      DateTime @default(now()) @db.Timestamptz
 

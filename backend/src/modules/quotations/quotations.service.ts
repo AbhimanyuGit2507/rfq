@@ -125,6 +125,9 @@ export function printUnitPrice(value: { toString(): string } | string): string {
 const escapeHtml = (v: unknown) =>
   String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
+/** How long the ERP's prices and stock are taken for what it would say now. */
+const LIVE_FOR_MS = 24 * 3_600_000;
+
 @Injectable()
 export class QuotationsService {
   constructor(
@@ -730,6 +733,7 @@ export class QuotationsService {
       terms?: string | null;
       notes?: string | null;
       freight?: FreightConfig | null;
+      filesChecked?: boolean;
     };
   }) {
     const live =
@@ -773,6 +777,18 @@ export class QuotationsService {
         hdr.validUntil = isoDay(params.patch.validityDays);
       }
       if (params.patch.validUntil !== undefined) hdr.validUntil = params.patch.validUntil;
+      if (params.patch.filesChecked && hdr.fileProblems) {
+        await this.audit.log(tx, {
+          tenantId: params.tenantId,
+          actorType: 'user',
+          actorId: params.userId,
+          action: 'quote.files_checked',
+          entity: 'quotation',
+          entityId: quotation.id,
+          after: { fileProblems: hdr.fileProblems },
+        });
+        delete hdr.fileProblems;
+      }
 
       const nextFreight = params.patch.freight !== undefined ? params.patch.freight : version.freight;
       await tx.quoteVersion.update({
@@ -1159,6 +1175,12 @@ export class QuotationsService {
   }
 
   async submit(params: { tenantId: string; quotationId: string; userId: string; rowVersion: number }) {
+    // Prices the ERP gave days ago may not be its prices any more. When it does not answer, the date stays on the screen.
+    const asked = await this.pricesAsked(params.tenantId, params.quotationId);
+    const isOld = asked.v.prices_live && Date.now() - (asked.v.live_snapshot_at?.getTime() ?? 0) > LIVE_FOR_MS;
+    const fresh = isOld ? await this.erp.fetchLiveSnapshot(params.tenantId, asked.erpCustomerId, asked.erpItemIds) : undefined;
+    const live = fresh?.live ? fresh : undefined;
+
     const res = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const { quotation, version } = await this.loadEditableVersion(
         tx,
@@ -1170,7 +1192,7 @@ export class QuotationsService {
         throw new AppError('VALIDATION_FAILED', 'There is nothing on this quote yet. Add a line first.', HttpStatus.BAD_REQUEST);
       }
       // Checked again here: a price rule, a cost or a credit hold may have changed since the last edit.
-      await this.recomputeVersionInTx(tx, { tenantId: params.tenantId, quotation, version, incrementRowVersion: true });
+      await this.recomputeVersionInTx(tx, { tenantId: params.tenantId, quotation, version, live, incrementRowVersion: true });
       const checked = await tx.quoteVersion.findUniqueOrThrow({ where: { id: version.id }, include: { exceptions: true } });
       if (String(checked.total) !== String(version.total)) return { nextStatus: null, from: version.total, to: checked.total };
       const exList = checked.exceptions.map((e) => ({
@@ -1233,7 +1255,7 @@ export class QuotationsService {
 
     if (!res.nextStatus) {
       this.events.emitToTenant(params.tenantId, 'quote.updated', { id: params.quotationId });
-      const money = (v: unknown) => Number(v ?? 0).toFixed(2);
+      const money = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       throw new AppError(
         'INVALID_TRANSITION',
         `Prices have changed since you opened this quote: the total was ${money(res.from)} and is now ${money(res.to)}. Check it, then submit again.`,
@@ -1462,8 +1484,9 @@ export class QuotationsService {
     return this.getFullQuote(tenantId, quotationId);
   }
 
-  async refreshLive(tenantId: string, quotationId: string) {
-    const pre = await this.tenancy.withTenant(tenantId, async (tx) => {
+  /** The version being worked on, and what to ask the ERP for it. */
+  private async pricesAsked(tenantId: string, quotationId: string) {
+    return this.tenancy.withTenant(tenantId, async (tx) => {
       const q = await tx.quotation.findUnique({ where: { id: quotationId } });
       if (!q) throw new AppError('NOT_FOUND', 'Quotation not found', HttpStatus.NOT_FOUND);
       const v = await tx.quoteVersion.findUnique({
@@ -1477,7 +1500,6 @@ export class QuotationsService {
         include: { lines: { orderBy: { line_no: 'asc' } } },
       });
       if (!v) throw new AppError('NOT_FOUND', 'Version not found', HttpStatus.NOT_FOUND);
-      if (v.frozen_at) throw new AppError('INVALID_TRANSITION', 'Version is frozen', HttpStatus.CONFLICT);
       const cust = q.customer_id ? await tx.customer.findUnique({ where: { id: q.customer_id } }) : null;
       const itemIds = v.lines.map((l) => l.catalog_item_id).filter((id): id is string => Boolean(id));
       const items = itemIds.length
@@ -1485,7 +1507,11 @@ export class QuotationsService {
         : [];
       return { q, v, erpCustomerId: cust?.erp_customer_id ?? null, erpItemIds: items.map((i) => i.erp_item_id) };
     });
+  }
 
+  async refreshLive(tenantId: string, quotationId: string) {
+    const pre = await this.pricesAsked(tenantId, quotationId);
+    if (pre.v.frozen_at) throw new AppError('INVALID_TRANSITION', 'Version is frozen', HttpStatus.CONFLICT);
     const live = await this.erp.fetchLiveSnapshot(tenantId, pre.erpCustomerId, pre.erpItemIds);
     if (live.unchecked) {
       throw new AppError('ERP_UNAVAILABLE', 'The ERP gave no prices for this quote. It keeps the ones it had.', HttpStatus.BAD_GATEWAY);

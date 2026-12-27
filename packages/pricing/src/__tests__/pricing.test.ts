@@ -1063,3 +1063,31 @@ describe('unit words of a buyer', () => {
     expect(convertUnits(item, '1', 'case').exceptions).toEqual([expect.objectContaining({ code: 'UOM_UNKNOWN' })]);
   });
 });
+
+describe('what a bare number and an unread file mean', () => {
+  it('asks for the unit when the item is sold by the hundred or thousand', () => {
+    for (const uom of ['C', 'M']) {
+      const res = convertUnits({ ...boltItem, baseUom: uom, conversions: [{ uom, factor: '1', sellable: true }] }, '500', null);
+      expect(res.exceptions).toMatchObject([{ code: 'UOM_AMBIGUOUS', severity: 'critical', message: expect.stringContaining('500') }]);
+    }
+  });
+
+  it('stops a quote while a file nobody read may hold more items', () => {
+    const gate = classifySubmission([{ code: 'FILE_NOT_READ', severity: 'critical', message: 'x' }]);
+    expect(gate).toMatchObject({ canSubmit: false, blockingCodes: ['FILE_NOT_READ'] });
+  });
+
+  it('passes on what the ERP could not price', () => {
+    const live = { at: '2026-12-01T00:00:00Z', live: true, priceNote: 'The price list is in EUR', items: {} };
+    const out = evaluateRules({
+      quote: { lines: [], subtotal: '0', freightAmount: '0', total: '0', blendedMargin: null } as never,
+      lineContexts: [],
+      customer: null,
+      header: { shipTo: null, requestedDate: null },
+      live,
+      thresholds: { approvalTotal: null } as never,
+    } as never);
+    expect(out).toContainEqual(expect.objectContaining({ code: 'PRICES_NOT_LIVE', severity: 'warning', message: 'The price list is in EUR' }));
+  });
+});
+

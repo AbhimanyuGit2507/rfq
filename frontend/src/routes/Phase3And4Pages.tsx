@@ -74,7 +74,7 @@ export function SourcingPage() {
     const entry = replyMap[vrId] ?? { text: '', freight: '' };
     if (!entry.text.trim()) return;
     try {
-      const read = await apiFetch<{ lines: unknown[]; unplacedLines: string[] }>(`/v1/vendor-requests/${vrId}/parse-reply`, {
+      const read = await apiFetch<{ lines: unknown[]; unplacedLines: string[]; unitAssumed: string[] }>(`/v1/vendor-requests/${vrId}/parse-reply`, {
         method: 'POST',
         body: JSON.stringify({
           replyText: entry.text,
@@ -83,6 +83,7 @@ export function SourcingPage() {
       });
       setUnplaced((m) => ({ ...m, [vrId]: read.unplacedLines }));
       if (read.lines.length === 0) notify('error', 'No price in the reply could be matched to a line you asked for.');
+      else if (read.unitAssumed.length) notify('info', `The reply names no unit, so it is taken as you asked. ${read.unitAssumed.join('. ')}. Check this with the supplier.`);
       else notify('success', 'Supplier reply read. Check the prices.');
       void qc.invalidateQueries({ queryKey: ['vendor-requests'] });
     } catch (e) {

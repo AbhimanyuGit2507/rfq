@@ -1,4 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
+import type { OrderDiffItem } from '@cd/pricing';
 import type { InboundOrder } from '@prisma/client';
 import { sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
@@ -47,7 +48,8 @@ export async function createAcceptanceOrder(
   const quote = await tx.quotation.findUnique({ where: { id: quotationId } });
   if (!quote?.rfq_id) return;
   const open = await tx.inboundOrder.findMany({ where: { quote_id: quotationId, status: { not: 'cancelled' } } });
-  if (open.some((o) => !isAcceptance(o.header) || o.quote_version === version)) return;
+  // A purchase order for this version says the same. One for an older version does not: the buyer has since agreed to other terms.
+  if (open.some((o) => o.quote_version === null || o.quote_version >= version)) return;
   if (await quoteWritten(tx, tenantId, quotationId, version)) return;
   const quoted = await tx.quoteVersion.findFirst({
     where: { quotation_id: quotationId, version },
@@ -84,6 +86,31 @@ export async function createAcceptanceOrder(
         quote_line_id: l.id,
       })),
   });
+
+  // Older purchase orders wait for a person, who has to know that this one exists.
+  for (const older of open.filter((o) => !isAcceptance(o.header) && ['pending_review', 'approved'].includes(o.status))) {
+    const doubt = await acceptedSince(tx, older);
+    if (!doubt) continue;
+    const { kind, severity, message, data } = doubt;
+    await tx.orderDifference.create({ data: { tenant_id: tenantId, order_id: older.id, kind, severity, message, data: data as object } });
+    await tx.inboundOrder.update({ where: { id: older.id }, data: { status: 'pending_review', updated_at: new Date() } });
+  }
+}
+
+/** Set when a buyer who sent this purchase order has accepted a newer version online, which is an order of its own. */
+export async function acceptedSince(tx: TenantTx, order: InboundOrder): Promise<OrderDiffItem | null> {
+  const newer = await tx.inboundOrder.findMany({
+    where: { quote_id: order.quote_id, id: { not: order.id }, status: { not: 'cancelled' }, quote_version: { gt: order.quote_version ?? 0 } },
+    orderBy: { quote_version: 'desc' },
+  });
+  const accepted = newer.find((o) => isAcceptance(o.header));
+  if (!accepted) return null;
+  return {
+    kind: 'ACCEPTED_ONLINE',
+    severity: 'critical',
+    message: `The buyer has accepted version ${accepted.quote_version} online, and that is an order too. Approve this one only if it is a second order`,
+    data: { orderId: accepted.id },
+  };
 }
 
 /** Cancels acceptance orders that have gone stale, leaving any that may already be in the ERP. */

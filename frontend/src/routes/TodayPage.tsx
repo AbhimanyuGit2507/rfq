@@ -93,7 +93,7 @@ export function TodayPage() {
   });
   const ordersQuery = useQuery({
     queryKey: ['orders', 'badge'],
-    queryFn: () => apiFetch<{ items: OrderRow[] }>('/v1/orders?status=pending_review'),
+    queryFn: () => apiFetch<{ items: OrderRow[] }>('/v1/orders?status=open'),
   });
   const all = [requestsQuery, staleQuery, followupsQuery, ordersQuery, noticesQuery, ...(can('quote:approve_exceptions') ? [approvalsQuery] : [])];
   // What did not load is not the same as nothing being there.
@@ -157,11 +157,11 @@ export function TodayPage() {
         )}
 
         {toCheck.length > 0 && (
-          <Block title="Orders to check" more={{ to: '/orders', label: 'All orders' }}>
+          <Block title="Orders to finish" more={{ to: '/orders', label: 'All orders' }}>
             {toCheck.slice(0, 5).map((o) => (
               <li key={o.id}>
                 <Link to={`/orders/${o.id}`} className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-x-4 px-4 py-3 -outline-offset-2 hover:bg-blue-50 sm:px-5">
-                  <HexMark state={differences(o) ? 'open' : 'settled'} className="h-5 w-5" />
+                  <HexMark state={differences(o) || o.status === 'approved' ? 'open' : 'settled'} className="h-5 w-5" />
                   <span className="min-w-0">
                     <span className="block truncate font-semibold">
                       {o.header?.source === 'buyer_acceptance'
@@ -172,8 +172,8 @@ export function TodayPage() {
                     </span>
                     <span className="block truncate text-xs text-slate-600">{o.customer?.name ?? 'Customer not chosen'}</span>
                   </span>
-                  <span className={differences(o) ? 'font-semibold' : 'text-slate-600'}>
-                    {differences(o) ? `${differences(o)} ${differences(o) === 1 ? 'difference' : 'differences'} to resolve` : 'Agrees with the quote'}
+                  <span className={differences(o) || o.status === 'approved' ? 'font-semibold' : 'text-slate-600'}>
+                    {o.status === 'approved' ? 'Not in the ERP yet' : differences(o) ? `${differences(o)} ${differences(o) === 1 ? 'difference' : 'differences'} to resolve` : 'Agrees with the quote'}
                   </span>
                 </Link>
               </li>

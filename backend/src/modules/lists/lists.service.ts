@@ -29,6 +29,8 @@ const FILE_PRIORITY = 200;
 export interface Saved {
   added: number;
   updated: number;
+  /** Prices of an earlier file that this one does not have. */
+  removed?: number;
 }
 interface Item {
   id: string;
@@ -80,7 +82,13 @@ export class ListsService {
           } else if (params.kind === 'prices') {
             const known = await this.pricesWeKnow(tx, records as PriceRecord[], problems);
             records = known;
-            if (params.save) saved = await this.savePrices(tx, params.tenantId, known);
+            const ending = await this.pricesEnding(tx, known);
+            if (!params.save && ending > 0) {
+              notes.push(
+                `${ending === 1 ? '1 price from an earlier file is' : `${ending} prices from an earlier file are`} not in this one and will be removed. A file replaces the whole earlier price list of each customer in it.`,
+              );
+            }
+            if (params.save) saved = { ...(await this.savePrices(tx, params.tenantId, known)), ...(ending > 0 ? { removed: ending } : {}) };
           } else if (params.kind === 'part_numbers') {
             const known = await this.partNumbersWeKnow(tx, records as PartNumberRecord[], problems);
             records = known;
@@ -253,6 +261,17 @@ export class ListsService {
       }
       return [{ ...r, uom, itemId: item!.id, customerId: customerId ?? null }];
     });
+  }
+
+  /** How many prices of an earlier file end because this one, for the same customers, does not have them. */
+  private async pricesEnding(tx: TenantTx, records: Awaited<ReturnType<ListsService['pricesWeKnow']>>): Promise<number> {
+    const customers = [...new Set(records.flatMap((r) => (r.customerId ? [r.customerId] : [])))];
+    const before = await tx.customerPriceRule.findMany({
+      where: { source: 'FILE_IMPORT', OR: [{ customer_id: { in: customers } }, ...(records.some((r) => !r.customerId) ? [{ customer_id: null }] : [])] },
+      select: { customer_id: true, catalog_item_id: true },
+    });
+    const kept = new Set(records.map((r) => `${r.customerId ?? ''} ${r.itemId}`));
+    return before.filter((b) => !kept.has(`${b.customer_id ?? ''} ${b.catalog_item_id}`)).length;
   }
 
   private async savePrices(tx: TenantTx, tenantId: string, records: Awaited<ReturnType<ListsService['pricesWeKnow']>>): Promise<Saved> {

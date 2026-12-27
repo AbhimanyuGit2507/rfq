@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readQuantity, sureQuantity } from './quantity.js';
+import { orderedQuantity, readQuantity, sureQuantity } from './quantity.js';
 
 describe('readQuantity', () => {
   it('reads a cell as a person means it', () => {
@@ -32,5 +32,28 @@ describe('sureQuantity', () => {
     expect(sureQuantity('1', '0.00001 ea hex bolt')).toBeNull();
     expect(sureQuantity('99999999999999999999', '99999999999999999999 ea hex bolt')).toBeNull();
     expect(sureQuantity(null, 'hex bolt')).toBeNull();
+  });
+});
+
+describe('orderedQuantity', () => {
+  it('reads thousands written with a k', () => {
+    expect(orderedQuantity('10k', '')).toEqual({ qty: '10000', unit: null });
+    expect(orderedQuantity('2.5K', 'EA')).toEqual({ qty: '2500', unit: 'EA' });
+    expect(orderedQuantity('10k ea', '')).toEqual({ qty: '10000', unit: 'ea' });
+  });
+
+  it('takes the unit from its own column, or from the cell', () => {
+    expect(orderedQuantity('24', 'EA')).toEqual({ qty: '24', unit: 'EA' });
+    expect(orderedQuantity('24ea', '')).toEqual({ qty: '24', unit: 'ea' });
+    expect(orderedQuantity('24 pcs', 'Each')).toEqual({ qty: '24', unit: 'Each' });
+    expect(orderedQuantity('5M', '')).toEqual({ qty: '5', unit: 'M' });
+    expect(orderedQuantity('5M', 'M')).toEqual({ qty: '5', unit: 'M' });
+  });
+
+  it('leaves the quantity to a person when the cell and the column name different units', () => {
+    expect(orderedQuantity('5M', 'EA')).toEqual({ qty: null, unit: 'EA' });
+    expect(orderedQuantity('2C', 'pcs')).toEqual({ qty: null, unit: 'pcs' });
+    expect(orderedQuantity('3 bx', 'EA')).toEqual({ qty: null, unit: 'EA' });
+    expect(orderedQuantity('10k', 'M')).toEqual({ qty: null, unit: 'M' });
   });
 });

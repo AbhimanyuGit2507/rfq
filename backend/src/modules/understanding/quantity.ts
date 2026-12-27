@@ -1,3 +1,6 @@
+import { unitCode } from '@cd/contracts';
+import { dec } from '@cd/pricing';
+
 /** Nobody orders this many of anything. It is a part number or a phone number in the wrong place. */
 const TOO_MANY = 1_000_000_000;
 
@@ -12,6 +15,26 @@ export function readQuantity(cell: string): { qty: string | null; unit: string |
   if (!number || !(GROUPED.test(number) || PLAIN.test(number))) return { qty: null, unit: unit ?? null };
   return { qty: usable(number.replaceAll(',', '')), unit: unit ?? null };
 }
+
+/** Ten thousand, written 10k. With an M it may be thousands or millions, so that is left as the unit it looks like. */
+const THOUSANDS = /^(\d+(?:\.\d+)?)\s*k\b\s*([a-z]*)\.?$/i;
+
+/**
+ * The quantity and unit of a table row, from the quantity cell and the unit's own column if there is one.
+ * "5M" beside "EA" is 5,000 to one buyer and a mistake to another, so then the quantity is null: a person reads it.
+ */
+export function orderedQuantity(cell: string, unitColumn: string): { qty: string | null; unit: string | null } {
+  const column = unitColumn.trim() || null;
+  const [, count, after] = cell.trim().match(THOUSANDS) ?? [];
+  const read = count ? { qty: usable(dec(count).mul(1000).toFixed()), unit: after || null } : readQuantity(cell);
+  if (!column) return read;
+  const code = (unit: string) => (unitCode(unit) ?? unit).toUpperCase();
+  const alike = read.unit ? code(read.unit) === code(column) : !count || !COUNTED_IN.has(code(column));
+  return { qty: alike ? read.qty : null, unit: column };
+}
+
+/** 10k of these could be 10,000 of them, or 10,000 pieces. */
+const COUNTED_IN = new Set(['C', 'M']);
 
 /** The numbers in a text as they are written, a longer one in one piece: 1,200 and 2.5 and 1.200.000. */
 const NUMBERS = /\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)+|\d+/g;

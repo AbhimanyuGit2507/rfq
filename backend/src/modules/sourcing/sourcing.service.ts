@@ -1,3 +1,4 @@
+import type { QuoteLine } from '@prisma/client';
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { dec } from '@cd/pricing';
@@ -161,6 +162,7 @@ export class SourcingService {
       });
 
       const unplaced: string[] = [];
+      const unitAssumed: string[] = [];
       for (const parsed of output.lines) {
         const reqLine =
           vr.lines.find((l) => l.line_ref === parsed.lineRef) ?? (vr.lines.length === 1 && output.lines.length === 1 ? vr.lines[0] : undefined);
@@ -170,13 +172,16 @@ export class SourcingService {
           continue;
         }
 
+        const uom = parsed.uom?.trim() || null;
+        // We asked per unit, so a bare price is taken for that unit, and the rep is told.
+        if (!uom) unitAssumed.push(`${reqLine.description}: ${parsed.unitPrice} per ${reqLine.uom}`);
         await tx.vendorQuoteLine.create({
           data: {
             tenant_id: params.tenantId,
             vendor_quote_id: vqId,
             vendor_request_line_id: reqLine.id,
             unit_price: parsed.unitPrice,
-            uom: parsed.uom,
+            uom: uom ?? reqLine.uom,
             lead_time_days: parsed.leadTimeDays,
             moq: parsed.moq,
           },
@@ -192,7 +197,7 @@ export class SourcingService {
         where: { id: vqId },
         include: { lines: true },
       });
-      return { ...saved, unplacedLines: unplaced };
+      return { ...saved, unplacedLines: unplaced, unitAssumed };
     });
   }
 
@@ -223,10 +228,22 @@ export class SourcingService {
         throw new AppError('VALIDATION_FAILED', 'Markup must be 0 or more, and margin must be from 0 to below 100', HttpStatus.BAD_REQUEST);
       }
 
+      const priced: Array<{ vql: (typeof vq.lines)[number]; ql: QuoteLine }> = [];
       for (const vql of vq.lines) {
         const ql = await tx.quoteLine.findUnique({ where: { id: vql.vendor_request_line.quote_line_id } });
         if (!ql) continue;
+        const asked = vql.vendor_request_line;
+        if ((asked.sku ?? null) !== (ql.sku_snapshot ?? null)) {
+          throw new AppError(
+            'INVALID_TRANSITION',
+            `Line ${ql.line_no} is now ${ql.sku_snapshot ?? 'without a catalog item'}, and the supplier was asked for ${asked.sku ?? `“${asked.description}”`}. Ask them again.`,
+            HttpStatus.CONFLICT,
+          );
+        }
+        priced.push({ vql, ql });
+      }
 
+      for (const { vql, ql } of priced) {
         const cost = dec(vql.unit_price.toString()).mul(await this.vendorUnitFactor(tx, ql, vql.uom));
         const sellPrice = params.targetMarginPct
           ? cost.div(dec(1).minus(dec(params.targetMarginPct).div(100)))
@@ -267,10 +284,10 @@ export class SourcingService {
   private async vendorUnitFactor(
     tx: TenantTx,
     line: { catalog_item_id: string | null; uom: string; line_no: number },
-    vendorUom: string | null,
+    vendorUom: string,
   ) {
     const want = line.uom.toUpperCase();
-    const got = (vendorUom ?? want).toUpperCase();
+    const got = vendorUom.toUpperCase();
     if (got === want) return dec(1);
     const FIXED: Record<string, number> = { EA: 1, PC: 1, PCS: 1, EACH: 1, C: 100, M: 1000 };
     const item = line.catalog_item_id ? await tx.catalogItem.findUnique({ where: { id: line.catalog_item_id } }) : null;

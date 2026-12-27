@@ -17,6 +17,7 @@ import {
   ReadChangesOutput,
   ReadScanOutput,
 } from '../llm/llm.types.js';
+import { knownToQuote, type Sender } from '../customers/quote-sender.js';
 import { LlmService } from '../llm/llm.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
@@ -27,7 +28,7 @@ import { QUEUES } from './pipeline.constants.js';
 import { inTurn } from './turns.js';
 import { FinalError } from './final-error.js';
 import { chunks } from '../../common/chunks.js';
-import { readQuantity, sureQuantity } from './quantity.js';
+import { orderedQuantity, sureQuantity } from './quantity.js';
 import { SidecarClient } from './sidecar.client.js';
 import { groupHeading, isOutside, isRequirement, numberOf, repeatsHeadings, sameRow, sideHeading } from './table-rows.js';
 import { asWritten, inOrderWritten, splitText } from './text-chunks.js';
@@ -356,7 +357,7 @@ export class UnderstandingService {
   /** The quote an email answers in words alone. A file with it is a request to read like any other. */
   private async quoteAnsweredBy(
     tx: TenantTx,
-    rfq: { intent: string; message_id: string; related_quote_id: string | null; header: unknown },
+    rfq: { intent: string; message_id: string; related_quote_id: string | null; header: unknown; message: Sender },
   ) {
     if (!rfq.related_quote_id || rfq.intent === 'PURCHASE_ORDER' || (rfq.header as { separate?: boolean }).separate) return null;
     const files = await tx.attachment.count({
@@ -364,7 +365,8 @@ export class UnderstandingService {
     });
     if (files > 0) return null;
     const quote = await tx.quotation.findUnique({ where: { id: rfq.related_quote_id } });
-    if (!quote) return null;
+    // From somebody else it is a request of its own, which a person ties to a customer.
+    if (!quote || !(await knownToQuote(tx, quote.id, rfq.message))) return null;
     const lines = await tx.quoteLine.findMany({
       where: { version: { quotation_id: quote.id, version: quote.current_version }, is_freight: false },
       orderBy: { line_no: 'asc' },
@@ -570,12 +572,12 @@ export class UnderstandingService {
             .filter(Boolean)
             .join(' ');
 
-          const { qty, unit } = readQuantity(qtyCell);
+          const { qty, unit } = orderedQuantity(qtyCell, uomCell);
           extractedLines.push({
             lineNo: lineNoCounter++,
             rawText: [qtyCell, uomCell, pnRaw, custPnRaw, description].filter(Boolean).join(' '),
             qty,
-            uomRaw: uomCell || unit,
+            uomRaw: unit,
             partNumberRaw: pnRaw || custPnRaw || null,
             descriptionRaw: description || null,
             attributes: mergeAttributes(pack, pack.extract(`${pnRaw} ${description}`), {

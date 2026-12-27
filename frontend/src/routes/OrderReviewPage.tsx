@@ -6,7 +6,7 @@ import { HexMark } from '../components/HexMark';
 import { PageHeader, StatusBadge, Unopened, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { type ErpWriteResult, finishErpWrite } from '../lib/erp';
-import { formatQty, formatUnitPrice } from '../lib/format';
+import { formatMoney, formatQty, formatUnitPrice } from '../lib/format';
 import { CatalogDialog, EmailTextDialog } from './workbench/dialogs';
 import type { Suggestion } from './workbench/types';
 
@@ -17,7 +17,24 @@ interface Difference {
   message: string;
   resolved_at: string | null;
   resolution: string | null;
-  data?: { needsChoice?: boolean; alternatives?: Suggestion[] } | null;
+  order_line_id: string | null;
+  data?: { needsChoice?: boolean; alternatives?: Suggestion[]; quoteLines?: Array<{ quoteLineId: string; text: string }>; version?: number; quoteId?: string } | null;
+}
+
+interface OrderLine {
+  id: string;
+  line_no: number;
+  raw_text: string;
+  qty: string | null;
+  uom: string | null;
+  unit_price: string | null;
+  sku: string | null;
+  name: string | null;
+  /** What it will cost with the answers given so far. Null while something about it is open. */
+  price: string | null;
+  priceQty?: string;
+  priceUom?: string;
+  amount: string | null;
 }
 
 interface Order {
@@ -28,7 +45,17 @@ interface Order {
   customer_id: string | null;
   customer: { name: string } | null;
   linkedQuote: { id: string; quote_number: string; rfq_id: string | null } | null;
-  lines: Array<{ id: string; line_no: number; raw_text: string; qty: string | null; uom: string | null; unit_price: string | null }>;
+  quote_version: number | null;
+  sender: { name: string | null; address: string } | null;
+  lines: OrderLine[];
+  freight: string | null;
+  total: string | null;
+  problems: string[];
+  shipTo: string | null;
+  paymentTerms: string | null;
+  currency: string | null;
+  exported_at: string | null;
+  erp: { status: string; reference: string | null; differences: string[] } | null;
   differences: Difference[];
 }
 
@@ -39,6 +66,8 @@ const RESOLVED: Record<string, string> = {
   choose_item: 'Item chosen',
   waive: 'Ignored',
   second_order: 'A second order',
+  ignore_quote: 'Quote number ignored',
+  keep_version: 'They ordered from this version',
 };
 
 /** The answers that make sense for each kind of difference. */
@@ -63,7 +92,10 @@ function answersFor(d: Difference): Array<{ resolution: string; label: string }>
       { resolution: 'keep_quote', label: 'Keep the quoted address' },
     ];
   }
-  if (d.kind === 'DUPLICATE_PO') return [{ resolution: 'second_order', label: 'It is a second order' }];
+  if (d.kind === 'MISSING_LINE') return [{ resolution: 'accept_po', label: 'Leave it out' }];
+  if (d.kind === 'QUOTE_NOT_THEIRS') return [{ resolution: 'ignore_quote', label: 'Ignore the quote number' }];
+  if (d.kind === 'NEWER_VERSION') return d.data?.version ? [{ resolution: 'keep_version', label: 'They ordered from this version' }] : [];
+  if (d.kind === 'DUPLICATE_PO' || d.kind === 'ACCEPTED_ONLINE') return [{ resolution: 'second_order', label: 'It is a second order' }];
   if (d.kind === 'QUOTE_EXPIRED') return [{ resolution: 'accept_po', label: 'Honor the quoted price' }];
   return [{ resolution: 'accept_po', label: 'Follow the purchase order' }];
 }
@@ -76,16 +108,13 @@ export function OrderReviewPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [letter, setLetter] = useState<{ to: string | null; subject: string; body: string } | null>(null);
-  const [searching, setSearching] = useState<string | null>(null);
+  const [searching, setSearching] = useState<Difference | null>(null);
 
   const { data, error: loadError, refetch } = useQuery({ queryKey: ['order', id], queryFn: () => apiFetch<Order>(`/v1/orders/${id}`) });
   const unlinked = Boolean(data && !data.linkedQuote && data.status !== 'written');
-  const { data: sent } = useQuery({
-    queryKey: ['rfqs', 'sent', 'all'],
-    queryFn: () =>
-      apiFetch<{ items: Array<{ quotationId: string | null; quoteNumber: string | null; customerName: string | null; subject: string | null }> }>(
-        '/v1/rfqs?tab=sent&limit=500',
-      ),
+  const { data: quotes } = useQuery({
+    queryKey: ['order', id, 'quotes'],
+    queryFn: () => apiFetch<{ items: Array<{ id: string; quoteNumber: string; customerName: string | null }> }>(`/v1/orders/${id}/quotes`),
     enabled: unlinked,
   });
 
@@ -118,6 +147,7 @@ export function OrderReviewPage() {
     }
   };
 
+  const currency = data.currency ?? undefined;
   const open = data.differences.filter((d) => !d.resolved_at);
   const mustSettle = open.filter((d) => d.severity === 'critical').length;
   const done = data.differences.filter((d) => d.resolved_at);
@@ -130,7 +160,7 @@ export function OrderReviewPage() {
             ? `Accepted online${data.header.acceptedBy ? ` by ${data.header.acceptedBy}` : ''}${data.buyer_po_number ? `, PO ${data.buyer_po_number}` : ''}`
             : `Purchase order ${data.buyer_po_number ?? 'without a number'}`
         }
-        subtitle={data.customer?.name}
+        subtitle={[data.customer?.name ?? 'Customer not known', data.sender && `from ${data.sender.name ? `${data.sender.name}, ` : ''}${data.sender.address}`].filter(Boolean).join(', ')}
         actions={
           <>
             <StatusBadge value={data.status} />
@@ -165,9 +195,14 @@ export function OrderReviewPage() {
                     notify(kind, message);
                   })
                 }
-                className="btn btn-primary"
+                className={data.exported_at ? 'btn' : 'btn btn-primary'}
               >
-                Create the sales order
+                {data.exported_at ? 'Save the file again' : 'Create the sales order'}
+              </button>
+            )}
+            {canEdit && data.status === 'approved' && (
+              <button type="button" disabled={busy} className="btn" onClick={() => void post('entered').then((r) => r && notify('success', 'Marked as entered'))}>
+                Already in our ERP
               </button>
             )}
           </>
@@ -193,23 +228,31 @@ export function OrderReviewPage() {
               onChange={(e) => void post('link', { quotationId: e.target.value })}
             >
               <option value="" disabled>
-                Choose a sent quote
+                {data.customer ? `Choose a quote to ${data.customer.name}` : 'Choose a quote'}
               </option>
-              {sent?.items
-                .filter((q) => q.quotationId)
-                .map((q) => (
-                  <option key={q.quotationId} value={q.quotationId!}>
-                    {q.quoteNumber}, {q.customerName ?? q.subject}
-                  </option>
-                ))}
+              {quotes?.items.map((q) => (
+                <option key={q.id} value={q.id}>
+                  {q.quoteNumber}, {q.customerName ?? 'no customer'}
+                </option>
+              ))}
             </select>
+          </section>
+        )}
+
+        {data.status === 'approved' && !unlinked && !data.exported_at && (
+          <p className="rounded-xl bg-amber-200 px-4 py-3 text-sm">Approved, but not in your ERP yet. Create the sales order, or say that it is there already.</p>
+        )}
+        {data.erp && data.erp.status === 'SUCCESS' && data.erp.differences.length > 0 && (
+          <section className="rounded-xl bg-amber-200 px-4 py-3 text-sm">
+            <h2 className="font-semibold">Sales order {data.erp.reference} is in the ERP, but check it there</h2>
+            <ul>{data.erp.differences.map((d) => <li key={d}>{d}.</li>)}</ul>
           </section>
         )}
 
         {open.length > 0 && (
           <section aria-labelledby="diff-heading">
             <h2 id="diff-heading" className="mb-2 text-lg font-semibold">
-              {open.length === 1 ? 'One difference from the quote' : `${open.length} differences from the quote`}
+              {!data.linkedQuote ? 'To settle first' : open.length === 1 ? 'One difference from the quote' : `${open.length} differences from the quote`}
             </h2>
             {canEdit && data.status === 'pending_review' && mustSettle === 0 && (
               <p className="mb-2 text-sm text-slate-600">
@@ -242,13 +285,31 @@ export function OrderReviewPage() {
                             )}
                           </li>
                         ))}
+                        {d.data.quoteLines?.map((q) => (
+                          <li key={q.quoteLineId} className="flex items-center justify-between gap-4 py-2 text-sm">
+                            <span className="min-w-0">
+                              <span className="block font-semibold">{q.text}</span>
+                              <span className="block text-xs text-slate-600">On the quote, not in the catalog</span>
+                            </span>
+                            {canEdit && (
+                              <button type="button" disabled={busy} className="btn btn-quiet" onClick={() => void post('resolve', { diffId: d.id, quoteLineId: q.quoteLineId })}>
+                                Use
+                              </button>
+                            )}
+                          </li>
+                        ))}
                       </ul>
                     )}
                     {canEdit && data.status === 'pending_review' && (
                       <div className={d.data?.needsChoice ? '-ml-3 mt-1 flex flex-wrap' : 'flex flex-wrap'}>
                         {d.data?.needsChoice && (
-                          <button type="button" className="btn btn-quiet" onClick={() => setSearching(d.id)}>
+                          <button type="button" className="btn btn-quiet" onClick={() => setSearching(d)}>
                             Search the catalog
+                          </button>
+                        )}
+                        {d.kind === 'NEWER_VERSION' && d.data?.version && (
+                          <button type="button" disabled={busy} className="btn btn-quiet" onClick={() => void post('link', { quotationId: d.data!.quoteId, version: d.data!.version })}>
+                            Check against version {d.data.version}
                           </button>
                         )}
                         {answersFor(d).map((a) => (
@@ -272,7 +333,7 @@ export function OrderReviewPage() {
         )}
         {data.linkedQuote && data.differences.length === 0 && (
           <p className="flex items-center gap-2 font-medium text-emerald-700">
-            <HexMark state="settled" className="h-5 w-5" /> The order agrees with quote {data.linkedQuote.quote_number}.
+            <HexMark state="settled" className="h-5 w-5" /> The order agrees with version {data.quote_version} of quote {data.linkedQuote.quote_number}.
           </p>
         )}
 
@@ -280,22 +341,64 @@ export function OrderReviewPage() {
           <h2 id="order-lines" className="mb-2 text-lg font-semibold">
             What they ordered
           </h2>
+          <dl className="mb-3 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-3">
+            <div>
+              <dt className="text-slate-600">PO number</dt>
+              <dd className="font-medium">{data.buyer_po_number ?? 'They gave none'}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-600">Ship to</dt>
+              <dd className="font-medium">{data.shipTo ?? 'Not given'}</dd>
+            </div>
+            <div>
+              <dt className="text-slate-600">Payment terms</dt>
+              <dd className="font-medium">{data.paymentTerms ?? 'Not given'}</dd>
+            </div>
+          </dl>
           <div tabIndex={0} role="region" aria-label="Table" className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 text-xs text-slate-600">
+                <tr>
+                  <th className="w-10 px-4 py-2 font-medium">Line</th>
+                  <th className="px-2 py-2 font-medium">Item</th>
+                  <th className="px-4 py-2 text-right font-medium">Ordered</th>
+                  <th className="px-4 py-2 text-right font-medium">Their price</th>
+                  <th className="px-4 py-2 text-right font-medium">Our price</th>
+                  <th className="px-4 py-2 text-right font-medium">Amount</th>
+                </tr>
+              </thead>
               <tbody className="divide-y divide-slate-200">
                 {data.lines.map((l) => (
-                  <tr key={l.id}>
-                    <td className="w-10 px-4 py-2.5 text-slate-500 tabular-nums">{l.line_no}</td>
-                    <td className="px-2 py-2.5">{l.raw_text}</td>
+                  <tr key={l.id} className="align-top">
+                    <td className="px-4 py-2.5 text-slate-500 tabular-nums">{l.line_no}</td>
+                    <td className="px-2 py-2.5">
+                      {l.sku && <span className="block font-semibold">{l.sku}</span>}
+                      <span className="block">{l.name ?? l.raw_text}</span>
+                      {l.name && l.name !== l.raw_text && <span className="block text-xs text-slate-600">They wrote “{l.raw_text}”</span>}
+                    </td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
                       {l.qty ? formatQty(l.qty) : 'No quantity'} {l.uom ?? ''}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">
-                      {l.unit_price ? formatUnitPrice(l.unit_price) : 'No price'}
-                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">{l.unit_price ? formatUnitPrice(l.unit_price, currency) : 'None given'}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right tabular-nums">{l.price ? `${formatUnitPrice(l.price, currency)} / ${l.priceUom}` : ''}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-medium tabular-nums">{l.amount ? formatMoney(l.amount, currency) : 'Not in the total'}</td>
                   </tr>
                 ))}
               </tbody>
+              {data.total !== null && (
+                <tfoot className="border-t border-slate-300">
+                  {data.freight !== null && (
+                    <tr>
+                      <td colSpan={5} className="px-4 pt-2.5 text-right">Freight</td>
+                      <td className="px-4 pt-2.5 text-right tabular-nums">{formatMoney(data.freight, currency)}</td>
+                    </tr>
+                  )}
+                  <tr className="font-semibold">
+                    <td colSpan={5} className="px-4 py-2.5 text-right">Order total</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{formatMoney(data.total, currency)}</td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </section>
@@ -331,9 +434,11 @@ export function OrderReviewPage() {
       {searching && (
         <CatalogDialog
           line={null}
+          title="Choose the item they ordered"
+          start={data.lines.find((l) => l.id === searching.order_line_id)?.raw_text}
           onClose={() => setSearching(null)}
           onPick={(item) => {
-            const diffId = searching;
+            const diffId = searching.id;
             setSearching(null);
             void post('resolve', { diffId, catalogItemId: item.id });
           }}

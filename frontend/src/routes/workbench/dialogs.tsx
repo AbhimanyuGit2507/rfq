@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch } from '../../api/client';
 import { Modal, Problem } from '../../components/Modal';
-import { formatUnitPrice, usualSign } from '../../lib/format';
+import { formatQty, formatUnitPrice, usualSign } from '../../lib/format';
 import { typedNumber } from '../../lib/typed-number';
 import type { QuoteLine, QuoteVersion } from './types';
 
@@ -12,6 +12,7 @@ interface CatalogHit {
   name: string;
   base_uom: string;
   list_price: string | null;
+  qty_available_cache?: string | null;
   reason?: string;
 }
 
@@ -33,8 +34,15 @@ function HitList({ items, failed, empty, onPick }: { items: CatalogHit[] | undef
               <span className="block truncate text-xs text-slate-600">{item.name}</span>
               {item.reason && <span className="block text-xs text-slate-500">{item.reason}</span>}
             </span>
-            <span className="shrink-0 text-sm tabular-nums">
-              {formatUnitPrice(item.list_price)} / {item.base_uom}
+            <span className="shrink-0 text-right text-sm tabular-nums">
+              <span className="block">
+                {formatUnitPrice(item.list_price)} / {item.base_uom}
+              </span>
+              {item.qty_available_cache != null && (
+                <span className={`block text-xs ${Number(item.qty_available_cache) > 0 ? 'text-slate-600' : 'text-amber-700'}`}>
+                  {Number(item.qty_available_cache) > 0 ? `${formatQty(item.qty_available_cache)} in stock` : 'Out of stock'}
+                </span>
+              )}
             </span>
           </button>
         </li>
@@ -46,17 +54,22 @@ function HitList({ items, failed, empty, onPick }: { items: CatalogHit[] | undef
 /** Find an item, for an existing line or for a new one. */
 export function CatalogDialog({
   line,
+  title = line ? `Choose an item for line ${line.line_no}` : 'Add a line',
+  start = line?.raw_buyer_text ?? '',
   onPick,
   onOutside,
   onClose,
 }: {
   line: QuoteLine | null;
+  title?: string;
+  /** What to search for first: usually what the buyer wrote. */
+  start?: string;
   onPick: (item: CatalogHit) => void;
   /** For something that is not in the catalog. */
   onOutside?: () => void;
   onClose: () => void;
 }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(start.slice(0, 200));
   const { data, isError } = useQuery({
     queryKey: ['catalog', 'search', q],
     queryFn: () => apiFetch<{ items: CatalogHit[] }>(`/v1/catalog/search?q=${encodeURIComponent(q)}`),
@@ -66,7 +79,7 @@ export function CatalogDialog({
     <Modal
       open
       onClose={onClose}
-      title={line ? `Choose an item for line ${line.line_no}` : 'Add a line'}
+      title={title}
       subtitle={line?.raw_buyer_text ? `“${line.raw_buyer_text}”` : undefined}
       maxWidthClass="max-w-xl"
     >
@@ -77,6 +90,8 @@ export function CatalogDialog({
         placeholder="SKU, part number, size or description"
         value={q}
         onChange={(e) => setQ(e.target.value)}
+        // Typing replaces what the search began with.
+        onFocus={(e) => e.target.select()}
         className="field"
       />
       <HitList items={data?.items} empty="Nothing found. Try fewer words, or just the size." failed={isError} onPick={onPick} />
