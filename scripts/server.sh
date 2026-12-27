@@ -34,6 +34,7 @@ case "${1:-}" in
   start)
     VERSION=${VERSION:-$(git rev-parse --short HEAD)}
     export VERSION
+    grep -q '^COMPANY_NAME=.' "$ENV_FILE" || echo 'COMPANY_NAME is empty, so the public pages do not say who runs them.' >&2
     compose build
     # The version that runs now keeps running until the database is ready for the new one.
     if ! compose run --rm --no-deps release; then

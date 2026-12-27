@@ -1,10 +1,28 @@
 import React from 'react';
+import { COMPANY } from './company';
 import { Document, Part } from './Document';
 
 /** About the public website only. What happens in the product is agreed with each customer. */
 export function PrivacyPage() {
   return (
     <Document title="Privacy on this website" intro="You can read every page here without telling us who you are. We get your details only when you send them.">
+      {COMPANY.name && (
+        <Part title="Who is responsible">
+          <p>
+            {[COMPANY.name, COMPANY.address].filter(Boolean).join(', ')}.
+            {COMPANY.email && (
+              <>
+                {' '}
+                Write to{' '}
+                <a href={`mailto:${COMPANY.email}`} className="link underline">
+                  {COMPANY.email}
+                </a>{' '}
+                with any question about your details.
+              </>
+            )}
+          </p>
+        </Part>
+      )}
       <Part title="Looking around">
         <p>This site sets no cookies for visitors, has no analytics or advertising, and loads nothing from other companies. Your network address is kept for about a minute when the pilot form loads or is sent, to stop abuse of it.</p>
       </Part>

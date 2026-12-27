@@ -194,10 +194,11 @@ The same web container serves the home page, `/pricing`, `/security` and `/priva
   Send one request yourself and answer it.
 - Read `/pricing` once more: those prices are a promise from the day the site is open. Set `SUPPORT_EMAIL`.
 - `WEB_BASE_URL` is built into the pages for search engines and link previews. Build the web image again when it changes.
-- Add the company's legal name and address to `frontend/src/site/PrivacyPage.tsx`, and let a lawyer read it and the security
-  page. There are no terms of service, no data processing agreement and no support promise yet. A business will ask for them
+- Set `COMPANY_NAME`, `COMPANY_ADDRESS` and `COMPANY_EMAIL`, and start again. The footer and the privacy page show them. Let a lawyer read
+  the privacy and the security page. There are no terms of service, no data processing agreement and no support promise yet. A business will ask for them
   before it signs.
-- `frontend/src/site/SecurityPage.tsx` describes what the code does. Change the page when the code changes.
+- `frontend/src/site/SecurityPage.tsx` describes what the code does. Change the page when the code changes. It says that a link for a new
+  password only goes to the person's own email, which is true once `SMTP_URL` is set.
 - The photos and where they come from: `docs/photo-credits.md`.
 
 ## 7. Backups

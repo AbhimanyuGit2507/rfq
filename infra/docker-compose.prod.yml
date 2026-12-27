@@ -71,6 +71,9 @@ services:
       dockerfile: infra/Dockerfile.web
       args:
         SITE_URL: ${WEB_BASE_URL:-}
+        COMPANY_NAME: ${COMPANY_NAME:-}
+        COMPANY_ADDRESS: ${COMPANY_ADDRESS:-}
+        COMPANY_EMAIL: ${COMPANY_EMAIL:-}
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32}

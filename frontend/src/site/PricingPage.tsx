@@ -113,7 +113,7 @@ export function PricingPage() {
             An email or an upload that Counterdesk drafts a quote for, with up to 50 lines. A longer one counts once for every 50 lines. Mail that is not a request, copies
             and reading something again are free.
           </Rule>
-          <Rule name="What if we go above the plan?">Nothing stops. The extra requests go on your next bill, at the price in the list.</Rule>
+          <Rule name="What if we go above the plan?">They are read as usual and go on your next bill, at the price in the list. A daily limit far above normal use protects you from a flood of mail: requests above it wait, a day at most.</Rule>
           <Rule name="What is in every plan?">
             As many people as you like, the connection to your ERP, quotes and order pages for your buyers, supplier quotes, approvals, reporting, exception reports and the assistant.
           </Rule>
