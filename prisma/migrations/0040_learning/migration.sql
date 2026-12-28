@@ -68,6 +68,9 @@ BEGIN
       'CREATE POLICY tenant_isolation ON public.%I USING (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)', t);
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO cd_app', t);
     EXECUTE format('GRANT SELECT ON public.%I TO cd_readonly_support', t);
+    -- A backup that cannot read every table is not made at all.
+    EXECUTE format('CREATE POLICY backup_reads ON public.%I FOR SELECT TO cd_backup USING (true)', t);
+    EXECUTE format('GRANT SELECT ON public.%I TO cd_backup', t);
   END LOOP;
 END
 $$;
