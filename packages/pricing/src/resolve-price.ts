@@ -297,7 +297,7 @@ export function resolvePrice(
           r.customerId === null &&
           (r.source !== 'ERP_IMPORT' || !standardLive) &&
           r.ruleType === 'PRICE_LEVEL' &&
-          (r.catalogItemId === item.catalogItemId || (!r.catalogItemId && !r.categoryCode)),
+          (r.catalogItemId === item.catalogItemId || (!r.catalogItemId && (!r.categoryCode || r.categoryCode === item.categoryCode))),
       ),
       'LOCAL_RULE',
     );

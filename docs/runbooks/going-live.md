@@ -194,6 +194,9 @@ sh scripts/server.sh exec api \
   --admin-email lee@boltbarn.example --buyer-address quotes@boltbarn.example --timezone America/Chicago --plan pilot
 ```
 
+Say what they sell there, or with `--pack` (`fasteners`, `pvf` or `electrical`); their items and requests are read with the rules for it.
+It can be changed later in Settings, and then the items are read again.
+
 It prints the intake address. The admin gets an invitation by email, or the command prints the link when no mail
 account is set.
 The invitation works for seven days. From there the app leads them through **Setup**: company details, items, an old email to
@@ -220,7 +223,8 @@ each person. That needs a mail account, see "Mail going out" in section 3.
 
 ## 6. The public site
 
-The same web container serves the home page, `/pricing`, `/security` and `/privacy`. Before you send anybody there:
+The same web container serves the home page, `/pricing`, `/security`, `/privacy` and a page for each industry (`/fasteners`,
+`/pipe-valves-fittings`, `/electrical`). Before you send anybody there:
 
 - Pilot requests are kept in the super admin panel for a year at most, and are also sent to `PILOT_REQUESTS_TO`, a mailbox somebody
   should read every day. While there is no such mailbox and nobody can open the panel, the home page says that pilots are not open.

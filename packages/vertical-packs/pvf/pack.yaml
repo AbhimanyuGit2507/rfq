@@ -16,11 +16,14 @@ attributes:
     values:
       [pipe, tube, elbow, street_elbow, tee, coupling, union, reducer, bushing, cap, plug, nipple, cross, wye, adapter, male_adapter,
        female_adapter, flange, valve, ball_valve, gate_valve, globe_valve, check_valve, butterfly_valve, plug_valve, needle_valve,
-       relief_valve, solenoid_valve, angle_valve, gasket, strainer, hanger, clamp, trap, bolt_set]
+       relief_valve, solenoid_valve, angle_valve, angle_stop, swing_check_valve, gasket, strainer, hanger, clevis_hanger, clamp, trap, bolt_set]
     # A pipe cap is a cap, and a flanged valve is a valve.
     weak: [pipe, tube, flange, adapter]
     broader:
-      valve: [ball_valve, gate_valve, globe_valve, check_valve, butterfly_valve, plug_valve, needle_valve, relief_valve, solenoid_valve, angle_valve]
+      valve: [ball_valve, gate_valve, globe_valve, check_valve, butterfly_valve, plug_valve, needle_valve, relief_valve, solenoid_valve, angle_valve, angle_stop, swing_check_valve]
+      check_valve: [swing_check_valve]
+      angle_valve: [angle_stop]
+      hanger: [clevis_hanger]
       adapter: [male_adapter, female_adapter]
       elbow: [street_elbow]
     synonyms:
@@ -92,7 +95,8 @@ attributes:
       check vlv: check_valve
       chk vlv: check_valve
       chk valve: check_valve
-      swing check: check_valve
+      swing check: swing_check_valve
+      swing check vlv: swing_check_valve
       butterfly valves: butterfly_valve
       butterfly vlv: butterfly_valve
       bfv: butterfly_valve
@@ -103,12 +107,13 @@ attributes:
       relief vlv: relief_valve
       solenoid vlv: solenoid_valve
       angle vlv: angle_valve
-      angle stop: angle_valve
+      angle stops: angle_stop
       flange gasket: gasket
       gaskets: gasket
       strainers: strainer
       hangers: hanger
-      clevis hanger: hanger
+      clevis hangers: clevis_hanger
+      clevis: clevis_hanger
       clamps: clamp
       p trap: trap
       p-trap: trap

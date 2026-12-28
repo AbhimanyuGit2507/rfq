@@ -208,6 +208,24 @@ describe('a supplier quote', () => {
     const [shown] = (await call('get', '/v1/vendor-requests')).items;
     expect(shown.quotes[0].lines[0]).toMatchObject({ selected: true });
   });
+
+  it('is not used for another line that has the number of the one asked about', async () => {
+    const { quote, version } = await ask('acmesupply', '10 ea Hex Bolt 1/2-13 x 2 304 Stainless Steel');
+    const vendor = await call('post', '/v1/vendors', { erpVendorId: 'V-2', name: 'Bracket Shop', emails: ['sales@brackets.test'] });
+    const made = await call('post', `/v1/quotes/${quote.id}/vendor-requests`, { lineIds: [version.lines[0].id], vendorIds: [vendor.id] });
+    const request = (made.items ?? made.requests ?? made)[0];
+    const read = await call('post', `/v1/vendor-requests/${request.id}/parse-reply`, { replyText: '1. $80.00 each, 2 weeks' });
+    await call('post', `/v1/quotes/${quote.id}/submit`, { rowVersion: version.row_version });
+    await call('post', `/v1/quotes/${quote.id}/new-version`, {});
+    const next = await call('get', `/v1/quotes/${quote.id}`);
+    // Neither has an item of the catalog. The line asked about was deleted, and another was typed in.
+    await inTenant(async (tx) => {
+      await tx.vendorRequestLine.updateMany({ where: { vendor_request_id: request.id }, data: { sku: null } });
+      await tx.quoteLine.update({ where: { id: next.version.lines[0].id }, data: { sku_snapshot: null, raw_buyer_text: 'paint', description_snapshot: 'paint' } });
+    });
+    const refused = await call('post', `/v1/vendor-quotes/${read.id}/apply`, { markupPct: '50' }, 409);
+    expect(refused.error.message).toContain('Ask them again');
+  });
 });
 
 describe('the address for requests', () => {

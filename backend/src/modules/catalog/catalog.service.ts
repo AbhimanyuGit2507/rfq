@@ -1,7 +1,9 @@
 import { parseCsvLines } from './csv.js';
 import { guessColumns } from './guess-columns.js';
 import crypto from 'node:crypto';
+import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
+import type { Queue } from 'bullmq';
 import { unitCode } from '@cd/contracts';
 import { loadDefaultPack, type LoadedVerticalPack } from '@cd/vertical-packs';
 import { Prisma } from '@prisma/client';
@@ -13,6 +15,7 @@ import { plainNumber } from '../lists/list-reading.js';
 import { AuditService } from '../audit/audit.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
+import { QUEUES } from '../understanding/pipeline.constants.js';
 import { EmbeddingService, formatPgVector } from './embedding.service.js';
 import { mergeSpecs, normId, sanitiseTsTokens } from './normalise.js';
 
@@ -103,6 +106,7 @@ const NEAREST = 200;
 const SHARING_WORDS = 1_000;
 const MIN_LIKENESS = 0.3;
 
+export const READ_CATALOG = 'catalog.read-again';
 const TRADES = ['fasteners', 'pvf', 'electrical'] as const;
 /** Enough items to tell a trade by, and few enough to read while somebody waits. */
 const TRADE_SAMPLE = 200;
@@ -121,6 +125,7 @@ export class CatalogService {
     private readonly storage: StorageService,
     private readonly embeddings: EmbeddingService,
     private readonly audit: AuditService,
+    @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {}
 
   async createImportFromCsv(params: {
@@ -205,6 +210,16 @@ export class CatalogService {
     const now = readBy(trade);
     const best = TRADES.filter((id) => id !== trade).map((id) => ({ id, read: readBy(id) })).sort((a, b) => b.read - a.read)[0]!;
     return { trade, looksLike: best.read >= items.length / 2 && best.read > 2 * now ? best.id : null };
+  }
+
+  /** Within a change of the trade, so that it is not made without this. The wait lets the change be saved first. */
+  async readAgainSoon(tenantId: string): Promise<void> {
+    await this.queue.add(READ_CATALOG, { tenantId }, { delay: 1_000, removeOnComplete: true, removeOnFail: 20, attempts: 5, backoff: { type: 'exponential', delay: 5_000 } });
+  }
+
+  /** After a long reading of items: the trade may have been changed while it went on. */
+  async readAgainIfChanged(tenantId: string, readAs: string): Promise<void> {
+    if ((await this.tenancy.withTenant(tenantId, tradeOf)) !== readAs) await this.readAgainSoon(tenantId);
   }
 
   /** After the trade was changed: what was read from each item before was read with the other trade's words. */
@@ -458,6 +473,7 @@ export class CatalogService {
         },
       });
     }, { timeoutMs: IMPORT_MS });
+    await this.readAgainIfChanged(params.tenantId, packId);
 
     return {
       importId: imp.id,

@@ -141,6 +141,20 @@ describe('customers', () => {
     expect((await customer('CUS-1')).email_domains.sort()).toEqual(['by-hand.test', 'moved.test']);
     expect(first).toBeTruthy();
   });
+
+  it('keep the address of a job when only the customer above it was changed', async () => {
+    const parent = qb.lists.customers!.find((c) => c.id === 'CUS-3')!;
+    qb.lists.customers!.push({ ...parent, id: 'JOB-9', name: 'Dock 9', fullName: `${parent.fullName ?? parent.name}:Dock 9`, email: 'site@dock-nine.test', updatedAt: '2020-01-01T00:00:00Z' });
+    await sync('customers', 'full').expect(201);
+    expect((await customer('CUS-3')).email_domains).toContain('dock-nine.test');
+    parent.updatedAt = new Date(Date.now() + 60_000).toISOString();
+    await sync('customers').expect(201);
+    expect((await customer('CUS-3')).email_domains).toContain('dock-nine.test');
+    // The full list says so when the job is really gone.
+    qb.lists.customers = qb.lists.customers!.filter((c) => c.id !== 'JOB-9');
+    await sync('customers', 'full').expect(201);
+    expect((await customer('CUS-3')).email_domains).not.toContain('dock-nine.test');
+  });
 });
 
 describe('invoices and bills', () => {
@@ -224,9 +238,13 @@ it('counts a win in the month it was won, not in the month of the quote', async 
 });
 
 it('can be disconnected, which stops everything and forgets the key', async () => {
+  const asking = (await erp.getActiveConnection(TENANT))!;
   await s.api('delete', '/v1/erp/connection').expect(200);
   const row = await inTenant((tx) => tx.erpConnection.findFirstOrThrow({}));
   expect(row.status).toBe('disconnected');
+  // A check that began before is answered now.
+  await erp['recordHealth'](TENANT, asking, false, { ok: false });
+  expect((await inTenant((tx) => tx.erpConnection.findFirstOrThrow({}))).status).toBe('disconnected');
   const config = getConfig();
   expect(JSON.parse(decryptAesGcm(row.credentials_enc!, config.TOKEN_ENCRYPTION_KEY))).toEqual({ endUserId: credentials.endUserId });
   const asked = qb.log.length;

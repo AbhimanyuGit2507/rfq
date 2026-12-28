@@ -1,6 +1,8 @@
 id: electrical
 version: 2
 numbers_matter: true
+# A box of 6 x 6 x 6 is not a box of 6 x 6, the depth is part of its size.
+equal_sizes_are_one: 2
 size_starts_name: emt|rigid|imc|pvc|liquidtight|flex|conduit
 attributes:
   - key: gauge
@@ -19,11 +21,17 @@ attributes:
     collect: true
     reliability: high
     values:
-      [wire, cable, cord, conduit, connector, coupling, elbow, strap, bushing, locknut, conduit_body, nipple, breaker, disconnect, panel,
-       box, box_cover, receptacle, switch, wall_plate, fuse, fuse_holder, contactor, motor_starter, relay, transformer, lug, wire_connector,
-       cable_tie, tape, lamp, fixture, ballast, led_driver, plug, enclosure, ground_rod, ground_clamp, strut, dimmer, sensor, wireway, hanger]
+      [wire, cable, cord, conduit, connector, coupling, elbow, strap, one_hole_strap, two_hole_strap, bushing, locknut, conduit_body, lb, ll, lr, nipple, breaker, disconnect, panel,
+       box, handy_box, device_box, box_cover, blank_cover, mud_ring, receptacle, switch, wall_plate, fuse, fuse_holder, contactor, motor_starter, relay, transformer, lug, wire_connector,
+       cable_tie, tape, lamp, fixture, troffer, high_bay, wall_pack, ballast, led_driver, plug, enclosure, ground_rod, ground_clamp, strut, dimmer, sensor, wireway, hanger]
     # A conduit strap is a strap, and a cover for a box is a cover.
     weak: [wire, cable, conduit, panel, box, plug]
+    broader:
+      strap: [one_hole_strap, two_hole_strap]
+      conduit_body: [lb, ll, lr]
+      box: [handy_box, device_box]
+      box_cover: [blank_cover, mud_ring]
+      fixture: [troffer, high_bay, wall_pack]
     synonyms:
       wires: wire
       building wire: wire
@@ -39,14 +47,28 @@ attributes:
       elbows: elbow
       ell: elbow
       straps: strap
-      one hole strap: strap
-      two hole strap: strap
+      one hole: one_hole_strap
+      1 hole strap: one_hole_strap
+      1 hole: one_hole_strap
+      1-hole strap: one_hole_strap
+      1-hole: one_hole_strap
+      one-hole strap: one_hole_strap
+      one-hole: one_hole_strap
+      one hole straps: one_hole_strap
+      two hole: two_hole_strap
+      2 hole strap: two_hole_strap
+      2 hole: two_hole_strap
+      2-hole strap: two_hole_strap
+      2-hole: two_hole_strap
+      two-hole strap: two_hole_strap
+      two-hole: two_hole_strap
+      two hole straps: two_hole_strap
       bushings: bushing
       lock nut: locknut
       locknuts: locknut
-      lb: conduit_body
-      ll: conduit_body
-      lr: conduit_body
+      lb conduit body: lb
+      ll conduit body: ll
+      lr conduit body: lr
       condulet: conduit_body
       conduit bodies: conduit_body
       circuit breaker: breaker
@@ -60,6 +82,19 @@ attributes:
       safety switch: disconnect
       safety switches: disconnect
       disc: disconnect
+      # The breaker in it, or the lack of one, is read below.
+      main breaker panel: panel
+      main breaker panelboard: panel
+      main breaker load center: panel
+      main breaker loadcenter: panel
+      breaker panel: panel
+      breaker box: panel
+      main lug panel: panel
+      main lug panelboard: panel
+      main lug load center: panel
+      main lug loadcenter: panel
+      main lugs panel: panel
+      main lug only panel: panel
       load center: panel
       loadcenter: panel
       panelboard: panel
@@ -70,20 +105,21 @@ attributes:
       j-box: box
       jbox: box
       outlet box: box
-      device box: box
-      handy box: box
+      device boxes: device_box
+      switch box: device_box
+      handy boxes: handy_box
       box cover: box_cover
       box covers: box_cover
-      blank cover: box_cover
-      mud ring: box_cover
-      plaster ring: box_cover
+      blank covers: blank_cover
+      square blank: blank_cover
+      mud rings: mud_ring
+      plaster ring: mud_ring
       receptacles: receptacle
       recept: receptacle
       recep: receptacle
       rcpt: receptacle
       outlet: receptacle
       outlets: receptacle
-      duplex outlet: receptacle
       switches: switch
       sw: switch
       wall plate: wall_plate
@@ -118,11 +154,11 @@ attributes:
       bulbs: lamp
       fixtures: fixture
       luminaire: fixture
-      troffer: fixture
-      high bay: fixture
-      highbay: fixture
-      wall pack: fixture
-      wallpack: fixture
+      troffers: troffer
+      high bays: high_bay
+      highbay: high_bay
+      wall packs: wall_pack
+      wallpack: wall_pack
       ballasts: ballast
       driver: led_driver
       led driver: led_driver
@@ -140,6 +176,16 @@ attributes:
       gutter: wireway
       wire trough: wireway
       hangers: hanger
+  - key: main
+    fit: true
+    type: enum
+    values: [main_breaker, main_lug]
+    synonyms:
+      mcb: main_breaker
+      main lugs: main_lug
+      main lug only: main_lug
+      mlo: main_lug
+    reliability: high
   - key: insulation
     fit: true
     type: enum
@@ -206,7 +252,10 @@ attributes:
   - key: conduit_type
     fit: true
     type: enum
-    values: [emt, rigid, imc, pvc, liquidtight, flexible_metal, ent]
+    values: [emt, rigid, imc, pvc, liquidtight, lfmc, lfnc, flexible_metal, ent]
+    broader:
+      # With metal inside or without.
+      liquidtight: [lfmc, lfnc]
     synonyms:
       thinwall: emt
       electrical metallic tubing: emt
@@ -219,8 +268,9 @@ attributes:
       rigid steel: rigid
       rigid galv: rigid
       galv rigid: rigid
-      lfmc: liquidtight
-      lfnc: liquidtight
+      liquidtight flexible metal: lfmc
+      liquidtight flexible nonmetallic: lfnc
+      liquidtight nonmetallic: lfnc
       liquid tight: liquidtight
       liquid-tight: liquidtight
       sealtite: liquidtight

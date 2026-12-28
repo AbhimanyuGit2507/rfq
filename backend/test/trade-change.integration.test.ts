@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { TenancyService } from '../src/modules/tenancy/tenancy.service.js';
+import { CatalogService } from '../src/modules/catalog/catalog.service.js';
 import { type Stack, TENANT, startStack } from './harness.js';
 
 /** A workspace starts with the rules for fasteners. Whoever sells something else says so sooner or later. */
@@ -40,4 +41,11 @@ it('reads the items again when the trade is changed, and keeps what a person set
 
   const { version } = await stack.quoteFor({ from: 'Pat <pat@buyerco.test>', subject: 'RFQ', body: 'Please quote\n6 ea 1" brass ball valve full port 600 WOG threaded' });
   expect(version.lines[0].sku_snapshot).toBe('BV-T');
+});
+
+it('reads again what a long import saved with the words of the trade before', async () => {
+  await stack.get<TenancyService>(TenancyService).withTenant(TENANT, (tx) => tx.catalogItem.updateMany({ where: { sku: 'G-90' }, data: { specs: {} } }));
+  await stack.get<CatalogService>(CatalogService).readAgainIfChanged(TENANT, 'pvf');
+  await stack.get<CatalogService>(CatalogService).readAgainIfChanged(TENANT, 'fasteners');
+  await expect.poll(() => specs('G-90'), { timeout: 20_000 }).toMatchObject({ product: 'elbow', finish: 'galvanized' });
 });

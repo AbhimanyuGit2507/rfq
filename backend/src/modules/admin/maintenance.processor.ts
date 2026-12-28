@@ -6,7 +6,7 @@ import { logJson } from '../../common/logger.js';
 import { AlertsService } from '../notifications/alerts.service.js';
 import { PlanNoticesService } from '../billing/plan-notices.service.js';
 import { PlanService } from '../billing/plan.service.js';
-import { CatalogService } from '../catalog/catalog.service.js';
+import { CatalogService, READ_CATALOG } from '../catalog/catalog.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
 import { SetupReminders } from './setup-reminders.service.js';
@@ -16,7 +16,6 @@ import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SEND_UPDATES, UpdatesSender } from '../updates/updates-sender.service.js';
 import { ExportsService } from './exports.service.js';
 
-export const READ_CATALOG = 'catalog.read-again';
 const ALERTS = 'alerts.email';
 const FORGET = 'maintenance.forget';
 const DAY = 86_400_000;

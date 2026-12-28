@@ -35,13 +35,13 @@ function parseFractionOrDecimal(raw: string): Decimal | null {
 const EIGHTHS: Record<string, string> = { '.125': '1/8', '.25': '1/4', '.375': '3/8', '.5': '1/2', '.625': '5/8', '.75': '3/4', '.875': '7/8' };
 
 /** `8" x 6"` and `8 X 6` are the same two sizes, 1.5 is 1-1/2, and a tee of 2 x 2 x 2 is a tee of 2. */
-function sizes(raw: string): string {
+function sizes(raw: string, equalAreOne: number): string {
   const parts = raw
     .trim()
     .split(/(?<=\d)[\s-]*(?:"|in(?:ch(?:es)?)?\.?)?\s*x\s*(?=[\d.])/i)
     .map((p, i) => (i > 0 ? p.replace(/^(\d+)[- ]+(?=\d+\/)/, '$1-') : p))
     .map((p) => p.replace(/^(\d*)(\.\d+?)0*$/, (all, whole: string, part: string) => (EIGHTHS[part] ? [Number(whole) || '', EIGHTHS[part]].filter(Boolean).join('-') : all)));
-  return new Set(parts).size === 1 ? parts[0]! : parts.join(' x ');
+  return new Set(parts).size === 1 && parts.length <= equalAreOne ? parts[0]! : parts.join(' x ');
 }
 
 export function normaliseLengthToBase(rawValueWithUnit: string, targetBaseUnit: string): number | string | null {
@@ -69,6 +69,9 @@ export function normaliseLengthToBase(rawValueWithUnit: string, targetBaseUnit: 
   else if (unit === 'm' && target === 'mm') val = val.mul(1000);
   return Number(val.toFixed(4));
 }
+
+/** "Conduit with coupling" is two things, a "conduit coupling" is one. */
+const JOINED = /[&+]|\bw\/|\b(?:with|and|plus|incl|includes|including|w)\b/;
 
 /** Characters of a line that patterns look at. An item is named in fewer, and a stranger can send any text. */
 const PATTERNS_READ = 600;
@@ -114,7 +117,7 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
             // "1 1/2" inside a line is one size, written 1-1/2. At the very start it could as well be
             // a quantity of 1, so it is left as written and matches no size by itself.
             const size = m.index > 0 ? (gv ?? '').replace(/^(\d+)[- ]+(?=\d+\/)/, '$1-') : (gv ?? '');
-            val = val.replaceAll(`{${gk}}`, sizes(size));
+            val = val.replaceAll(`{${gk}}`, sizes(size, parsed.equal_sizes_are_one));
           }
           const attrDef = parsed.attributes.find((a) => a.key === k);
           if (attrDef?.type === 'length') {
@@ -136,7 +139,7 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
     const tokens = [...lower.matchAll(/[a-z0-9_.-]+/g)].flatMap((m) => {
       const lead = m[0].match(/^[.-]*/)![0].length;
       const word = m[0].slice(lead).replace(/[.-]+$/, '');
-      return word ? [{ word, at: m.index + lead }] : [];
+      return word ? [{ word, at: m.index + lead, end: m.index + lead + word.length }] : [];
     });
     /** Token positions each attribute was read from. */
     const readBy = new Map<string, Set<number>>();
@@ -150,6 +153,7 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
       const skip = table.notWithin ? phraseTokens.get(table.notWithin) : undefined;
       const found = new Set<string>();
       const known = attrs[table.key];
+      const places: Array<{ value: string; from: number; to: number }> = [];
       for (let i = 0; i < tokens.length; ) {
         let hit: string | undefined;
         let width = Math.min(table.maxWords, tokens.length - i);
@@ -162,6 +166,7 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
         const first = known ?? [...found][0];
         if (hit && (table.collect || first === undefined || first === hit)) {
           found.add(hit);
+          places.push({ value: hit, from: tokens[i]!.at, to: tokens[i + width - 1]!.end });
           for (let n = i; n < i + width; n++) {
             used.add(n);
             if (width > 1) inPhrase.add(n);
@@ -170,7 +175,11 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
         i += Math.max(1, hit ? width : 1);
       }
       if (known !== undefined) continue;
-      const strong = [...found].filter((v) => !table.weak.has(v));
+      const apart = places.some((a, n) => {
+        const b = places[n + 1];
+        return b && table.weak.has(a.value) !== table.weak.has(b.value) && JOINED.test(lower.slice(a.to, b.from));
+      });
+      const strong = apart ? [] : [...found].filter((v) => !table.weak.has(v));
       const specific = (strong.length > 0 ? strong : [...found]).filter((v) => !table.broader[v]?.some((n) => found.has(n)));
       if (specific.length === 1) attrs[table.key] = specific[0];
       else if (specific.length > 1 && table.combine) attrs[table.key] = specific.sort().join(' x ');

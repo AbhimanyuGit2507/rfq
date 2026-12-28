@@ -56,6 +56,8 @@
 ## 10. QuickBooks Data Is Old
 - Settings shows when items, customers and prices were last read. `sync_runs` has the reason of a failed run.
 - The computer with the company file has to be on. The next check is within 15 minutes of it coming back.
+- The admins of the workspace get a notice when the ERP refuses the key, and when it was out of reach for three days. Settings names the reason.
+- To end a connection, use Disconnect in Settings. The key is deleted, and items, customers and prices stay.
 
 ## 11. Switching On Sending From a Rep's Mailbox
 - Register a web application with Google Cloud (permission `gmail.send`) and/or Microsoft Entra (`Mail.Send`, delegated).

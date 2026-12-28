@@ -35,7 +35,7 @@ const AttributeSchema = z.discriminatedUnion('type', [
     covers: z.record(z.string(), z.array(z.string())).optional(),
     /** Two different values belong together, as on a fitting that is threaded on one side and glued on the other. */
     combine: z.boolean().optional(),
-    /** Values that only count when no other was found: a pipe cap is a cap. */
+    /** Values that do not count beside another one: a pipe cap is a cap. A pipe with a cap is two things. */
     weak: z.array(z.string()).optional(),
     /** Not read inside a longer phrase of this attribute: "nylon insert lock nut" is not made of nylon. */
     not_within: z.string().optional(),
@@ -80,6 +80,8 @@ export const VerticalPackSchema = z.object({
   variant_words: z.array(z.string()).default([]),
   /** A number in an item name that nobody has read may be its class or its rating, so it is asked about. */
   numbers_matter: z.boolean().default(false),
+  /** So many equal sizes are written as one: a tee of 2 x 2 x 2 is a tee of 2. Fewer always are. */
+  equal_sizes_are_one: z.number().int().min(1).default(3),
   /** Finds a whole number at the start of an item name that is its size. In a buyer's line it could be a quantity. */
   size_starts_name: z.string().optional(),
   abbreviations: z.record(z.string(), z.string()).default({}),

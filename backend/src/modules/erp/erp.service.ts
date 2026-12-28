@@ -39,6 +39,7 @@ import { quoteWritten } from '../orders/acceptance.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
+import { CatalogService } from '../catalog/catalog.service.js';
 import { mergeSpecs, normId } from '../catalog/normalise.js';
 import { EventsGateway } from '../events/events.gateway.js';
 import { PlatformService } from '../platform/platform.service.js';
@@ -111,6 +112,7 @@ export class ErpService {
     private readonly audit: AuditService,
     private readonly events: EventsGateway,
     private readonly embeddings: EmbeddingService,
+    private readonly catalog: CatalogService,
     @InjectQueue(QUEUES.ERP_SYNC) private readonly syncQueue: Queue,
   ) {}
 
@@ -294,8 +296,9 @@ export class ErpService {
 
   private async recordHealth(tenantId: string, conn: ActiveConnection, ok: boolean, health: object): Promise<void> {
     await this.tenancy.withTenant(tenantId, (tx) =>
-      tx.erpConnection.update({
-        where: { id: conn.id },
+      // Not when it was disconnected, or connected with another key, while the ERP was being asked.
+      tx.erpConnection.updateMany({
+        where: { id: conn.id, status: { not: 'disconnected' }, credentials_enc: conn.credentials_enc },
         data: { status: ok ? 'connected' : 'offline', health, last_health_at: new Date() },
       }),
     );
@@ -594,7 +597,8 @@ export class ErpService {
     const settings = await this.tenancy.withTenant(tenantId, (tx) =>
       tx.tenantSettings.findUnique({ where: { tenant_id: tenantId }, select: { vertical_pack: true } }),
     );
-    const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+    const packId = settings?.vertical_pack ?? 'fasteners';
+    const pack = loadDefaultPack(packId);
     const seenIds = pages.flatMap((p) => p.items.map((i) => i.erpItemId));
     const seen = new Set(seenIds);
     // Items that are sold come first, so that an archived one cannot take the number and history of its successor.
@@ -690,6 +694,7 @@ export class ErpService {
         `,
       );
     }
+    await this.catalog.readAgainIfChanged(tenantId, packId);
     return seenIds.length;
   }
 
@@ -745,19 +750,21 @@ export class ErpService {
               open_balance_cache: c.openBalance ?? null,
               credit_hold_cache: c.creditHold,
               is_active: c.isActive,
-              erp_email_domains: c.emailDomains,
             };
             const before = leftOver.get(c.erpCustomerId);
             if (before) {
               const email_domains = [...new Set([...before.email_domains, ...c.emailDomains])];
-              await tx.customer.update({ where: { id: before.id }, data: { ...data, erp_customer_id: c.erpCustomerId, email_domains } });
+              await tx.customer.update({ where: { id: before.id }, data: { ...data, erp_customer_id: c.erpCustomerId, email_domains, erp_email_domains: c.emailDomains } });
               stored++;
               continue;
             }
+            const here = known.get(c.erpCustomerId);
+            // Only the full list has every job of a customer, so nothing is taken away before that.
+            const domains = isFull ? c.emailDomains : [...new Set([...(here?.erp_email_domains ?? []), ...c.emailDomains])];
             await tx.customer.upsert({
               where: { tenant_id_erp_customer_id: { tenant_id: tenantId, erp_customer_id: c.erpCustomerId } },
-              create: { tenant_id: tenantId, erp_customer_id: c.erpCustomerId, email_domains: c.emailDomains, ...data },
-              update: { ...data, email_domains: domainsAfter(known.get(c.erpCustomerId), c.emailDomains) },
+              create: { tenant_id: tenantId, erp_customer_id: c.erpCustomerId, email_domains: domains, erp_email_domains: domains, ...data },
+              update: { ...data, erp_email_domains: domains, email_domains: domainsAfter(here, domains) },
             });
             stored++;
           }

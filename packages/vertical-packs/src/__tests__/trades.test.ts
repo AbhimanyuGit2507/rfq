@@ -32,7 +32,7 @@ describe('pipe, valves and fittings', () => {
     ['3/4 x close brass nipple', { product: 'nipple', material: 'brass', nominal_size: 'nps 3/4', length: 'close' }],
     ['DN50 316 ball valve full port 1000 WOG', { nominal_size: 'dn 50', product: 'ball_valve', material: 'stainless_316', port: 'full_port', rating: '1000 wog' }],
     ['1" type L copper tube 20 ft', { nominal_size: 'nps 1', product: 'tube', tube_type: 'type_l', material: 'copper', length: '20 ft' }],
-    ['2 inch swing check valve bronze class 125', { nominal_size: 'nps 2', product: 'check_valve', material: 'bronze', pressure_class: 'class 125' }],
+    ['2 inch swing check valve bronze class 125', { nominal_size: 'nps 2', product: 'swing_check_valve', material: 'bronze', pressure_class: 'class 125' }],
     ['1.5" pvc male adapter mpt x slip', { nominal_size: 'nps 1-1/2', product: 'male_adapter', material: 'pvc', ends: 'male_threaded x socket' }],
     ['TEE 2 X 2 X 2 IN BLK MI', { nominal_size: 'nps 2', product: 'tee' }],
     ['45 ELL 1-1/4 GALV MI 150#', { nominal_size: 'nps 1-1/4', product: 'elbow', angle: '45 deg', finish: 'galvanized' }],
@@ -150,6 +150,49 @@ describe('electrical', () => {
   it('asks for the colour or the stranding when it was left out', () => {
     expect(answer(electrical, '#12 thhn stranded', ['THHN 12 AWG STR BLK']).item).toBeNull();
     expect(answer(electrical, '#12 thhn black', ['THHN 12 AWG STR BLK']).item).toBeNull();
+  });
+});
+
+describe('two products in one line, and products that are nearly the same', () => {
+  it.each([
+    [electrical, '1 in rigid conduit with coupling', ['1 IN RIGID CONDUIT', '1 IN RIGID COUPLING']],
+    [electrical, '1 in rigid coupling', ['1 IN RIGID CONDUIT W/ COUPLING']],
+    [electrical, '200 amp main breaker panel', ['200A MAIN BREAKER', '200A MAIN LUG PANEL']],
+    [electrical, '200A main breaker load center', ['200A MAIN BREAKER', '200A MAIN LUG LOAD CENTER', '200A LOAD CENTER']],
+    [electrical, '200A panel with main breaker', ['200A MAIN BREAKER']],
+    [electrical, '3/4 emt one hole strap', ['3/4 EMT TWO HOLE STRAP', '3/4 EMT STRAP']],
+    [electrical, '3/4 rigid LB', ['3/4 RIGID LL CONDUIT BODY', '3/4 RIGID CONDUIT BODY']],
+    [electrical, '3/4 in lfnc conduit 100 ft', ['3/4 IN LFMC CONDUIT 100 FT']],
+    [electrical, '150W LED wall pack 5000K', ['150W LED HIGH BAY 5000K', '150W LED FIXTURE 5000K']],
+    [electrical, '4 in square blank cover', ['4 IN SQUARE MUD RING']],
+    [electrical, '4 in device box', ['4 IN HANDY BOX']],
+    [electrical, '20A duplex outlet 125V', ['20A SINGLE RECEPTACLE 125V']],
+    [electrical, '6 x 6 junction box nema 3r', ['JUNCTION BOX 6X6X4 NEMA 3R', 'JUNCTION BOX 6X6X6 NEMA 3R']],
+    [electrical, '6 x 6 x 6 pull box nema 1', ['PULL BOX 6 X 6 NEMA 1']],
+    [pvf, '2 in galvanized steel pipe with coupling', ['2 IN GALVANIZED STEEL PIPE', '2 IN GALVANIZED STEEL COUPLING']],
+    [pvf, '6 in 150# rf flange with gasket', ['6 IN 150# RF FLANGE GASKET', '6 IN 150# RF WELD NECK FLANGE']],
+    [pvf, '4 in 150# flange and bolt set', ['4 IN 150# FLANGE BOLT SET']],
+    [pvf, '2 in clevis hanger galvanized', ['2 IN HANGER GALVANIZED']],
+    [pvf, '2 in swing check valve bronze threaded', ['2 IN CHECK VALVE BRONZE THREADED']],
+    [pvf, '1/2 angle stop brass', ['1/2 ANGLE VALVE BRASS']],
+  ])('%# does not fill in', (pack, text, shelf) => {
+    expect(answer(pack, text, shelf).item).toBeNull();
+  });
+
+  it.each([
+    [electrical, '200A main breaker panel', '200A MAIN BREAKER LOAD CENTER'],
+    [electrical, '200A MLO panel', '200A MAIN LUG LOAD CENTER'],
+    [electrical, '3/4 emt one hole strap', '3/4 EMT 1 HOLE STRAP'],
+    [electrical, '3/4 rigid LB', '3/4 RIGID LB CONDUIT BODY'],
+    [electrical, '3/4 liquid tight connector', '3/4 LIQUIDTIGHT CONNECTOR'],
+    [electrical, '3/4 emt conduit strap', '3/4 EMT STRAP'],
+    [electrical, '20A duplex outlet 125V', '20A DUPLEX RECEPTACLE 125V'],
+    [electrical, '6 x 6 x 6 pull box nema 1', 'PULL BOX 6X6X6 NEMA 1'],
+    [pvf, '2 in galvanized steel pipe coupling', '2 IN GALVANIZED STEEL COUPLING'],
+    [pvf, '2 x 2 x 2 galvanized malleable tee 150#', '2 GALV MALLEABLE TEE CLASS 150'],
+    [pvf, '2 in clevis hanger galvanized', '2 IN CLEVIS HANGER GALVANIZED'],
+  ])('%# fills in', (pack, text, name) => {
+    expect(answer(pack, text, [name]).item).toBe(name);
   });
 });
 

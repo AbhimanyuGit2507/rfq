@@ -235,10 +235,12 @@ export class SourcingService {
         // A new version has copies of the lines, under the same numbers.
         const ql = then && version.lines.find((l) => l.id === then.id || l.line_no === then.line_no);
         if (!ql) continue;
-        if ((asked.sku ?? null) !== (ql.sku_snapshot ?? null)) {
+        // A number is used again after its line was deleted.
+        const isAnother = ql.id !== then.id && ql.raw_buyer_text !== then.raw_buyer_text;
+        if (isAnother || (asked.sku ?? null) !== (ql.sku_snapshot ?? null)) {
           throw new AppError(
             'INVALID_TRANSITION',
-            `Line ${ql.line_no} is now ${ql.sku_snapshot ?? 'without a catalog item'}, and the supplier was asked for ${asked.sku ?? `“${asked.description}”`}. Ask them again.`,
+            `Line ${ql.line_no} is now ${ql.sku_snapshot ?? (isAnother ? `“${ql.description_snapshot}”` : 'without a catalog item')}, and the supplier was asked for ${asked.sku ?? `“${asked.description}”`}. Ask them again.`,
             HttpStatus.CONFLICT,
           );
         }
