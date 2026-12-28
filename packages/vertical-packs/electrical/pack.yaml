@@ -388,7 +388,7 @@ attributes:
   - key: color
     type: enum
     values: [black, red, blue, green, white, yellow, orange, brown, gray, purple, ivory, almond]
-    synonyms: { blk: black, blu: blue, grn: green, wht: white, wh: white, yel: yellow, org: orange, brn: brown, gry: gray, grey: gray, pur: purple, ivy: ivory, light almond: almond }
+    synonyms: { blk: black, blu: blue, grn: green, wht: white, wh: white, yel: yellow, yell: yellow, org: orange, brn: brown, gry: gray, grey: gray, pur: purple, ivy: ivory, light almond: almond }
     reliability: medium
   - key: ground
     type: enum
@@ -400,8 +400,33 @@ patterns:
   size: '\d+[- ]+\d+/(?:2|4|8|16)|\d+/(?:2|4|8|16)|\d*\.\d+|\d+'
   fraction: '\d+[- ]+\d+/(?:2|4|8|16)|\d+/(?:2|4|8|16)'
   start: '(?<![\w./-])'
+  end: '(?![\w/])'
   inch: '(?:"|in(?:ch(?:es)?)?\b\.?)'
   awg: '[1-4]/0|18|16|14|12|10|8|6|4|3|2|1'
+shorthand:
+  # One word made of many: THHN-12-GRN-SOL-CU, 1-IN-90DEG-SCH-40-ELL
+  - ['-(?<=(?<![\w./"-])(?=(?:[\w/."]+-){3})[\w/."-]{1,60}-)(?!\d+/\d)(?<!\b(?:thwn|xhhw|thhn|use)-(?=2\b))(?<!\b(?:18|16|14|12|10|8|6)-(?=[2-4]\b))(?<!\bnm-(?=b\b))', ' ']
+  # Glued: 3/0STR, 200LM, 16OZ, 3/4X66FT
+  - ['(?<=\d),(?=\d{3}\s?(?:ft|mah|v|w|btu|psi|lm|lumens|hours|hrs)\b)', '']
+  - ['(?<=\d"?)x(?=\d)', ' x ']
+  - ['(?<=\d)(?=(?:str|sol|lm|oz|lbs?|mah|ma|gals?|qts?|kw|hz|psi|n[oc])\b)', ' ']
+  - ['<<start>>(?:7|19|37|61) ?str(?:and(?:ed)?)?\b', 'stranded']
+  - ['<<start>>(90|60|45|30|22[- ]1/2|11[- ]1/4)d<<end>>', '$1 deg']
+  - ['<<start>>([1-6])[- ]?g(?:a(?:ng))?<<end>>', '$1 gang']
+  - ['\bone(?=[ -](?:conductor|pole|phase|gang|wire|lamp)s?\b)', '1']
+  - ['\btwo(?=[ -](?:conductor|pole|phase|gang|wire|lamp)s?\b)', '2']
+  - ['\bthree(?=[ -](?:conductor|pole|phase|gang|wire|lamp)s?\b)', '3']
+  - ['\bfour(?=[ -](?:conductor|pole|phase|gang|wire|lamp)s?\b)', '4']
+  - ['\bwp\b', 'weatherproof']
+  - ['\bcvrs?\b', 'cover']
+  - ['\bmh\b', 'metal halide']
+  - ['\bhps\b', 'high pressure sodium']
+  - ['\bfluor?\b', 'fluorescent']
+  - ['\blmps?\b', 'lamp']
+  # For how many lamps a ballast is, not a lamp
+  - ['<<start>>([1-8])[ -]lamps?\b', '$1-lamp']
+  - ['\bo/t\b', 'oiltight']
+  - ['\bzinc[ -](?:pl|plt|pltd|plat|plated|electroplated)\b', 'zinc']
 extractors:
   - name: receptacle_configuration
     regex: '\b(?:nema\s*)?(?<c>l?(?:1|2|5|6|7|10|14|15|18|21|22)-(?:15|20|30|50|60))\s?(?<e>[rp])?\b(?=.*(?:recept|recep|rcpt|outlet|plug|connector|inlet|cord|gfci|duplex|twist|lock)|(?<=.*(?:nema|recept|recep|rcpt|outlet|plug|connector|inlet|cord|gfci|duplex|twist|lock).*)|(?<=[rp]))'
@@ -429,8 +454,11 @@ extractors:
     regex: '(?<=\b(?:thhn|thwn(?:-2)?|xhhw(?:-2)?)[ ,/-]+)(?<awg><<awg>>)(?![\w./"-]|\s*(?:x\b|in\b|ft\b|feet\b|roll|rl\b))'
     emits: { gauge: "{awg} AWG" }
   - name: conductors
-    regex: '<<start>>(?<n>[2-9]|1\d)[\s-]*(?:c|cond|conductors?)\b'
+    regex: '<<start>>(?<n>[1-9]|1\d)[\s-]*(?:c|cond|conductors?)\b'
     emits: { conductors: "{n}" }
+  - name: three_voltages
+    regex: '<<start>>(?<a>120)\s*[/-]\s*(?<b>208|240)\s*[/-]\s*(?<c>240|277)\s*(?:v(?:ac|dc)?|volts?)\b'
+    emits: { voltage: "{a}/{b}/{c}V" }
   - name: two_voltages
     regex: '<<start>>(?<a>120|208|240|277|347|480)\s*[/-]\s*(?<b>208|240|277|347|480)\s*(?:v(?:ac|dc)?|volts?)\b'
     emits: { voltage: "{a}/{b}V" }
@@ -492,6 +520,10 @@ implications:
   - attribute: insulation
     in: [soow, sjoow, sjtw]
     set: { product: cord, conductor: copper, stranding: stranded }
+  - attribute: insulation
+    in: [thhn, thhn_thwn_2, thwn_2, xhhw, use_2]
+    and: { product: [wire] }
+    set: { conductors: "1" }
   # Building wire this heavy is only made stranded.
   - attribute: gauge
     in: ["6 awg", "4 awg", "3 awg", "2 awg", "1 awg", "1/0 awg", "2/0 awg", "3/0 awg", "4/0 awg", "250 kcmil", "300 kcmil", "350 kcmil", "400 kcmil", "500 kcmil", "600 kcmil", "750 kcmil"]
@@ -510,7 +542,28 @@ variant_words:
   [gfci, gfi, afci, cafci, dfci, decora, tamper, tr, wr, weather, outdoor, wet, insulated, grounding, isolated, reducing, offset, plenum, shielded,
    armored, direct, burial, dual, tandem, shunt, main, lug, surface, flush, recessed, dimmable, emergency, retrofit, explosion, twist, lock, locking,
    commercial, hospital, spec, residential, heavy, duty, light, hd, gd, xl, plus, multi, wire-tap]
-abbreviations: {}
+abbreviations:
+  adj: adjustable
+  rnd: round
+  insul: insulated
+  fem: female
+  vert: vertical
+  brnz: bronze
+  brz: bronze
+  chn: channel
+  dig: digital
+  univ: universal
+  rcvr: receiver
+  recvr: receiver
+  armour: armor
+  armoured: armored
+  mtd: mounted
+  lbs: lb
+  gals: gal
+  gallon: gal
+  gallons: gal
+  ounce: oz
+  ounces: oz
 implied_words:
   thhn: [building]
   emt: [conduit]

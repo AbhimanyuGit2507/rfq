@@ -1,5 +1,6 @@
 import type { Evidence } from '@cd/contracts';
 import { compareAttributes } from './compare.js';
+import { singular } from './general.js';
 import type { LoadedVerticalPack } from './rules.js';
 
 /** "1 COPPER TEE" in an item list is one inch, so it gets its mark. */
@@ -34,6 +35,9 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The place of a line in a list, "3)" or "Item 3:" or a first column, says nothing about the item. */
 export const withoutListNumber = (text: string) => text.replace(/^\s*(?:(?:item|line)\s*#?\s*)?\(?\d{1,3}\s*(?:[).:](?=\s)|[|\t])\s*(?=\S)/i, '');
 
+/** "Grade 8", "x 3", "sch 80", "SS 316": the number after such a word belongs to the item. */
+const NUMBER_FOLLOWS = 'x|by|gr|grade|cl|class|sch|sched|schedule|type|size|no|nos|number|num|nema|nps|dn|din|cat|model|style|series|figure|fig|ss|stainless|steel|awg|thhn|thwn|merv|part|item|pn|sku';
+
 /** The line without its quantity, so "316 ea hex nut" does not read as a 316 stainless nut. */
 export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
   const text = withoutListNumber(line.raw_text);
@@ -51,6 +55,8 @@ export function withoutQuantity(line: Line, pack: LoadedVerticalPack): string {
     new RegExp(`\\b(?:qty|quantity)\\W{0,3}${NUMBER}(?:\\s*(?:${units})\\b)?`, 'i'),
     new RegExp(`(?<![\\w./-])${NUMBER}[\\s|]*(?:${units})\\b\\.?`, 'i'),
     new RegExp(`^\\W*${NUMBER}(?=[\\s)]|$)`),
+    // At the end, after a word: "carriage bolt 1/2-13 x 7 zinc 40". Not after a word that a size or a grade follows.
+    new RegExp(`(?<=\\s(?!(?:${NUMBER_FOLLOWS})\\b)[a-z]+[\\s,;:|-]+)${NUMBER}\\s*$`, 'i'),
   ];
   // Without a known quantity, only a number with a unit right at the start is certain to be one.
   for (const form of known ? forms : forms.slice(0, 1)) {
@@ -92,10 +98,14 @@ export function evidenceFor(
   const isNumber = (w: string) => /^\d[\d./-]*$/.test(w);
   const inDescription = pack.unread(item.description ?? '').filter((w) => !isNumber(w) || !inName.some(isNumber));
   const onItem = [...inName, ...inDescription];
-  const notOnItem = [...new Set(unread)].filter((w) => !onItem.includes(w));
+  const without = (words: readonly string[], others: readonly string[]) => {
+    const known = new Set(others.map(singular));
+    return [...new Set(words)].filter((w) => !known.has(singular(w)));
+  };
+  const notOnItem = without(unread, onItem);
   // A word in the name that we do not know can make it a special version. Box counts and codes do not,
   // and a description says much that is true of every item, so there only the known words count.
-  const added = [...new Set(onItem)].filter((w) => !unread.includes(w));
+  const added = without(onItem, unread);
   const variants = added.filter((w) => pack.spec.variant_words.includes(w));
   const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && (/^(?:\d?x-)?[a-z]{3,}$/.test(w) || (pack.spec.numbers_matter && isNumber(w))));
   // The item has every word the buyer wrote, and no size or count that the buyer left out. A number alone is on many.

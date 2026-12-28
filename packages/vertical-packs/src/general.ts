@@ -75,7 +75,8 @@ export function generalWords(text: string): string[] {
     .filter((w) => !FILLER.has(w));
 }
 
-function singular(w: string): string {
+/** Hoses and hose, boxes and box. */
+export function singular(w: string): string {
   if (w.length < 4 || !/^\p{L}+$/u.test(w)) return w;
   if (/(?:ches|shes|xes|sses|zzes)$/.test(w)) return w.slice(0, -2);
   // hoodie, hoodies and berry, berries
