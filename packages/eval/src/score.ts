@@ -8,6 +8,8 @@ export interface ExpectedLine {
   qty?: number;
   /** For `choose`: SKUs that must be among the suggestions. */
   offers?: string[];
+  /** For `choose`: the usual item, where the trade would send it without a question. Taking it is right too. */
+  accepts?: string;
 }
 
 export interface EvalCase {
@@ -56,6 +58,7 @@ const ratio = (a: number, b: number) => (b === 0 ? 1 : Number((a / b).toFixed(4)
 export function scoreLine(expected: ExpectedLine, actual: ActualLine | undefined): Outcome {
   if (!actual) return 'lost_line';
   const shouldMatch = expected.expect !== 'choose' && expected.expect !== 'none';
+  if (actual.chosenSku !== null && actual.chosenSku === expected.accepts) return 'right_match';
   if (actual.chosenSku !== null) return shouldMatch && actual.chosenSku === expected.expect ? 'right_match' : 'wrong_match';
   return shouldMatch ? 'missed_match' : 'right_abstain';
 }
@@ -67,6 +70,8 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
   let answerable = 0;
   let suggested = 0;
   let wrongQty = 0;
+  let clear = 0;
+  let clearRight = 0;
 
   for (const { case: c, actual } of results) {
     c.lines.forEach((expected, i) => {
@@ -74,6 +79,10 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
       const got = actual[i];
       const outcome = scoreLine(expected, got);
       outcomes[outcome]++;
+      if (expected.expect !== 'choose' && expected.expect !== 'none') {
+        clear++;
+        if (outcome === 'right_match') clearRight++;
+      }
       const failure = { caseId: c.id, text: expected.text, expect: expected.expect, got: got?.chosenSku ?? null, reason: got?.reason ?? null };
       if (outcome !== 'right_match' && outcome !== 'right_abstain') failures.push({ ...failure, outcome });
       if (got && expected.qty !== undefined && got.qty !== expected.qty) {
@@ -98,10 +107,7 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
     lines,
     outcomes,
     matchPrecision: ratio(outcomes.right_match, outcomes.right_match + outcomes.wrong_match),
-    matchCoverage: ratio(
-      outcomes.right_match,
-      results.flatMap((r) => r.case.lines).filter((l) => l.expect !== 'choose' && l.expect !== 'none').length,
-    ),
+    matchCoverage: ratio(clearRight, clear),
     suggestionRecall: ratio(suggested, answerable),
     wrongQty,
     failures,

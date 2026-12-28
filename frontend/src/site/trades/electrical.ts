@@ -55,8 +55,8 @@ export const electrical: Trade = {
   ],
   test: {
     title: '240 lines, none filled in wrong',
-    text: 'We made up an electrical supplier and emailed it 240 lines, written the way buyers abbreviate them. 144 named exactly one item, and all 144 were filled in right. The other 96 left something out or asked for an item that is not carried, and all of them were left for a person.',
-    limits: 'The supplier and the lines were invented, so your buyers will be harder. In a pilot you see the score on your own old requests first.',
+    text: 'We made up an electrical supplier and emailed it 240 lines, with the usual abbreviations of the trade. 144 named exactly one item, and all 144 were filled in right. The other 96 left something out or asked for an item that is not carried, and all of them were left for a person.',
+    limits: 'The supplier and the lines were invented. Real shorthand is harder: of 150 lines from public purchase records, kept aside while we improved it, 26 were filled in, none of them wrong by our own check, and 124 were left for a person. In a pilot you see the score on your own old requests first.',
   },
   not: 'It does not lay out panels or check a list against the electrical code, and it does not decide whether one brand of breaker may go in another’s panel. That stays with your people.',
 };

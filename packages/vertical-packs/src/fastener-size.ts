@@ -3,13 +3,14 @@ import Decimal from 'decimal.js';
 /**
  * Fastener size grammar. A size is only read when it is consistent with the thread
  * standards below, which is what tells "2 1/2-13" (two of 1/2-13) from "2-1/2-4".
+ * The coarsest of 6 to 14 and 1/4-14 are of screws that cut their own thread.
  */
 const NUMBERED_TPI: Record<number, number[]> = {
-  0: [80], 1: [64, 72], 2: [56, 64], 3: [48, 56], 4: [40, 48], 5: [40, 44], 6: [32, 40],
-  8: [32, 36], 10: [24, 32], 12: [24, 28, 32],
+  0: [80], 1: [64, 72], 2: [56, 64], 3: [48, 56], 4: [40, 48], 5: [40, 44], 6: [32, 40, 20],
+  8: [32, 36, 18], 10: [24, 32, 16], 12: [24, 28, 32, 14], 14: [14],
 };
 const INCH_TPI: Record<string, number[]> = {
-  '0.25': [20, 28, 32], '0.3125': [18, 24, 32], '0.375': [16, 24, 32], '0.4375': [14, 20, 28],
+  '0.25': [20, 28, 32, 14], '0.3125': [18, 24, 32], '0.375': [16, 24, 32], '0.4375': [14, 20, 28],
   '0.5': [12, 13, 20, 28], '0.5625': [12, 18, 24], '0.625': [11, 12, 18, 24], '0.75': [10, 12, 16, 20],
   '0.875': [9, 14, 20], '1': [8, 12, 14, 20], '1.125': [7, 8, 12, 18], '1.25': [7, 8, 12, 18],
   '1.375': [6, 8, 12, 18], '1.5': [6, 8, 12, 18], '1.625': [8, 12, 18], '1.75': [5, 8, 12], '1.875': [8, 12],
@@ -27,7 +28,7 @@ const METRIC_PITCH: Record<string, number[]> = {
 const FRAC = '\\d+/(?:2|4|8|16|32|64)';
 const NUM = `(?:\\d+[- ]+${FRAC}|${FRAC}|\\d*\\.\\d+|\\d+)`;
 const START = '(?<![\\w./-])';
-const END = '(?![\\w/])';
+const END = '(?![\\w/]|-\\d+/|\\.\\d)';
 const BY = '\\s*(?:x|by)\\s*';
 const LEN_UNIT = '(?:\\s*(?<unit>"|inch(?:es)?|in|ft|feet|\'|mm)(?![a-z]))?';
 
@@ -47,6 +48,8 @@ const RE_PLAIN = new RegExp(
 const RE_LONE_DIA = new RegExp(`(?<!\\d["']?\\s*x\\s*)${START}(?<dia>#\\s?\\d{1,2}|(?:[1-4][- ])?${FRAC})"?(?![\\w/-]|\\s*x)`, 'gi');
 /** Pipe comes in whole inches, so a nipple of 2 x 6 is written without a mark. */
 const RE_NIPPLE = /\b(?:nipples?|nip)\b/i;
+/** The standards for hex screws with a fine thread. Which fine thread has to be said. */
+const RE_FINE = /\bdin\s?96[01]\b/i;
 const RE_STATED_LEN = new RegExp(`${START}(?<len>${NUM})\\s*(?<unit>"|inch(?:es)?|in|ft|feet|'|mm)\\s*(?:long|lg|length)\\b`, 'i');
 
 export function foldSizeText(raw: string): string {
@@ -65,6 +68,9 @@ export function parseInches(raw: string): Decimal | null {
   const mixed = s.match(/^(\d+)[- ]+(\d+)\/(\d+)$/);
   if (mixed) return new Decimal(mixed[1]!).plus(new Decimal(mixed[2]!).div(mixed[3]!));
   const frac = s.match(/^(\d+)\/(\d+)$/);
+  // 11/2 is one and a half with its dash left out: five and a half is never written in halves.
+  const noDash = s.match(/^([1-9])(\d{1,2})\/(\d+)$/);
+  if (noDash && Number(noDash[1]! + noDash[2]!) > Number(noDash[3]) && Number(noDash[2]) < Number(noDash[3])) return new Decimal(noDash[1]!).plus(new Decimal(noDash[2]!).div(noDash[3]!));
   if (frac) return frac[2] === '0' ? null : new Decimal(frac[1]!).div(frac[2]!);
   return /^(\d+(\.\d+)?|\.\d+)$/.test(s) ? new Decimal(s) : null;
 }
@@ -146,7 +152,7 @@ export function readFastenerSize(text: string): { size: FastenerSize; rest: stri
       const aIsPitch = a !== undefined && (b !== undefined || pitches.includes(a));
       const len = b ?? (aIsPitch ? undefined : a);
       out.diameter = `${Number(g.dia)} mm`;
-      out.thread_pitch = `${aIsPitch ? a : pitches[0]} mm`;
+      if (aIsPitch || !RE_FINE.test(text)) out.thread_pitch = `${aIsPitch ? a : pitches[0]} mm`;
       if (len !== undefined) out.length = `${len} mm`;
       read(m);
       break;

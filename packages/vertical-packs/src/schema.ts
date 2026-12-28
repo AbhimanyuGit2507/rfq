@@ -73,6 +73,12 @@ export const VerticalPackSchema = z.object({
       }),
     )
     .default([]),
+  /**
+   * What the trade writes short, and what it says in full: "S/S" is stainless, "YZ8" yellow zinc and grade 8.
+   * Patterns, used in this order before anything else is read. What a word says is only written here if it
+   * can mean nothing else beside it, and how something is packed or priced stays as written, for a person.
+   */
+  shorthand: z.array(z.tuple([z.string(), z.string()])).default([]),
   noise_words: z.array(z.string()).default([]),
   /** Words that never tell two items apart. Any other word that is not read goes to a person. */
   filler_words: z.array(z.string()).default([]),

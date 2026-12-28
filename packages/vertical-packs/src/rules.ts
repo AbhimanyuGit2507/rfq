@@ -77,12 +77,15 @@ const JOINED = /[&+]|\bw\/|\b(?:with|and|plus|incl|includes|including|w)\b/;
 
 /** Characters of a line that patterns look at. An item is named in fewer, and a stranger can send any text. */
 const PATTERNS_READ = 600;
+/** How often a line can say the same thing and still be read. */
+const TIMES_SAID = 3;
 
 export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
-  const compiledExtractors = parsed.extractors.map((ex) => ({
-    ...ex,
-    re: new RegExp(ex.regex.replace(/<<(\w+)>>/g, (_, name: string) => `(?:${parsed.patterns[name]})`), 'i'),
-  }));
+  const named = (regex: string) => regex.replace(/<<(\w+)>>/g, (_, name: string) => `(?:${parsed.patterns[name]})`);
+  const compiledExtractors = parsed.extractors.map((ex) => ({ ...ex, re: new RegExp(named(ex.regex), 'gi') }));
+  const shorthand = parsed.shorthand.map(([from, to]) => [new RegExp(named(from), 'gi'), to] as const);
+  const inFull = (text: string) =>
+    shorthand.length === 0 ? text : shorthand.reduce((t, [from, to]) => t.replace(from, to), text.slice(0, PATTERNS_READ)) + text.slice(PATTERNS_READ);
   const noiseSet = new Set(parsed.noise_words.map((w) => w.toLowerCase()));
 
   const enumTables = parsed.attributes.flatMap((a) => {
@@ -102,33 +105,35 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
 
   const fillers = new Set([...parsed.filler_words, ...Object.keys(parsed.uom_synonyms)].map((w) => w.toLowerCase()));
 
+  /** What a pattern found says about an attribute. */
+  const emitted = (key: string, tmpl: string, m: RegExpExecArray): string | number | null => {
+    let val = tmpl;
+    for (const [gk, gv] of Object.entries(m.groups!)) {
+      // "1 1/2" inside a line is one size, written 1-1/2. At the very start it could as well be
+      // a quantity of 1, so it is left as written and matches no size by itself.
+      const size = m.index > 0 ? (gv ?? '').replace(/^(\d+)[- ]+(?=\d+\/)/, '$1-') : (gv ?? '');
+      val = val.replaceAll(`{${gk}}`, sizes(size, parsed.equal_sizes_are_one));
+    }
+    const attrDef = parsed.attributes.find((a) => a.key === key);
+    return attrDef?.type === 'length' ? normaliseLengthToBase(val, attrDef.base_unit) : val.trim().toLowerCase();
+  };
+
   const read = (text: string): { attrs: Record<string, unknown>; unread: string[] } => {
     const attrs: Record<string, unknown> = {};
-    const folded = foldSizeText(text);
-    const lower = folded.toLowerCase();
+    const lower = inFull(foldSizeText(text)).toLowerCase();
     let rest = lower;
 
     for (const ex of compiledExtractors) {
-      // What was read once is not read again as something else.
-      const m = ex.re.exec(rest.slice(0, PATTERNS_READ));
-      if (m && m.groups && !Object.keys(ex.emits).some((k) => attrs[k] !== undefined)) {
+      // What was read once is not read again as something else. What only repeats it, "12/3, 3 conductor", is read too.
+      ex.re.lastIndex = 0;
+      for (let n = 0; n < TIMES_SAID; n++) {
+        const m = ex.re.exec(rest.slice(0, PATTERNS_READ));
+        if (!m?.groups) break;
+        const values = Object.entries(ex.emits).map(([k, tmpl]) => [k, emitted(k, tmpl, m)] as const);
+        const known = values.filter(([k]) => attrs[k] !== undefined);
+        if (known.length > 0 && !values.every(([k, v]) => attrs[k] === v)) continue;
         rest = rest.slice(0, m.index) + ' '.repeat(m[0].length) + rest.slice(m.index + m[0].length);
-        for (const [k, tmpl] of Object.entries(ex.emits)) {
-          let val = tmpl;
-          for (const [gk, gv] of Object.entries(m.groups)) {
-            // "1 1/2" inside a line is one size, written 1-1/2. At the very start it could as well be
-            // a quantity of 1, so it is left as written and matches no size by itself.
-            const size = m.index > 0 ? (gv ?? '').replace(/^(\d+)[- ]+(?=\d+\/)/, '$1-') : (gv ?? '');
-            val = val.replaceAll(`{${gk}}`, sizes(size, parsed.equal_sizes_are_one));
-          }
-          const attrDef = parsed.attributes.find((a) => a.key === k);
-          if (attrDef?.type === 'length') {
-            const norm = normaliseLengthToBase(val, attrDef.base_unit);
-            if (norm !== null) attrs[k] = norm;
-          } else {
-            attrs[k] = val.trim().toLowerCase();
-          }
-        }
+        for (const [k, v] of values) if (v !== null) attrs[k] = v;
       }
     }
 
@@ -216,7 +221,9 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
       else unread.push(word);
       end = at + word.length;
     });
-    const words = unread.map((w) => parsed.abbreviations[w] ?? w);
+    // "Retractable-blade" and "retractable blade" are the same two words.
+    const apart = (w: string) => (/^[a-z]{3,}(?:-[a-z]{3,})+$/.test(w) && !parsed.variant_words.includes(w) ? w.split('-') : [w]);
+    const words = unread.map((w) => parsed.abbreviations[w] ?? w).flatMap(apart).filter((w) => !fillers.has(w));
     const written = new Set(tokens.map((t) => parsed.abbreviations[t.word] ?? t.word));
     const implied = new Set(Object.entries(parsed.implied_words).flatMap(([w, says]) => (written.has(w) ? says : [])));
     return { attrs, unread: words.filter((w) => !implied.has(w)) };
@@ -227,8 +234,7 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
     extract: (text) => read(text).attrs,
     unread: (text) => (parsed.any_product ? generalWords(text).filter((w) => !fillers.has(w)) : read(text).unread),
     cleanQueryText(text: string): string {
-      const unified = text
-        .normalize('NFKC')
+      const unified = inFull(text.normalize('NFKC'))
         .toLowerCase()
         .replace(/[″”]/g, '"')
         .replace(/\s+/g, ' ')

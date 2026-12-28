@@ -9,6 +9,12 @@ describe('scoring', () => {
     expect(scoreLine({ text: '', expect: 'none' }, actual('A'))).toBe('wrong_match');
     expect(scoreLine({ text: '', expect: 'B' }, actual('A'))).toBe('wrong_match');
   });
+  it('accepts the usual item on an open line, without counting that line as a clear one', () => {
+    const line = { text: 'S/S hex nut 1/4-20', expect: 'choose', accepts: '18-8' };
+    expect([scoreLine(line, actual('18-8')), scoreLine(line, actual(null)), scoreLine(line, actual('316'))]).toEqual(['right_match', 'right_abstain', 'wrong_match']);
+    const r = scoreCases([{ case: { id: 'c', via: 'body', content: '', lines: [line, { text: '2', expect: 'A' }] }, actual: [actual('18-8'), actual(null)] }]);
+    expect(r).toMatchObject({ matchPrecision: 1, matchCoverage: 0 });
+  });
   it('separates a missed match from a lost line', () => {
     expect(scoreLine({ text: '', expect: 'A' }, actual(null))).toBe('missed_match');
     expect(scoreLine({ text: '', expect: 'A' }, undefined)).toBe('lost_line');

@@ -55,8 +55,8 @@ export const pipe: Trade = {
   ],
   test: {
     title: '240 lines, none filled in wrong',
-    text: 'We made up a pipe supplier and emailed it 240 lines, written the way buyers abbreviate them. 144 named exactly one item, and all 144 were filled in right. The other 96 left something out or asked for an item that is not carried, and all of them were left for a person.',
-    limits: 'The supplier and the lines were invented, so your buyers will be harder. In a pilot you see the score on your own old requests first.',
+    text: 'We made up a pipe supplier and emailed it 240 lines, with the usual abbreviations of the trade. 144 named exactly one item, and all 144 were filled in right. The other 96 left something out or asked for an item that is not carried, and all of them were left for a person.',
+    limits: 'The supplier and the lines were invented. Real shorthand is harder: of 150 lines from public purchase records, kept aside while we improved it, 30 were filled in, none of them wrong by our own check, and 120 were left for a person. In a pilot you see the score on your own old requests first.',
   },
   not: 'It does not take off quantities from piping drawings, and it does not judge whether a valve suits the service. It reads the list the buyer sends.',
   photo: { name: 'shelves', width: 880, height: 1099, widths: [560, 880], alt: 'Shelves of galvanized pipe fittings in a parts room' },

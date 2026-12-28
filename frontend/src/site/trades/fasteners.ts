@@ -60,7 +60,7 @@ export const fasteners: Trade = {
   test: {
     title: '360 lines, none filled in wrong',
     text: 'We made up a fastener company, put its items, customers and prices into Odoo, and sent it 60 requests with 360 lines. 285 were filled in, all of them right. 75 were left for a person: 68 were unclear on purpose, 7 it could have known.',
-    limits: 'The company was invented and the requests were plain lists, so your buyers will be harder. In a pilot you see the score on your own old requests first.',
+    limits: 'The company was invented and the requests were plain lists. Real shorthand is harder: of 150 lines from public purchase records, kept aside while we improved it, 54 were filled in, none of them wrong by our own check, and 96 were left for a person. In a pilot you see the score on your own old requests first.',
   },
   not: 'It does not read drawings, and it does not turn one maker’s part number into another’s unless that pairing is in your cross-references.',
   photo: { name: 'bins', width: 960, height: 640, alt: 'Compartments of zinc screws, sorted by type and length' },

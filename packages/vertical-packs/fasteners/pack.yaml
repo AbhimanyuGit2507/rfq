@@ -6,10 +6,11 @@ attributes:
     fit: true
     type: enum
     collect: true
-    values: [bolt, machine_screw, wood_screw, lag_screw, set_screw, tapping_screw, shoulder_screw, stud, threaded_rod, nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, washer, flat_washer, lock_washer, fender_washer, wedge_anchor, rivet, cotter_pin]
+    values: [bolt, machine_screw, wood_screw, lag_screw, set_screw, tapping_screw, self_drilling_screw, thread_cutting_screw, shoulder_screw, stud, threaded_rod, nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, machine_screw_nut, washer, flat_washer, lock_washer, fender_washer, wedge_anchor, rivet, cotter_pin]
     broader:
-      nut: [lock_nut, flange_nut, heavy_hex_nut, wing_nut]
+      nut: [lock_nut, flange_nut, heavy_hex_nut, wing_nut, machine_screw_nut]
       washer: [flat_washer, lock_washer, fender_washer]
+      tapping_screw: [self_drilling_screw, thread_cutting_screw]
     synonyms:
       bolts: bolt
       hhcs: bolt
@@ -43,6 +44,11 @@ attributes:
       capscrew: bolt
       capscrews: bolt
       machine screws: machine_screw
+      machine screw hex nut: machine_screw_nut
+      machine screw hex nuts: machine_screw_nut
+      machine screw nuts: machine_screw_nut
+      hex machine screw nut: machine_screw_nut
+      hex machine screw nuts: machine_screw_nut
       mach screw: machine_screw
       wood screws: wood_screw
       lag bolt: lag_screw
@@ -57,9 +63,14 @@ attributes:
       sheet metal screws: tapping_screw
       self tapping screw: tapping_screw
       self tapping screws: tapping_screw
-      self drilling screw: tapping_screw
-      tek screw: tapping_screw
-      tek screws: tapping_screw
+      self drilling screw: self_drilling_screw
+      self-drilling screw: self_drilling_screw
+      self-drilling screws: self_drilling_screw
+      drill screw: self_drilling_screw
+      self drilling screws: self_drilling_screw
+      tek screw: self_drilling_screw
+      thread cutting screws: thread_cutting_screw
+      tek screws: self_drilling_screw
       shoulder bolt: shoulder_screw
       studs: stud
       all thread: threaded_rod
@@ -129,7 +140,7 @@ attributes:
   - key: grade
     type: enum
     collect: true
-    values: [grade_2, grade_5, grade_8, grade_2h, b7, b8, b8m, a307, a325, a490, class_4_8, class_5_8, class_8_8, class_10_9, class_12_9, a2_70, a4_70, a4_80]
+    values: [grade_2, grade_5, grade_8, grade_2h, b7, b8, b8m, a307, a325, a490, class_4_8, class_5_8, class_8_8, class_10_9, class_12_9, class_5, class_8, class_10, class_12, a2_70, a4_70, a4_80]
     synonyms:
       gr 2: grade_2
       gr2: grade_2
@@ -155,6 +166,18 @@ attributes:
       "8.8": class_8_8
       "10.9": class_10_9
       "12.9": class_12_9
+      cl 5: class_5
+      cl5: class_5
+      cl. 5: class_5
+      cl 8: class_8
+      cl8: class_8
+      cl. 8: class_8
+      cl 10: class_10
+      cl10: class_10
+      cl. 10: class_10
+      cl 12: class_12
+      cl12: class_12
+      cl. 12: class_12
       class 4.8: class_4_8
       class 5.8: class_5_8
       class 8.8: class_8_8
@@ -270,6 +293,7 @@ attributes:
       flat socket head: flat
       socket flat head: flat
       hex washer head: hex_washer
+      hwh: hex_washer
     reliability: medium
   - key: drive
     type: enum
@@ -303,6 +327,10 @@ attributes:
     synonyms:
       zinc plated: zinc
       zinc-plated: zinc
+      zinc pl: zinc
+      zinc plt: zinc
+      zinc pltd: zinc
+      z: zinc
       zp: zinc
       zn: zinc
       zinc yellow: zinc_yellow
@@ -316,6 +344,7 @@ attributes:
       hot dip galv: hot_dip_galvanized
       hot dipped galvanized: hot_dip_galvanized
       yz: zinc_yellow
+      zy: zinc_yellow
       yel zinc: zinc_yellow
       zinc yel: zinc_yellow
       yellow zinc plated: zinc_yellow
@@ -327,9 +356,72 @@ attributes:
       black ox: black_oxide
     reliability: low
 extractors: []
+patterns:
+  start: '(?<![\w./-])'
+  end: '(?![\w/])'
+  # A size of a screw that is known by its number.
+  number: '4|5|6|7|8|10|12|14'
+shorthand:
+  # What is written together: HCS3/8-16X2, 5/8MEDSPLIT, 10.9Z, 1/2S/S
+  - ['(?<![a-z])s\s?/\s?s(?![a-z])', ' ss ']
+  - ['(?<=\b18-8)(?=ss)', ' ']
+  - ['(?<=[a-z-])(?=(?:4\.8|5\.8|8\.8|10\.9|12\.9)(?!\d))', ' ']
+  - ['(?<=(?<![\d.])(?:4\.8|5\.8|8\.8|10\.9|12\.9))(?=[a-z])', ' ']
+  - ['(?<=\b(?:hcs|shcs|bhcs|fhcs|hhcs|cb|fhn))(?=\d)', ' ']
+  - ['(?<=\b(?:hcs|shcs|bhcs|fhcs|hhcs|cb|fhn))(?=(?:z|zy|yz)\s?\d?\b)', ' ']
+  - ['(?<=\d)(?=(?:hcs|shcs|bhcs|fhcs|hhcs|cb|fhn|hx|hex|jam|lag|ss|sss|hev|hvy|med\s?split|nylock|nyloc|pph|ph|f/w|l/w|z|zy|yz)(?:[258])?<<end>>)', ' ']
+  # DIN 933 screws of class 10.9
+  - ['<<start>>(931|933|960|961|912|7991)\s?-\s?(?=(?:8\.8|10\.9|12\.9)\b)', 'din $1 ']
+  # Finish and grade: yellow zinc 8, zinc 5. Apart from each other only at the end, or it could be a count.
+  - ['\b(yz|zy|z)([258])(?=usa\b|<<end>>)', '$1 grade $2 ']
+  - ['\b(yz|zy|z) ([258])(?=\s*(?:usa)?\s*$)', '$1 grade $2 ']
+  - ['\ba-([24])(?![\w-])', 'a$1']
+  # Heads and kinds
+  - ['\bph(?=\s(?:pan|pn|flat|fl|oval|round|rnd|truss)\b)', 'phillips']
+  - ['(?<=\bphillips\s)pn\b', 'pan']
+  - ['\bp\s?ph\s?(?=(?:sms|ms)\b)', 'phillips pan head ']
+  - ['\bpph\s?/\s?sl\b', 'phillips/slotted pan head']
+  - ['\bpph\b', 'phillips pan head']
+  - ['\brsl\s?(?=(?:sms|ms)\b)', 'slotted round head ']
+  - ['\bfsl\s?(?=(?:sms|ms)\b)', 'slotted flat head ']
+  - ['\bfph\s?(?=(?:sms|ms)\b)', 'phillips flat head ']
+  - ['\brph\s?(?=(?:sms|ms)\b)', 'phillips round head ']
+  - ['\boph\s?(?=(?:sms|ms)\b)', 'phillips oval head ']
+  - ['\btph\s?(?=(?:sms|ms)\b)', 'phillips truss head ']
+  - ['(?<=\b(?:head|hd|pan|flat|round|oval|truss)\s)ms\b', 'machine screw']
+  - ['\bsms\b', 'sheet metal screw']
+  # Said as one word, or the washer would be read as a product
+  - ['\b(?:hex|hx)\s+washer\s+(?:head|hd)\b', 'hwh']
+  - ['\bsds\b', 'self drilling screw']
+  - ['\bsds\s?([2-5])\b', 'self drilling screw point $1']
+  - ['\bfhscs\b', 'fhcs']
+  - ['\bsss\s?cp\b', 'socket set screw cup point']
+  - ['\bsss\b', 'socket set screw']
+  - ['(?<=\bset screw )cup\b(?! p)', 'cup point']
+  - ['\bcb(?=\s?(?:\d|#|m\d))', 'carriage bolt']
+  - ['\bfhn\b', 'finished hex nut']
+  - ['\bjam\b(?!\s*nut)', 'jam nut']
+  - ['\b(?:hev|hvy) (?:hx|hex)\b(?!\s*(?:bolt|nut|cap|scr|hcs|stud|hd|head))', 'heavy hex nut']
+  - ['\b(?:hev|hvy)\b', 'heavy']
+  - ['\bnylock\s+ne\b', 'nylock']
+  - ['\bmach(?:ine)?\s+scr(?:ew)?\s+nuts?\b', 'machine screw nut']
+  - ['\bblts?\b', 'bolt']
+  - ['\btap (?=[\d/]+-\d+\s?x)', 'tap bolt ']
+  - ['\bt-?\s?rod\b', 'threaded rod']
+  # Washers
+  - ['\bf/w(?![a-z])|<<start>>fw<<end>>', 'flat washer']
+  - ['\bl/w(?![a-z])', 'lock washer']
+  - ['\bmed(?:ium)?\s?split\b', 'split']
+  - ['\bmed\b', 'medium']
+  - ['\bfender\b(?!\s*w)', 'fender washer']
+  - ['\bgalvaniz\b', 'galvanized']
+  # Sizes: No. 8, and screws for metal and wood whose number has no mark
+  - ['\bno\.?\s?(?=(?:<<number>>)(?:\s?x|-\d|\s))', '#']
+  - ['^(\s*)(<<number>>)(?=\s?x\s?[\d./ -]+\s*(?:"|in\b\.?)?\s*(?:(?:18-8|304|316|410|ss|stainless|phillips|slotted|square|hwh|hex|pan|flat|round|oval|truss|washer|head|hd)\s+)*(?:sheet metal|self[ -]drilling|wood|deck) screws?\b)', '$1#$2']
+  - ['(?<=\b(?:sheet metal|self[ -]drilling|wood|deck) screws? )(<<number>>)(?=\s?x\s?[\d.])', '#$1']
 implications:
   - attribute: grade
-    in: [grade_2, grade_5, grade_8, grade_2h, b7, a307, a325, a490, class_4_8, class_5_8, class_8_8, class_10_9, class_12_9]
+    in: [grade_2, grade_5, grade_8, grade_2h, b7, a307, a325, a490, class_4_8, class_5_8, class_8_8, class_10_9, class_12_9, class_5, class_8, class_10, class_12]
     set: { material: steel }
   - attribute: grade
     in: [b8, a2_70]
@@ -338,7 +430,7 @@ implications:
     in: [b8m, a4_70, a4_80]
     set: { material: stainless_316 }
   - attribute: product
-    in: [nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, washer, flat_washer, lock_washer, fender_washer]
+    in: [nut, lock_nut, flange_nut, heavy_hex_nut, wing_nut, machine_screw_nut, washer, flat_washer, lock_washer, fender_washer]
     drop: [length, head, drive]
 noise_words: [please, need, asap, urgent, usual, qty, pcs, the, of, for]
 filler_words:
@@ -355,6 +447,7 @@ variant_words:
    internal, tooth, thick, shoulder, double, fully, 12pt, beveled, fender, brass, bronze, titanium, monel]
 abbreviations:
   ss: stainless
+  z: zinc
   galv: galvanized
   hx: hex
   shcs: socket head cap screw
