@@ -1,6 +1,6 @@
 import { PACK_IDS } from '@cd/vertical-packs';
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Ip, Param, ParseUUIDPipe, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
-import { PLAN_IDS } from '@cd/contracts';
+import { PAST_QUOTES, PLAN_IDS } from '@cd/contracts';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { getConfig } from '../../common/config.js';
@@ -39,6 +39,7 @@ const NewWorkspaceSchema = z.object({
 });
 const NameSchema = z.object({ name: z.string().max(200) });
 const PersonSchema = z.object({ userId: z.uuid() });
+const PastQuotesSchema = z.object({ lines: z.number().int().min(PAST_QUOTES.included).max(PAST_QUOTES.setup.lines) });
 const PaidSchema = z.object({ until: day });
 const NoteSchema = z.object({ note: z.string().max(5000) });
 const PilotStatusSchema = z.object({ status: z.enum(['new', 'talking', 'customer', 'closed']) });
@@ -141,6 +142,12 @@ export class OperatorController {
   @HttpCode(200)
   async paid(@CurrentOperator() by: Operator, @Id() id: string, @Body(new ZodValidationPipe(PaidSchema)) body: z.infer<typeof PaidSchema>) {
     await this.operators.markPaid(by, id, body.until);
+    return { ok: true };
+  }
+
+  @Patch('workspaces/:id/past-quotes')
+  async pastQuotes(@CurrentOperator() by: Operator, @Id() id: string, @Body(new ZodValidationPipe(PastQuotesSchema)) body: z.infer<typeof PastQuotesSchema>) {
+    await this.operators.allowPastQuotes(by, id, body.lines);
     return { ok: true };
   }
 

@@ -35,6 +35,9 @@ export interface Saved {
 }
 interface Item {
   id: string;
+  sku: string;
+  name: string;
+  description: string | null;
   base_uom: string;
   uom_conversions: unknown;
 }
@@ -57,6 +60,8 @@ export class ListsService {
     content: string;
     columns?: Record<string, number | null>;
     save: boolean;
+    /** Gives the rows of a file of past quotes back, without saving either. */
+    keepRecords?: boolean;
   }) {
     const rows = fromHeader(params.kind, await this.rowsOf(params.tenantId, params.name, Buffer.from(params.content, 'base64')));
     if (rows.length < 2) {
@@ -131,7 +136,7 @@ export class ListsService {
       problemCount: problems.length,
       notes,
       saved: saved as Saved | null,
-      ...(params.kind === 'past_quotes' && params.save ? { records: records as PastQuoteRecord[] } : {}),
+      ...(params.kind === 'past_quotes' && (params.save || params.keepRecords) ? { records: records as PastQuoteRecord[] } : {}),
     };
   }
 
@@ -234,7 +239,7 @@ export class ListsService {
   async itemsOf(tx: TenantTx, named: string[]): Promise<(text: string) => Item | undefined> {
     const wanted = [...new Set(named.map(normId))];
     const rows = await tx.$queryRaw<Array<Item & { sku_norm: string; mpn_norm: string | null }>>`
-      SELECT id, base_uom, uom_conversions, sku_norm, mpn_norm FROM public.catalog_items
+      SELECT id, sku, name, description, base_uom, uom_conversions, sku_norm, mpn_norm FROM public.catalog_items
       WHERE is_active AND (sku_norm = ANY(${wanted}::text[]) OR mpn_norm = ANY(${wanted}::text[]))
     `;
     const index = (key: 'sku_norm' | 'mpn_norm') => {

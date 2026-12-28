@@ -104,7 +104,7 @@ export class ReplayService {
   }
 
   /** The same for quotes from before the platform was used, read from a file. */
-  async pastQuotes(tenantId: string, records: PastQuoteRecord[]): Promise<Array<ReplayLine & { quote: string | null }>> {
+  async pastQuotes(tenantId: string, records: Array<Omit<PastQuoteRecord, 'date'>>): Promise<Array<ReplayLine & { quote: string | null }>> {
     const { packId, itemOf, customerOf } = await this.tenancy.withTenant(tenantId, async (tx) => {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId } });
       return {
@@ -116,7 +116,7 @@ export class ReplayService {
     const pack = loadDefaultPack(packId);
     const out = new Map<number, ReplayLine & { quote: string | null }>();
     // One customer at a time, because their own prices and part numbers count.
-    const byCustomer = new Map<string | null, Array<PastQuoteRecord & { i: number }>>();
+    const byCustomer = new Map<string | null, Array<Omit<PastQuoteRecord, 'date'> & { i: number }>>();
     records.forEach((r, i) => {
       const id = r.customer ? (customerOf(r.customer) ?? null) : null;
       byCustomer.set(id, [...(byCustomer.get(id) ?? []), { ...r, i }]);
@@ -125,6 +125,8 @@ export class ReplayService {
       const lines = await this.compare(tenantId, {
         packId,
         useWording: true,
+        // The same file may have been loaded to learn from. Then it would only say what it was told.
+        useLearner: false,
         request: {
           customer_id: customerId,
           lines: asked.map((r, k) => ({
@@ -146,11 +148,11 @@ export class ReplayService {
 
   private async compare(
     tenantId: string,
-    params: { packId: string; request: RequestToMatch; sent: SentLine[]; useWording: boolean },
+    params: { packId: string; request: RequestToMatch; sent: SentLine[]; useWording: boolean; useLearner?: boolean },
   ): Promise<ReplayLine[]> {
     const { request, sent } = params;
     const matches = new Map(
-      (await this.matching.proposeMatches({ tenantId, rfq: request, packId: params.packId, useWording: params.useWording })).map((m) => [m.lineNo, m]),
+      (await this.matching.proposeMatches({ tenantId, rfq: request, packId: params.packId, useWording: params.useWording, useLearner: params.useLearner })).map((m) => [m.lineNo, m]),
     );
     const askedOf = new Map(request.lines.map((l) => [l.line_no, l]));
     const inputs = sent.map(({ lineNo }, i): RecomputeLineInput => {

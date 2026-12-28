@@ -27,6 +27,7 @@ const EmailPage = page(() => import('./routes/EmailPage'), 'EmailPage');
 const CustomerPage = page(() => import('./routes/CustomerPage'), 'CustomerPage');
 const OnboardingPage = page(() => import('./routes/SetupPage'), 'SetupPage');
 const TeamPage = page(() => import('./routes/TeamPage'), 'TeamPage');
+const LearningPage = page(() => import('./routes/LearningPage'), 'LearningPage');
 const PlanPage = page(() => import('./routes/PlanPage'), 'PlanPage');
 const SuperAdmin = page(() => import('./superadmin/SuperAdmin'), 'SuperAdmin');
 const SettingsPage = page(admin, 'SettingsPage');
@@ -206,6 +207,7 @@ function CustomerApp() {
           <Route path="price-rules" element={<For any={['rules:manage']}><PriceRulesPage /></For>} />
           <Route path="onboarding" element={<For any={['admin:users']}><OnboardingPage /></For>} />
           <Route path="team" element={<For any={['admin:users']}><TeamPage /></For>} />
+          <Route path="learning" element={<For any={['aliases:manage']}><LearningPage /></For>} />
           <Route path="plan" element={<For any={['admin:billing']}><PlanPage /></For>} />
           <Route path="settings" element={<For any={['thresholds:manage', 'admin:users']}><SettingsPage /></For>} />
           <Route path="admin" element={<For any={['audit:view', 'admin:replay']}><AdminPage /></For>} />

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { PLANS, PLAN_GRACE_DAYS, YEARLY_MONTHS_PAID, cheapestPlan, type PlanId } from '@cd/contracts/plans';
+import { PAST_QUOTES, PLANS, PLAN_GRACE_DAYS, YEARLY_MONTHS_PAID, cheapestPlan, type PlanId } from '@cd/contracts/plans';
 import { Frame } from './Frame';
 
 const dollars = (n: number) => `$${n.toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0 })}`;
@@ -116,6 +116,10 @@ export function PricingPage() {
           <Rule name="What if we go above the plan?">They are read as usual and go on your next bill, at the price in the list. A daily limit far above normal use protects you from a flood of mail: requests above it wait, a day at most.</Rule>
           <Rule name="What is in every plan?">
             As many people as you like, the connection to your ERP, quotes and order pages for your buyers, supplier quotes, approvals, reporting, exception reports and the assistant.
+          </Rule>
+          <Rule name="Can it learn from our old quotes?">
+            Yes. Every plan includes loading {PAST_QUOTES.included.toLocaleString('en-US')} lines of past quotes yourself. If you want us to do it, we put your old quotes in order, load up to{' '}
+            {PAST_QUOTES.setup.lines.toLocaleString('en-US')} lines and go through the test result with you, for {dollars(PAST_QUOTES.setup.once)} once.
           </Rule>
           <Rule name="What happens when we stop?">
             Everything works for {PLAN_GRACE_DAYS} days after a pilot ends or a payment fails. After that you can still sign in, look at all of it and download it. An admin can

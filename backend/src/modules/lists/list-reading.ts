@@ -51,6 +51,7 @@ export const LIST_FIELDS: Record<ListKind, Field[]> = {
     { key: 'price', label: 'Price you quoted', names: PRICE },
     { key: 'customer', label: 'Customer number', names: CUSTOMER },
     { key: 'quote', label: 'Quote number', names: [/^(quote|quotation|order|rfq|estimate)\.? ?(#|no\.?|num(ber)?|id)?$/] },
+    { key: 'date', label: 'Date of the quote', names: [/^(quote|quotation|quoted|order|rfq|estimate|sent) ?(date|on)$/, /^date( ?(quoted|sent))?$/, /\bdate\b/] },
   ],
 };
 
@@ -82,7 +83,7 @@ export function fromHeader(kind: ListKind, rows: string[][]): string[][] {
 export interface CustomerRecord { row: number; number: string; name: string; emails: string[]; domains: string[]; priceLevel: string | null; terms: string | null; creditLimit: string | null; rep: string | null }
 export interface PriceRecord { row: number; customer: string | null; item: string; uom: string | null; breaks: Array<{ min: string; price: string }>; from: string | null; to: string | null }
 export interface PartNumberRecord { row: number; customer: string; theirs: string; item: string }
-export interface PastQuoteRecord { row: number; quote: string | null; customer: string | null; asked: string; partNumber: string | null; qty: string | null; uom: string | null; item: string; price: string | null }
+export interface PastQuoteRecord { row: number; quote: string | null; customer: string | null; asked: string; partNumber: string | null; qty: string | null; uom: string | null; item: string; price: string | null; date: string | null }
 interface RecordOf { customers: CustomerRecord; prices: PriceRecord; part_numbers: PartNumberRecord; past_quotes: PastQuoteRecord }
 
 export interface Problem { row: number; message: string }
@@ -187,6 +188,8 @@ export function readList<K extends ListKind>(
           uom: get('uom') || null,
           item: need('item'),
           price: plainNumber(get('price')),
+          // Only used to put the lines in order, so one that cannot be read does not cost the line.
+          date: day(get('date')),
         });
       }
     } catch (err) {

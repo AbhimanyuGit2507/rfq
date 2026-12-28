@@ -100,7 +100,7 @@ export function configureHttp(app: NestExpressApplication, cfg: Pick<AppConfig, 
     largeJsonBody(INBOUND_MAIL_BODY_LIMIT, (req) => Boolean(req.headers['x-webhook-signature'])),
   );
   app.use(
-    ['/v1/catalog/imports', '/v1/lists'],
+    ['/v1/catalog/imports', '/v1/lists', '/v1/learning/imports'],
     largeJsonBody(CATALOG_IMPORT_BODY_LIMIT, (req) => Boolean((req.cookies as Record<string, string>)?.cd_session)),
   );
   // Amazon SNS sends JSON and calls it plain text.

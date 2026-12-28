@@ -10,7 +10,7 @@ export function SecurityPage() {
     >
       <Part title="Your data is isolated from other customers">
         <p>The database itself checks which company a record belongs to, every time one is read or written. A check forgotten somewhere in our program does not open your records to another company.</p>
-        <p>What Counterdesk learns from your quotes stays in your company. It is not used for anybody else, and you can switch it off or have it forgotten for each customer.</p>
+        <p>What Counterdesk learns from your quotes stays in your company and is not used for anybody else. You can look at every line it learned from, download them, delete one or all of them, and switch learning off for one customer or altogether.</p>
       </Part>
       <Part title="Roles and permissions">
         <p>Reps, managers and admins each see and change what their work needs. Managers approve quotes below the margin you set, or above the total you set. A fourth role can look and change nothing.</p>

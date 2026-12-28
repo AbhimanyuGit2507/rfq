@@ -36,6 +36,8 @@ import { AssistantDocuments } from './modules/assistant/documents.service.js';
 import { AssistantTools } from './modules/assistant/tools.js';
 import { CustomersController } from './modules/customers/customers.controller.js';
 import { CustomersProcessor } from './modules/customers/customers.processor.js';
+import { LearningController } from './modules/learning/learning.controller.js';
+import { LearningService } from './modules/learning/learning.service.js';
 import { ListsController } from './modules/lists/lists.controller.js';
 import { ListsService } from './modules/lists/lists.service.js';
 import { CustomersService } from './modules/customers/customers.service.js';
@@ -166,6 +168,7 @@ BullModule.queueClass = AnsweringQueue;
     CatalogController,
     CustomersController,
     ListsController,
+    LearningController,
     AliasesController,
     CustomerMemoryController,
     PriceRulesController,
@@ -205,6 +208,7 @@ BullModule.queueClass = AnsweringQueue;
     UnderstandingService,
     CustomersService,
     ListsService,
+    LearningService,
     EmbeddingService,
     CatalogService,
     MatchingService,

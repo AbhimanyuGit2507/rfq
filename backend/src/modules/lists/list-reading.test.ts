@@ -61,14 +61,14 @@ it('reads a list of the customers’ own part numbers', () => {
 
 it('reads quotes sent in the past', () => {
   const r = read('past_quotes', [
-    ['Quote #', 'Customer ID', 'Customer Description', 'Qty', 'Unit', 'Item Quoted', 'Unit Price'],
-    ['Q-9', 'C-1', '1/2-13 x 2 hex bolt 304', '1,000', 'ea', 'HB-1', '1.10'],
-    ['Q-9', 'C-1', '', '5', 'ea', 'HB-1', '1.10'],
-    ['Q-9', 'C-1', 'washer', 'some', 'ea', 'W-1', ''],
+    ['Quote #', 'Customer ID', 'Customer Description', 'Qty', 'Unit', 'Item Quoted', 'Unit Price', 'Quote Date'],
+    ['Q-9', 'C-1', '1/2-13 x 2 hex bolt 304', '1,000', 'ea', 'HB-1', '1.10', '3/14/2026'],
+    ['Q-9', 'C-1', '', '5', 'ea', 'HB-1', '1.10', ''],
+    ['Q-9', 'C-1', 'washer', 'some', 'ea', 'W-1', '', 'last week'],
   ]);
   expect(r.records).toEqual([
-    { row: 2, quote: 'Q-9', customer: 'C-1', asked: '1/2-13 x 2 hex bolt 304', partNumber: null, qty: '1000', uom: 'ea', item: 'HB-1', price: '1.10' },
-    { row: 4, quote: 'Q-9', customer: 'C-1', asked: 'washer', partNumber: null, qty: null, uom: 'ea', item: 'W-1', price: null },
+    { row: 2, quote: 'Q-9', customer: 'C-1', asked: '1/2-13 x 2 hex bolt 304', partNumber: null, qty: '1000', uom: 'ea', item: 'HB-1', price: '1.10', date: '2026-03-14' },
+    { row: 4, quote: 'Q-9', customer: 'C-1', asked: 'washer', partNumber: null, qty: null, uom: 'ea', item: 'W-1', price: null, date: null },
   ]);
   expect(r.problems.map((p) => p.row)).toEqual([3]);
 });

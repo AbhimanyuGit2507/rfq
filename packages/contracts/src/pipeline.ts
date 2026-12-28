@@ -180,6 +180,7 @@ export const MatchStageSchema = z.enum([
   'EXACT',
   'ALIAS_CUSTOMER',
   'ALIAS_TENANT',
+  'LEARNED',
   'RETRIEVAL',
   'MANUAL',
   'SUBSTITUTE',
@@ -218,7 +219,7 @@ export type MatchDecision = z.infer<typeof MatchDecisionSchema>;
 export const MatchCandidateSchema = z.object({
   catalogItemId: z.string().uuid(),
   score: z.number(),
-  stage: z.enum(['EXACT', 'ALIAS_CUSTOMER', 'ALIAS_TENANT', 'RETRIEVAL']),
+  stage: z.enum(['EXACT', 'ALIAS_CUSTOMER', 'ALIAS_TENANT', 'LEARNED', 'RETRIEVAL']),
   tier: z.number().int().optional(),
   conflicts: z.array(AttributeConflictSchema),
   sku: z.string().optional(),
@@ -239,6 +240,8 @@ export const MatchResultSchema = z.object({
   reason: z.string().optional(),
   confidence: z.number().min(0).max(1),
   relaxedTier: z.number().int().nullable(),
+  /** What the company's own learner was sure of, and what was done with it. Compared with the approved quote later. */
+  learned: z.object({ itemId: z.string().uuid(), use: z.enum(['filled', 'check', 'offered', 'watched']) }).optional(),
 });
 export type MatchResult = z.infer<typeof MatchResultSchema>;
 

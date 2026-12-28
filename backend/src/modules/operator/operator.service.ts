@@ -2,13 +2,14 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type { Queue } from 'bullmq';
-import type { PlanId } from '@cd/contracts';
+import { PAST_QUOTES, type PlanId } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
 import { AppError } from '../../common/errors.js';
 import { logJson } from '../../common/logger.js';
 import { PeopleService } from '../admin/people.service.js';
 import { RequeueService } from '../admin/requeue.service.js';
 import { PlanService } from '../billing/plan.service.js';
+import { LearningService } from '../learning/learning.service.js';
 import { HealthService } from '../health/health.service.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
 import { PlatformService, type PlatformWorkspace } from '../platform/platform.service.js';
@@ -72,6 +73,7 @@ export class OperatorService {
     private readonly health: HealthService,
     private readonly module: ModuleRef,
     private readonly recovery: RecoveryService,
+    private readonly learning: LearningService,
     @InjectQueue(QUEUES.INTAKE) intake: Queue,
     @InjectQueue(QUEUES.UNDERSTAND) understand: Queue,
     @InjectQueue(QUEUES.CUSTOMERS) customers: Queue,
@@ -165,6 +167,13 @@ export class OperatorService {
     await this.find(id);
     await this.plans.change(id, (now) => ({ status: now.plan === 'pilot' ? 'trialing' : 'active', current_period_end: until, grace_until: null }));
     await this.log(by, 'plan.paid', id, { until });
+  }
+
+  /** How many lines of past quotes they may load, once the setup is agreed. */
+  async allowPastQuotes(by: Operator, id: string, lines: number): Promise<void> {
+    await this.find(id);
+    await this.learning.allowPast(id, lines === PAST_QUOTES.included ? null : lines);
+    await this.log(by, 'past_quotes.allowed', id, { lines });
   }
 
   async suspend(by: Operator, id: string, name: string): Promise<void> {

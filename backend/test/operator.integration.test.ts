@@ -214,6 +214,23 @@ describe('a customer, from the request to the end', () => {
   });
 });
 
+describe('past quotes for learning', () => {
+  it('shows who asked for the setup, and raises what they may load', async () => {
+    // Pausing the workspace further up ended every session, so the admin signs in again.
+    const admin = await http().post('/v1/auth/login').send({ email: 'admin@acme.test', password: PASSWORD }).expect(200);
+    const asAdmin = (method: 'get' | 'post', path: string) =>
+      http()[method](path).set('Cookie', admin.headers['set-cookie'] as unknown as string[]).set('X-CSRF-Token', admin.body.csrfToken);
+    await asAdmin('post', '/v1/learning/setup').expect(200);
+    const asked = async () => (await as('get', '/overview').expect(200)).body.attention.filter((a: any) => a.workspaceId === TENANT && a.kind === 'wants_setup');
+    expect(await asked()).toHaveLength(1);
+    await as('patch', `/workspaces/${TENANT}/past-quotes`, { lines: 30_001 }).expect(400);
+    await as('patch', `/workspaces/${TENANT}/past-quotes`, { lines: 30_000 }).expect(200);
+    expect(await asked()).toHaveLength(0);
+    expect(await row(TENANT)).toMatchObject({ pastLines: 30_000, pastSetupAskedAt: null });
+    expect((await asAdmin('get', '/v1/learning').expect(200)).body.past.allowed).toBe(30_000);
+  });
+});
+
 describe('what operators did', () => {
   it('is written down, and the database does not let the app change it', async () => {
     const { items } = (await as('get', '/log').expect(200)).body;

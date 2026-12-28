@@ -28,6 +28,12 @@ export const PLANS: Record<PlanId, Plan> = {
   scale: { name: 'Scale', monthly: null, requests: null, extra: 0, for: 'Several branches or more than 3,000 requests' },
 };
 
+/**
+ * Lines of past quotes a workspace can load to learn from. Every plan includes some. For more, we put the files
+ * in order together with the customer, for a price paid once.
+ */
+export const PAST_QUOTES = { included: 2_000, setup: { lines: 30_000, once: 2_500 } } as const;
+
 /** A yearly customer pays for ten months. */
 export const YEARLY_MONTHS_PAID = 10;
 /** Work goes on this long after a plan ran out or a payment failed. */
