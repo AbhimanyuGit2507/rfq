@@ -3,6 +3,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@prisma/client';
 import pg from 'pg';
 import { getConfig } from '../../common/config.js';
+import { logJson } from '../../common/logger.js';
 
 export interface PlatformLoginRecord {
   user_id: string;
@@ -65,6 +66,9 @@ export class PlatformService implements OnModuleInit, OnApplicationShutdown {
       connectionString: cfg.DATABASE_URL,
       max: 20,
     });
+    // Prisma listens only while it is connected. An error that nobody listens for would end the process, also
+    // while the last connections are closing. The pool replaces a lost connection by itself.
+    this.pool.on('error', (err) => logJson('warn', 'Database connection lost', { err: err.message }));
     const adapter = new PrismaPg(this.pool);
     this.prisma = new PrismaClient({ adapter });
   }
