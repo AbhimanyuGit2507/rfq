@@ -1,3 +1,4 @@
+import { PACK_IDS } from '@cd/vertical-packs';
 import crypto from 'node:crypto';
 import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import { FreightSchema, NonNegativeDecimalSchema, OPTIONAL_STEPS, hasPermission } from '@cd/contracts';
@@ -37,7 +38,7 @@ const BrandingSchema = z.object({
 });
 
 const PatchSettingsSchema = z.object({
-  verticalPack: z.enum(['fasteners', 'pvf', 'electrical']).optional(),
+  verticalPack: z.enum(PACK_IDS).optional(),
   regionPack: z.enum(['us', 'ca', 'uk']).optional(),
   branding: BrandingSchema.optional(),
   quoteValidityDays: z.number().int().min(1).max(365).optional(),

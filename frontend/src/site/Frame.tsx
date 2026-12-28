@@ -5,7 +5,7 @@ import { UpdatesForm } from './UpdatesForm';
 
 const LINKS = [
   ['/#how', 'How it works'],
-  ['/#trades', 'Industries'],
+  ['/#products', 'Products'],
   ['/#erp', 'ERPs'],
   ['/pricing', 'Pricing'],
   ['/security', 'Security'],
@@ -48,7 +48,7 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
               <Logo className="h-7 w-7" reversed />
               <span className="wide font-semibold">Counterdesk</span>
             </div>
-            <p className="mt-3 text-sm">Priced quotes from buyers’ emails, for industrial distributors.</p>
+            <p className="mt-3 text-sm">Priced quotes from buyers’ emails, for any company that sells from a list of items.</p>
             {COMPANY.name && (
               <address className="mt-4 text-sm not-italic">
                 {COMPANY.name}
@@ -63,7 +63,7 @@ export function Frame({ children, onBlue = false }: { children: React.ReactNode;
           </div>
           <UpdatesForm />
           <nav aria-label="Footer" className="-my-2 grid grid-cols-2 gap-x-12 text-sm">
-            {[...LINKS.filter(([href]) => href !== '/#trades'), ['/fasteners', 'Fasteners'], ['/pipe-valves-fittings', 'Pipe, valves, fittings'], ['/electrical', 'Electrical supplies'], ['/#questions', 'Questions'], ['/#pilot', 'Request a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (
+            {[...LINKS.filter(([href]) => href !== '/#products'), ['/fasteners', 'Fasteners'], ['/pipe-valves-fittings', 'Pipe, valves, fittings'], ['/electrical', 'Electrical supplies'], ['/#questions', 'Questions'], ['/#pilot', 'Request a pilot'], ['/privacy', 'Privacy'], ['/login', 'Sign in']].map(([href, label]) => (
               <a key={href} href={href} className="py-2 hover:text-white hover:underline">
                 {label}
               </a>

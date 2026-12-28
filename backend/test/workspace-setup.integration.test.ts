@@ -40,7 +40,7 @@ describe('a new customer', () => {
     const login = await http().post('/v1/auth/login').send({ email: 'lee@boltbarn.test', password: 'A-long-enough-1' }).expect(200);
     expect(login.body.user.role).toBe('admin');
     const cookie = login.headers['set-cookie'] as unknown as string[];
-    expect((await http().get('/v1/settings').set('Cookie', cookie).expect(200)).body.vertical_pack).toBe('fasteners');
+    expect((await http().get('/v1/settings').set('Cookie', cookie).expect(200)).body.vertical_pack).toBe('general');
 
     const raw = `From: pat@harbor.test\r\nTo: quotes@boltbarn.test\r\nSubject: Straps\r\nMessage-ID: <${crypto.randomUUID()}@x>\r\n\r\n5 ea hex nut`;
     const hook = (password: string) =>

@@ -19,7 +19,7 @@ const SETUP: Record<string, string> = {
   email: 'Buyers’ mail arrives',
   quote: 'First quote sent',
 };
-const PRODUCTS: Record<string, string> = { fasteners: 'Fasteners', pvf: 'Pipe, valves and fittings', electrical: 'Electrical and wire' };
+const PRODUCTS: Record<string, string> = { general: 'Any products', fasteners: 'Fasteners', pvf: 'Pipe, valves and fittings', electrical: 'Electrical and wire' };
 type Asking = 'plan' | 'paid' | 'pause' | 'delete' | null;
 
 export function CustomerPage() {

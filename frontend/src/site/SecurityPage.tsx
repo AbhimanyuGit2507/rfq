@@ -6,7 +6,7 @@ export function SecurityPage() {
   return (
     <Document
       title="Your prices and customers stay yours"
-      intro="Counterdesk holds what a distributor guards most: costs, margins and who buys what. This is how it is kept, what leaves it, and what we do not have yet."
+      intro="Counterdesk holds what a supplier guards most: costs, margins and who buys what. This is how it is kept, what leaves it, and what we do not have yet."
     >
       <Part title="Your data is isolated from other customers">
         <p>The database itself checks which company a record belongs to, every time one is read or written. A check forgotten somewhere in our program does not open your records to another company.</p>

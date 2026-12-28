@@ -1,6 +1,6 @@
 # ADR-046: Rules for each industry, and care for the ERP connection
 
-Status: accepted, December 2026
+Status: accepted, December 2026. ADR-047 adds rules for any products and makes them the usual choice.
 
 ## What a company sells
 

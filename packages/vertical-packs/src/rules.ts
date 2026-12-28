@@ -1,12 +1,14 @@
 /** The rules that read a line and decide on an item. Nothing here touches a file or a server, so the public site runs them in the browser. */
 import Decimal from 'decimal.js';
 import type { VerticalPackSpec } from './schema.js';
+import { generalWords } from './general.js';
 import { foldSizeText, readFastenerSize } from './fastener-size.js';
 
 export type { VerticalPackSpec };
 export * from './compare.js';
 export * from './decision.js';
 export * from './evidence.js';
+export * from './general.js';
 
 export interface LoadedVerticalPack {
   spec: VerticalPackSpec;
@@ -223,7 +225,7 @@ export function compilePack(parsed: VerticalPackSpec): LoadedVerticalPack {
   return {
     spec: parsed,
     extract: (text) => read(text).attrs,
-    unread: (text) => read(text).unread,
+    unread: (text) => (parsed.any_product ? generalWords(text).filter((w) => !fillers.has(w)) : read(text).unread),
     cleanQueryText(text: string): string {
       const unified = text
         .normalize('NFKC')

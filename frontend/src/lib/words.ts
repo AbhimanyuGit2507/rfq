@@ -107,7 +107,8 @@ export const specText = (key: string, value: unknown) => {
 
 /** What a company sells, which decides how sizes, grades and materials are read. */
 export const PRODUCTS = [
-  ['fasteners', 'Fasteners, inch and metric'],
-  ['pvf', 'Pipe, valves and fittings'],
-  ['electrical', 'Electrical and wire'],
+  ['general', 'Any products'],
+  ['fasteners', 'Mostly fasteners, inch and metric'],
+  ['pvf', 'Mostly pipe, valves and fittings'],
+  ['electrical', 'Mostly electrical and wire'],
 ] as const;

@@ -97,7 +97,7 @@ export function evidenceFor(
   // and a description says much that is true of every item, so there only the known words count.
   const added = [...new Set(onItem)].filter((w) => !unread.includes(w));
   const variants = added.filter((w) => pack.spec.variant_words.includes(w));
-  const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && (/^[a-z]{3,}$/.test(w) || (pack.spec.numbers_matter && isNumber(w))));
+  const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && (/^(?:\d?x-)?[a-z]{3,}$/.test(w) || (pack.spec.numbers_matter && isNumber(w))));
   // The item has every word the buyer wrote, and no size or count that the buyer left out. A number alone is on many.
   const shared = [...new Set(unread)];
   if (shared.some((w) => /^[a-z]{3,}$/.test(w)) && notOnItem.length === 0 && inName.filter(isNumber).every((w) => shared.includes(w))) {

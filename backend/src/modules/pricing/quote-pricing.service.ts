@@ -31,7 +31,7 @@ import {
   resolvePrice,
   ThresholdConfig,
 } from '@cd/pricing';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { DEFAULT_PACK, loadDefaultPack } from '@cd/vertical-packs';
 import { asItemName } from '../quotations/line-words.js';
 import { TenantTx } from '../tenancy/tenancy.service.js';
 
@@ -143,7 +143,7 @@ export class QuotePricingService {
     const todayIso = new Date().toISOString().slice(0, 10);
     const thresholds = await this.loadThresholds(tx);
     const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
-    const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+    const pack = loadDefaultPack(settings?.vertical_pack ?? DEFAULT_PACK);
 
     const itemIds = params.lines
       .map((l) => l.catalogItemId)

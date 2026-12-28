@@ -30,7 +30,7 @@ import {
   type DraftErpDocument,
   type NoticePayload,
 } from '@cd/contracts';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { DEFAULT_PACK, loadDefaultPack } from '@cd/vertical-packs';
 import { getConfig } from '../../common/config.js';
 import { decryptAesGcm, encryptAesGcm, sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
@@ -597,7 +597,7 @@ export class ErpService {
     const settings = await this.tenancy.withTenant(tenantId, (tx) =>
       tx.tenantSettings.findUnique({ where: { tenant_id: tenantId }, select: { vertical_pack: true } }),
     );
-    const packId = settings?.vertical_pack ?? 'fasteners';
+    const packId = settings?.vertical_pack ?? DEFAULT_PACK;
     const pack = loadDefaultPack(packId);
     const seenIds = pages.flatMap((p) => p.items.map((i) => i.erpItemId));
     const seen = new Set(seenIds);

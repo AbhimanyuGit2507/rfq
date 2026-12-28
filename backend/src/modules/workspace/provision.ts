@@ -1,3 +1,4 @@
+import { DEFAULT_PACK } from '@cd/vertical-packs';
 import crypto from 'node:crypto';
 import { PLANS, type PlanId } from '@cd/contracts';
 import { HttpStatus, type INestApplicationContext } from '@nestjs/common';
@@ -58,7 +59,7 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
     await tx.tenantSettings.create({
       data: {
         tenant_id: tenantId,
-        vertical_pack: p.pack ?? 'fasteners',
+        vertical_pack: p.pack ?? DEFAULT_PACK,
         branding: { companyName: p.name },
         ...(p.timezone ? { timezone: p.timezone } : {}),
       },

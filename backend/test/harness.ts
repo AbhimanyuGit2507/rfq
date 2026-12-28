@@ -167,7 +167,7 @@ export async function startStack(env: Record<string, string> = {}): Promise<Stac
   await platform.createTenant({ id: TENANT, slug: 'acme', name: 'Acme Fasteners' });
   await tenancy.withTenant(TENANT, async (tx) => {
     await tx.user.create({ data: { id: userId, tenant_id: TENANT, name: 'Admin', email: 'admin@acme.test', role: 'admin' } });
-    await tx.tenantSettings.create({ data: { tenant_id: TENANT, rep_view_all: true } });
+    await tx.tenantSettings.create({ data: { tenant_id: TENANT, rep_view_all: true, vertical_pack: 'fasteners' } });
     await tx.mailbox.create({
       data: { id: mailboxId, tenant_id: TENANT, kind: 'redirect', display_address: 'quotes@acme.test', intake_address: intake },
     });

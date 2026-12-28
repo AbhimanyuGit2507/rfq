@@ -138,7 +138,7 @@ describe('M1–M5 Full End-to-End Pipeline, Quote Editing, PDF, Replay & Export 
       await tx.user.create({
         data: { id: userA, tenant_id: tenantA, name: 'Admin A', email: 'admin@acme.test', role: 'admin' },
       });
-      await tx.tenantSettings.create({ data: { tenant_id: tenantA, rep_view_all: true } });
+      await tx.tenantSettings.create({ data: { tenant_id: tenantA, rep_view_all: true, vertical_pack: 'fasteners' } });
       await tx.mailbox.create({
         data: {
           id: mailboxA,

@@ -1,6 +1,6 @@
 import type { Evidence, MatchDecision } from '@cd/contracts';
 import type { LineState } from '../../components/HexMark';
-import { sayValue } from '@cd/vertical-packs/rules';
+import { sayValue, sayWords } from '@cd/vertical-packs/rules';
 
 export interface Suggestion {
   catalogItemId: string;
@@ -147,9 +147,9 @@ export function differences(s: Suggestion): Array<{ text: string; conflict: bool
         case 'item_less_specific':
           return { conflict: false, text: `catalog only says ${sayValue(e.item)}` };
         case 'buyer_adds':
-          return { conflict: true, text: `does not mention “${e.requested}”` };
+          return { conflict: true, text: `does not mention “${sayWords(e.requested)}”` };
         case 'item_adds':
-          return { conflict: false, text: `also says “${e.item}”` };
+          return { conflict: false, text: `also says “${sayWords(e.item)}”` };
         default:
           // "stainless 304" says what it is. "2" does not, so a size keeps its name.
           return { conflict: false, text: /^[\d.]/.test(e.item ?? '') ? `${name} ${e.item}` : sayValue(e.item) };

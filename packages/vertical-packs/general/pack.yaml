@@ -1,0 +1,48 @@
+# Any product. There is nothing here about a trade: a line is compared word by word (src/general.ts), and the
+# model says which item is meant when the words differ.
+id: general
+version: 1
+any_product: true
+numbers_matter: true
+attributes: []
+extractors: []
+noise_words: [please, need, asap, urgent, usual, qty, the, of, for]
+filler_words:
+  [a, an, the, of, for, and, or, to, with, w, in, at, x, by, is, are, me, my, us, our, we, i, you, your,
+   please, pls, plz, need, needs, want, quote, price, pricing, rfq, asap, urgent, usual, thanks, thank, hi, hello, qty, quantity,
+   pieces, piece, pcs, pc, item, items, approx, about]
+variant_words: []
+# Only what is counted. "1 gal" and "50 lb" are as often the size of the item, so they stay with it.
+uom_synonyms:
+  ea: EA
+  each: EA
+  pc: EA
+  pcs: EA
+  piece: EA
+  pieces: EA
+  unit: EA
+  units: EA
+  bx: BX
+  box: BX
+  boxes: BX
+  cs: CS
+  case: CS
+  cases: CS
+  pk: PK
+  pkg: PK
+  pack: PK
+  packs: PK
+  pr: PR
+  pair: PR
+  pairs: PR
+  dz: DZ
+  doz: DZ
+  dozen: DZ
+  ctn: CT
+  carton: CT
+  cartons: CT
+  rl: RL
+  roll: RL
+  rolls: RL
+  bag: BG
+  bags: BG

@@ -49,3 +49,8 @@ it('reads again what a long import saved with the words of the trade before', as
   await stack.get<CatalogService>(CatalogService).readAgainIfChanged(TENANT, 'fasteners');
   await expect.poll(() => specs('G-90'), { timeout: 20_000 }).toMatchObject({ product: 'elbow', finish: 'galvanized' });
 });
+
+it('offers the extra rules to a workspace for any products when the items are of that trade', async () => {
+  await stack.api('patch', '/v1/settings', { verticalPack: 'general' }).expect(200);
+  expect((await stack.api('get', '/v1/catalog/trade')).body).toEqual({ trade: 'general', looksLike: 'pvf' });
+});

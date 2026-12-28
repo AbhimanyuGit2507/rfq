@@ -139,7 +139,7 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
       await tx.user.create({
         data: { id: userA, tenant_id: tenantA, name: 'Admin A', email: 'admin2@acme.test', role: 'admin' },
       });
-      await tx.tenantSettings.create({ data: { tenant_id: tenantA, rep_view_all: true, region_pack: 'us' } });
+      await tx.tenantSettings.create({ data: { tenant_id: tenantA, rep_view_all: true, region_pack: 'us', vertical_pack: 'fasteners' } });
     });
 
     await tenancy.withTenant(tenantB, async (tx) => {

@@ -14,7 +14,7 @@ import {
 } from '@cd/contracts';
 import { classifySubmission } from '@cd/pricing';
 import { Prisma, QuoteLine, Rfq } from '@prisma/client';
-import { evidenceFor, loadDefaultPack, withoutQuantity } from '@cd/vertical-packs';
+import { DEFAULT_PACK, evidenceFor, loadDefaultPack, withoutQuantity } from '@cd/vertical-packs';
 import { Decimal } from 'decimal.js';
 import { rememberSentQuote } from '../pricing/price-memory.js';
 import { chunks } from '../../common/chunks.js';
@@ -966,7 +966,7 @@ export class QuotationsService {
         ? await tx.rfqLine.findUnique({ where: { id: target.rfq_line_id } })
         : null;
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
-      const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+      const pack = loadDefaultPack(settings?.vertical_pack ?? DEFAULT_PACK);
       const evidence = evidenceFor((asked?.attributes ?? {}) as Record<string, unknown>, item, pack);
 
       await tx.quoteLine.update({
@@ -1075,7 +1075,7 @@ export class QuotationsService {
         quotationId,
         frozen: v.frozen_at !== null,
         customerId: q.customer_id,
-        packId: settings?.vertical_pack ?? 'fasteners',
+        packId: settings?.vertical_pack ?? DEFAULT_PACK,
         adds: changes.filter((c) => c.action === 'add'),
       };
     });

@@ -2,11 +2,13 @@ import React, { useState } from 'react';
 import { HexMark } from '../components/HexMark';
 import { PLANS } from '@cd/contracts/plans';
 import { Frame, Photo } from './Frame';
-import { Stops } from './IndustryPage';
 import { PilotForm } from './PilotForm';
-import { fasteners, TRADES } from './trades';
-import type { Trade } from './trades/trade';
+import { ANY, fasteners, LIKE_THIS, STOPPED, TRADES } from './trades';
+import type { Example } from './trades/trade';
+import { Stops } from './IndustryPage';
 import { TryIt } from './TryIt';
+
+const EXAMPLES: readonly Example[] = [...ANY, fasteners];
 
 /** 60 requests to the made-up company, written to Odoo 18 and to Odoo 19 with the same result. */
 const RESULT = { right: 285, rightlyOpen: 68, leftThoughClear: 7, wrong: 0 };
@@ -16,7 +18,7 @@ const QUESTIONS = [
   ['Does it send anything on its own?', 'No. A person approves every quote before it can go out. If a price is below the margin you set, a manager has to approve it as well.'],
   [
     'What if it picks the wrong item?',
-    'It fills in a line only when one item fits everything the buyer wrote, and shows you why. You see the buyer’s own words beside every line and can change any of them before you approve.',
+    'It fills in a line only when every size, number and word the buyer wrote is accounted for on one item, and shows you why. You see the buyer’s own words beside every line and can change any of them before you approve.',
   ],
   [
     'Can I ask it questions?',
@@ -25,7 +27,7 @@ const QUESTIONS = [
   ['Do we have to replace our ERP?', 'No. Your items, customers and prices stay where they are. Counterdesk reads them and writes back the quote or the order.'],
   [
     'Does it work for what we sell?',
-    'It has rules for fasteners, for pipe, valves and fittings, and for electrical supplies, and a workspace uses one of the three. Other goods are matched by part number and by the words in your item list, and more of them will be left for you to resolve.',
+    'If you sell from a list of items, yes. It needs a name for each item and works better with sizes, colors and pack counts in that name. It is not made for goods that are designed or configured for each order, and it does not read drawings.',
   ],
   [
     'What does it cost?',
@@ -42,7 +44,7 @@ export function HomePage() {
             <h1 className="site-h1">Turn a buyer’s messy email into a priced quote</h1>
             <div>
               <p className="text-lg leading-relaxed text-blue-100">
-                Counterdesk finds each item in your catalog, prices it for that customer, and asks you about any line it isn’t sure of. You approve, then it goes out.
+                Whatever you sell from a list of items, Counterdesk finds what the buyer means, prices it for that customer, and asks you about any line it isn’t sure of.
               </p>
               <a href="#pilot" className="site-btn site-btn-white mt-5 sm:hidden">
                 Request a pilot
@@ -57,41 +59,75 @@ export function HomePage() {
 
       <section className="site grid items-center gap-x-20 gap-y-10 py-20 lg:grid-cols-[minmax(0,6fr)_minmax(0,7fr)] lg:py-28">
         <Photo
-          name="bins"
+          name="carton"
           width={960}
           height={640}
           sizes="(min-width: 1024px) 40vw, 100vw"
-          alt="Compartments of zinc screws, sorted by type and length"
-          className="aspect-3/2 w-full rounded-xl object-cover lg:aspect-4/5"
+          alt="A shipping carton printed with PO number, item number and description"
+          className="aspect-3/2 w-full rounded-xl object-cover lg:aspect-4/5 lg:object-right"
         />
         <div>
           <h2 className="site-h2">It asks before it guesses</h2>
           <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">
-            A wrong bolt costs more than a question. When a line fits two items, or has a word Counterdesk can’t place, the line stays blank until somebody at your
-            company answers.
+            A wrong item costs more than a question. AI says which item it thinks is meant. Then a fixed check goes through every word and number the buyer wrote. If
+            one of them isn’t on that item, the line stays blank until somebody at your company answers.
           </p>
           <div className="mt-8">
-            <Stops stops={fasteners.stops} />
+            <Stops stops={STOPPED} />
           </div>
         </div>
       </section>
 
-      <section id="trades" className="scroll-mt-6 border-t border-slate-200">
+      <section id="products" className="scroll-mt-6 border-t border-slate-200">
         <div className="site grid gap-x-20 gap-y-8 py-20 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:py-28">
           <div>
-            <h2 className="site-h2">Rules for what you sell</h2>
-            <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">“150#” is a pressure class on a flange and a weight on a drum. Each industry has its own rules.</p>
+            <h2 className="site-h2">It works from your own item list</h2>
+            <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">
+              Connect your ERP or load a spreadsheet. Nobody has to describe your products first, and one list can hold gloves, pumps and printer paper.
+            </p>
+            <p className="mt-4 max-w-prose text-slate-700">Some trades write sizes in a shorthand of their own. For three of them there are extra rules you can switch on.</p>
           </div>
-          <ul className="divide-y divide-slate-200 border-y border-slate-200">
-            {TRADES.map((t) => (
-              <li key={t.path}>
-                <a href={t.path} className="group grid gap-x-8 gap-y-1 py-6 sm:grid-cols-2">
-                  <span className="text-xl font-semibold text-blue-700 first-letter:uppercase group-hover:underline">{t.name}</span>
-                  <span className="text-slate-700">“{t.stops[2]!.wrote}”</span>
-                </a>
-              </li>
-            ))}
-          </ul>
+          <div>
+            <table className="w-full border-y border-slate-200 text-left max-sm:block">
+              <thead className="text-sm text-slate-600 max-sm:sr-only">
+                <tr className="border-b border-slate-200">
+                  <th className="w-2/5 py-3 pr-6 font-medium">The buyer writes</th>
+                  <th className="w-2/5 py-3 pr-6 font-medium">Your item list has</th>
+                  <th className="py-3 font-medium">What happens</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 max-sm:block">
+                {LIKE_THIS.map((l) => (
+                  <tr key={l.wrote} className="align-top max-sm:block max-sm:py-4">
+                    <td className="py-4 pr-6 max-sm:block max-sm:py-0">“{l.wrote}”</td>
+                    <td className="py-4 pr-6 font-semibold max-sm:block max-sm:py-0 max-sm:pt-1">{l.item}</td>
+                    <td className="py-4 max-sm:block max-sm:py-0 max-sm:pt-1">
+                      <span className="flex items-start gap-2">
+                        <HexMark state={l.asks ? 'open' : 'settled'} className="mt-0.5 h-5 w-5" />
+                        {l.asks ? 'Asks you' : 'Filled in'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-6 max-w-prose text-slate-700">
+              “FLTR” can be checked letter by letter. That a can liner is a trash liner is only the AI’s opinion, so you confirm it. When that customer writes the same line
+              again, it is filled in.
+            </p>
+            <p className="mt-4 text-slate-700">
+              Extra rules:{' '}
+              {TRADES.map((t, i) => (
+                <React.Fragment key={t.path}>
+                  {i > 0 && (i === TRADES.length - 1 ? ' and ' : ', ')}
+                  <a href={t.path} className="link underline">
+                    {t.name}
+                  </a>
+                </React.Fragment>
+              ))}
+              .
+            </p>
+          </div>
         </div>
       </section>
 
@@ -114,7 +150,7 @@ export function HomePage() {
               <Step n={1} title="The request arrives">
                 Your quotes mailbox passes the email on. Counterdesk reads it, along with any spreadsheet, PDF or scan attached to it.
               </Step>
-              <Step n={2} title="Most lines are filled in">
+              <Step n={2} title="Clear lines are filled in">
                 Each one shows the item, that customer’s price and the reason it was picked.
               </Step>
               <Step n={3} title="You resolve the rest">
@@ -122,7 +158,7 @@ export function HomePage() {
               </Step>
             </ol>
           </div>
-          <div className="mt-16 grid items-center gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,4fr)]">
+          <div className="mt-16 grid items-center gap-x-16 gap-y-10 lg:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">
             <ol start={4} className="site-steps max-lg:order-1">
               <Step n={4} title="The buyer accepts online">
                 They get your quote as a PDF and as a page under your name, and can accept it or ask a question from a phone.
@@ -140,30 +176,26 @@ export function HomePage() {
               alt="The quote as the buyer sees it on a phone, with the button to accept it"
               className="mx-auto w-full max-w-72 rounded-2xl border border-slate-300 bg-white"
             />
-            <Photo
-              name="carton"
-              width={960}
-              height={640}
-              sizes="(min-width: 1024px) 30vw, 100vw"
-              alt="A shipping carton printed with PO number, item number and description"
-              className="aspect-3/2 w-full rounded-xl object-cover lg:aspect-4/5 lg:object-right"
-            />
           </div>
         </div>
       </section>
 
       <section className="site grid gap-x-20 gap-y-10 py-20 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:py-28">
         <div>
-          <h2 className="site-h2">{LINES} lines, none filled in wrong</h2>
+          <h2 className="site-h2">What our tests showed</h2>
           <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">
-            We made up a fastener company with its items, customers and prices, put it into Odoo, and sent it 60 requests. Every quote in Odoo matched ours.
+            We made up a fastener company, put it into Odoo, and sent it 60 requests with {LINES} lines. None was filled in wrong, and every quote in Odoo matched ours.
           </p>
           <p className="mt-4 max-w-prose text-slate-700">
-            The company was invented and the requests were plain lists, so this is not what to expect from your buyers. In a pilot we run it on your own old requests
-            first, and you see the score before you rely on it.
+            With mixed goods it asks more often. In a separate test of the matching, on 221 lines written from a public purchasing list, it filled in 59 and left 162 for a
+            person. Two of the 59 got a similar item, not the one we had in mind.
+          </p>
+          <p className="mt-4 max-w-prose text-slate-700">
+            Your buyers write differently from our tests. In a pilot we run it on your own old requests first, and you see the score before you rely on it.
           </p>
         </div>
         <figure>
+          <p className="mb-4 font-semibold">The {LINES} fastener lines</p>
           <Lines />
           <figcaption className="mt-6 grid gap-x-8 gap-y-4 sm:grid-cols-2">
             <p className="flex items-start gap-2">
@@ -285,21 +317,21 @@ export function HomePage() {
   );
 }
 
-/** The same demo for each industry. Changing the industry starts over with an email of that trade. */
+/** The same demo for different goods. Changing them starts over with another email. */
 function PickedDemo() {
-  const [trade, setTrade] = useState<Trade>(fasteners);
+  const [example, setExample] = useState(EXAMPLES[0]!);
   return (
     <>
       <fieldset className="mb-5 flex flex-wrap gap-2">
-        <legend className="sr-only">Industry of the example</legend>
-        {TRADES.map((t) => (
-          <label key={t.path} className="cursor-pointer rounded-lg border border-blue-300 px-4 py-2 font-medium has-checked:border-white has-checked:bg-white has-checked:text-blue-900 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-amber-300">
-            <input type="radio" name="trade" className="sr-only" checked={t === trade} onChange={() => setTrade(t)} />
-            {t.name[0]!.toUpperCase() + t.name.slice(1)}
+        <legend className="sr-only">Goods in the example</legend>
+        {EXAMPLES.map((e) => (
+          <label key={e.name} className="cursor-pointer rounded-lg border border-blue-300 px-4 py-2 font-medium has-checked:border-white has-checked:bg-white has-checked:text-blue-900 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-amber-300">
+            <input type="radio" name="example" className="sr-only" checked={e === example} onChange={() => setExample(e)} />
+            {e.name[0]!.toUpperCase() + e.name.slice(1)}
           </label>
         ))}
       </fieldset>
-      <TryIt key={trade.path} trade={trade} />
+      <TryIt key={example.name} example={example} />
     </>
   );
 }

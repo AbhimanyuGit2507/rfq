@@ -5,7 +5,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import { unitCode } from '@cd/contracts';
-import { loadDefaultPack, type LoadedVerticalPack } from '@cd/vertical-packs';
+import { DEFAULT_PACK, PACK_IDS, loadDefaultPack, searchWords, type LoadedVerticalPack } from '@cd/vertical-packs';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { removeExample, SAMPLE } from '../workspace/example.js';
@@ -107,13 +107,14 @@ const SHARING_WORDS = 1_000;
 const MIN_LIKENESS = 0.3;
 
 export const READ_CATALOG = 'catalog.read-again';
-const TRADES = ['fasteners', 'pvf', 'electrical'] as const;
+/** Rules that know a trade, and could read a list better than those for any product. */
+const TRADES = PACK_IDS.filter((id) => id !== DEFAULT_PACK);
 /** Enough items to tell a trade by, and few enough to read while somebody waits. */
 const TRADE_SAMPLE = 200;
 
 /** The trade the workspace is set to, whose words its catalog is read with. */
 async function tradeOf(tx: TenantTx): Promise<string> {
-  return (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? 'fasteners';
+  return (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? DEFAULT_PACK;
 }
 
 @Injectable()
@@ -543,11 +544,11 @@ export class CatalogService {
       limit?: number;
     },
   ): Promise<{ candidates: CatalogSearchRow[]; tierUsed: number }> {
-    const pack = loadDefaultPack(params.packId ?? 'fasteners');
+    const pack = loadDefaultPack(params.packId ?? DEFAULT_PACK);
     const words = sanitiseTsTokens(params.cleanedQuery);
     // "with" and "in" stand in nearly every name, and would have nearly every item ranked.
     const telling = words.filter((w) => !pack.spec.filler_words.includes(w));
-    const tokens = telling.length > 0 ? telling : words;
+    const tokens = [...new Set([...(telling.length > 0 ? telling : words), ...sanitiseTsTokens(searchWords(params.cleanedQuery).join(' '))])];
     const queryVec = this.embeddings.hashEmbed(
       `${params.cleanedQuery} ${Object.entries(params.extractedAttrs).map(([k, v]) => `${k}=${v}`).join(' ')}`,
     );

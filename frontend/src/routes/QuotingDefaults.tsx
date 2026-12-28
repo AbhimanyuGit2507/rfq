@@ -19,7 +19,7 @@ export interface QuotingSettings {
 export function QuotingDefaults({ settings }: { settings: QuotingSettings | undefined }) {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const [form, setForm] = useState({ products: 'fasteners', region: 'us', validity: '30', shipTo: false, dueDate: false, followups: '', freightMode: 'none', freight: '' });
+  const [form, setForm] = useState({ products: 'general', region: 'us', validity: '30', shipTo: false, dueDate: false, followups: '', freightMode: 'none', freight: '' });
   const set = (change: Partial<typeof form>) => setForm((f) => ({ ...f, ...change }));
 
   // Compared by what they say, so a change elsewhere on the page does not undo what is typed here.

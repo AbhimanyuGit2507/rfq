@@ -1,3 +1,4 @@
+import { PACK_IDS } from '@cd/vertical-packs';
 import 'reflect-metadata';
 import { parseArgs } from 'node:util';
 import { NestFactory } from '@nestjs/core';
@@ -8,7 +9,7 @@ const USAGE = `Creates a workspace for a new customer.
   node dist/scripts/create-workspace.js --name "Bolt Barn" --admin-name "Lee" --admin-email lee@boltbarn.com --buyer-address quotes@boltbarn.com
 
   --plan       pilot (default), lite, starter, growth or scale
-  --pack       fasteners (default), pvf or electrical
+  --pack       general (default, any products), or extra rules: fasteners, pvf or electrical
   --timezone   for example America/Chicago`;
 
 const { values } = parseArgs({
@@ -26,7 +27,7 @@ const { name, pack, timezone } = values;
 const plan = PLAN_IDS.find((p) => p === (values.plan ?? 'pilot'));
 const [adminName, adminEmail, buyerAddress] = [values['admin-name'], values['admin-email'], values['buyer-address']];
 const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-if (!plan || !name || !adminName || !adminEmail || !buyerAddress || !isEmail(adminEmail) || !isEmail(buyerAddress) || (pack && !['fasteners', 'pvf', 'electrical'].includes(pack))) {
+if (!plan || !name || !adminName || !adminEmail || !buyerAddress || !isEmail(adminEmail) || !isEmail(buyerAddress) || (pack && !(PACK_IDS as readonly string[]).includes(pack))) {
   console.error(USAGE);
   process.exit(2);
 }

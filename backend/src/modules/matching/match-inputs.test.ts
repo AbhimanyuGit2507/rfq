@@ -1,6 +1,6 @@
 import { itemAttributes, loadDefaultPack } from '@cd/vertical-packs';
 import { describe, expect, it } from 'vitest';
-import { aliasKey, isOfAnother, itemWithSameWording, typedNumbers } from './match-inputs.js';
+import { aliasKey, isOfAnother, isShortNumber, itemWithSameWording, typedNumbers } from './match-inputs.js';
 
 const pack = loadDefaultPack('fasteners');
 
@@ -87,6 +87,12 @@ describe('typedNumbers', () => {
     }
     expect(isOfAnother('EFF-6013A', 'EFF-6013A compatible with EFF-6013A')).toBe(false);
     expect(isOfAnother('EFF-6013A', '2 ea water filter')).toBe(false);
+  });
+
+  it('takes a short one only in the form of a number, to be compared letter by letter', () => {
+    expect(read('4 ea LG-N2 cylinder', '4')).toContain('LG-N2');
+    expect(isShortNumber('LG-N2')).toBe(true);
+    for (const size of ['M8', '5-40', 'T-8', 'R-32', 'NC-A', '4X4']) expect(isShortNumber(size)).toBe(false);
   });
 
   it('does not take a size, a grade, a quantity or a loose number for one', () => {

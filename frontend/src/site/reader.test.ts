@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { evidenceFor, unreadWords } from '@cd/vertical-packs/rules';
+import { checkPick, evidenceFor, unreadWords } from '@cd/vertical-packs/rules';
 import { readEmail } from './reader';
-import { fasteners, pipe, TRADES } from './trades';
+import { ANY, LIKE_THIS, STOPPED, fasteners, pipe, TRADES } from './trades';
 
 const one = (text: string) => readEmail(text, fasteners)[0]!;
 
@@ -68,6 +68,43 @@ describe.each(TRADES)('what the page for $name says', (trade) => {
     expect(answers[0]!.state).toBe('words');
     expect(answers.filter((a) => a.state === 'settled')).toHaveLength(2);
     expect(answers.flatMap((a) => (a.state === 'open' ? a.title : [])).sort()).toEqual([expect.stringMatching(/^Not in/), expect.stringMatching(/^Which .* or /)]);
+  });
+});
+
+describe.each(ANY)('the example with $name, which no rules were written for', (example) => {
+  const answers = readEmail(example.sample, example).map((l) => l.answer);
+
+  it('shows a greeting left alone, two filled lines, a question and an item that is not carried', () => {
+    expect(answers.map((a) => a.state)).toEqual(expect.arrayContaining(['words', 'settled', 'open']));
+    expect(answers[0]!.state).toBe('words');
+    expect(answers.filter((a) => a.state === 'settled')).toHaveLength(2);
+    expect(answers.flatMap((a) => (a.state === 'open' ? a.title : [])).sort()).toEqual(['Is it this item?', 'Not in the item list']);
+  });
+
+  it('says which words it read as the same', () =>
+    expect(answers.flatMap((a) => (a.state === 'settled' && a.why ? a.why : []))).toEqual(expect.arrayContaining([expect.stringMatching(/^“.+” read as “.+”/)])));
+
+  it('fills in each item asked for by its own name, and never one of another size', () => {
+    for (const item of example.shelf) expect(readEmail(`3 ea ${item.name}`, example)[0]!.answer).toMatchObject({ state: 'settled', item: { sku: item.sku } });
+    const [size] = /\d+/.exec(example.shelf[0]!.name)!;
+    expect(readEmail(`3 ea ${example.shelf[0]!.name.replace(size, '77')}`, example)[0]!.answer.state).toBe('open');
+  });
+});
+
+describe('the examples on the home page', () => {
+  it.each(LIKE_THIS)('does with “$wrote” what the page says', ({ wrote, item, pairs, asks }) => {
+    const check = (proof: typeof pairs | []) => checkPick(wrote, [{ id: 'a', name: item }], { pick: 'a', proof, ask: [], alsoFits: [] });
+    expect(check([]).problem).not.toBeNull();
+    expect(check(pairs)).toMatchObject({ problem: null, unsure: asks ? pairs : [] });
+  });
+
+  it('leaves the lines open that it says are left open', () => {
+    const answers = STOPPED.map((s) => ANY.map((e) => readEmail(`2 ea ${s.wrote}`, e)[0]!.answer).find((a) => a.state === 'open' && a.choices.length > 0));
+    expect(answers).toMatchObject([
+      { title: '2 items fit equally well', choices: [{ sku: 'SYR-10-LL' }, { sku: 'SYR-10-LS' }] },
+      { detail: 'The nearest item does not say “red”', choices: [{ sku: 'LNR-55-15-BK' }, { sku: 'LNR-55-15-CL' }] },
+      { title: 'Not in the item list', detail: 'The nearest item does not say “1 gallon”', choices: [{ sku: 'CLN-GLS-32' }] },
+    ]);
   });
 });
 
