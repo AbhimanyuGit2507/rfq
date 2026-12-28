@@ -27,6 +27,8 @@ import { CatalogSearchRow, CatalogService } from '../catalog/catalog.service.js'
 import { normId } from '../catalog/normalise.js';
 import { RerankOutput } from '../llm/llm.types.js';
 import { LlmService } from '../llm/llm.service.js';
+import { type Guess, isSpotCheck, isSure } from '../learning/learner.js';
+import { LearningService } from '../learning/learning.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { AtMost } from '../../common/turns.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
@@ -85,8 +87,32 @@ const ORDER_LINES = 10;
 const ORDERS_AT_ONCE = 2;
 /** The model reads about a hundred words. What tells items apart stands at the front. */
 const ITEM_TEXT = 400;
+/** From here on what the learner finds is worth suggesting, though not to be relied on. */
+const WORTH_OFFERING = 0.5;
 /** The most wordings of one customer that are looked through, the latest first. */
 const WORDINGS_KEPT = 5_000;
+
+/** The item comes in kinds, such as finishes or colors, and the buyer did not say which. Words the item does not have are what past quotes explain. */
+const leavesVariantOpen = (evidence: DecisionCandidate['evidence']): boolean =>
+  openQuestions(evidence).some((e) => e.state !== 'buyer_adds' && !(e.state === 'item_adds' && e.reliability === 'low'));
+
+interface Learned {
+  guess: Guess & { isSure: boolean };
+  candidate: DecisionCandidate;
+  use: NonNullable<MatchResult['learned']>['use'] | null;
+}
+
+/** What past quotes have for words like these comes first among the suggestions. Whether it is meant, a person says. */
+function offerLearned(decision: Decision, candidate: DecisionCandidate, like: string): Decision {
+  if (decision.decision === 'matched') return decision;
+  return {
+    decision: 'needs_choice',
+    chosen: null,
+    alternatives: [candidate, ...decision.alternatives.filter((a) => a.catalogItemId !== candidate.catalogItemId)].slice(0, 5),
+    confidence: 0.5,
+    reason: `Your past quotes have ${candidate.sku ?? 'this item'} for “${like}”`,
+  };
+}
 
 const itemText = (i: { name: string; description: string | null }) =>
   (!i.description ? i.name : i.description.includes(i.name) ? i.description : `${i.name} ${i.description}`).slice(0, ITEM_TEXT);
@@ -115,6 +141,7 @@ export class MatchingService {
     private readonly catalog: CatalogService,
     private readonly llm: LlmService,
     private readonly sidecar: SidecarClient,
+    private readonly learning: LearningService,
     @InjectQueue(QUEUES.PRICE) private readonly priceQueue: Queue,
     @InjectQueue(QUEUES.ORDERS) private readonly ordersQueue: Queue,
   ) {}
@@ -216,6 +243,8 @@ export class MatchingService {
     rfq: RequestToMatch;
     packId: string;
     useWording: boolean;
+    /** Off when the lines are ones it may have learned from, so that it is not tested on what it was told. */
+    useLearner?: boolean;
   }): Promise<MatchResult[]> {
     const { rfq, packId } = params;
     const pack = loadDefaultPack(packId);
@@ -245,6 +274,12 @@ export class MatchingService {
       /** The item the model says is meant, with its proof. */
       said: (Omit<ModelPick, 'pick'> & { pick: string | null }) | null;
       unknownPartNumber: string | null;
+      /** The words of the line that no rule reads. */
+      unread: string[];
+      /** Items that this wording is not to mean, or only sometimes: the cross-reference is switched off or disputed. */
+      disputed: string[];
+      /** What the company's own past quotes say. */
+      learned: Learned | null;
     };
     const pending: Pending[] = rfq.lines.map((line) => ({
       lineNo: line.line_no,
@@ -265,6 +300,9 @@ export class MatchingService {
       line: withoutQuantity(line, pack),
       said: null,
       unknownPartNumber: null,
+      unread: [],
+      disputed: [],
+      learned: null,
     }));
 
     const memory = await this.memoryOf(params.tenantId, rfq.customer_id);
@@ -278,6 +316,7 @@ export class MatchingService {
         const entry = pending[from + k]!;
         const attrs = entry.attrs;
         const unread = unreadWords(line, pack);
+        entry.unread = unread;
         entry.words = attrs.product === undefined ? new Set(unread).size : 0;
         const pnRaw = line.part_number_raw?.trim() ?? '';
 
@@ -346,6 +385,13 @@ export class MatchingService {
         const own = known?.status === 'active' ? known : null;
         const general = own ? null : await tx.skuAlias.findFirst({ where: { customer_id: null, raw_text_norm: key, status: 'active' }, include });
         // Switched off for this customer, it is not used for them because others mean the same item by it either.
+        const disputed = params.useWording
+          ? await tx.skuAlias.findMany({
+              where: { raw_text_norm: key, status: { in: ['conflict', 'retired'] }, OR: [{ customer_id: null }, { customer_id: rfq.customer_id }] },
+              select: { catalog_item_id: true },
+            })
+          : [];
+        entry.disputed = disputed.map((d) => d.catalog_item_id);
         const alias = own ?? (general && general.catalog_item_id === known?.catalog_item_id ? null : general);
         if (params.useWording && alias?.catalog_item.is_active) {
           const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT', 1, undefined, unread);
@@ -422,6 +468,8 @@ export class MatchingService {
       ),
     );
 
+    if (params.useWording && params.useLearner !== false) await this.askLearner(params.tenantId, rfq, pack, pending);
+
     // Stage 4: the model orders the best of what search found and may raise doubts (§14.4). The best come
     // first, so an item that could be chosen is always among them. It also names the item it thinks is meant,
     // which counts only if code finds every word of the buyer proven (decidePicked, ADR-047).
@@ -475,7 +523,9 @@ export class MatchingService {
       const byModel = !p.decided && p.said && p.attrs.product === undefined && !p.unknownPartNumber;
       const found = byModel ? decidePicked(bySearch, p.line, best, p.rows, p.said!) : bySearch;
       const byWords = p.remembered ? offerRemembered(found, p.remembered) : found;
-      const d = p.once && byWords.chosen?.catalogItemId !== p.once.alternatives[0]!.catalogItemId ? p.once : byWords;
+      const byOnce = p.once && byWords.chosen?.catalogItemId !== p.once.alternatives[0]!.catalogItemId ? p.once : byWords;
+      const isOffered = p.learned?.use === 'offered' && !p.decided && !p.once && !p.remembered;
+      const d = isOffered ? offerLearned(byOnce, p.learned!.candidate, p.learned!.guess.like) : byOnce;
       return {
         lineNo: p.lineNo,
         chosen: d.chosen,
@@ -484,10 +534,71 @@ export class MatchingService {
         relaxedTier: p.tierUsed !== null && p.tierUsed > 1 ? p.tierUsed : null,
         decision: d.decision,
         reason: p.unknownPartNumber ? `Part number ${p.unknownPartNumber} is not in the catalog. ${d.reason}` : d.reason,
+        ...(p.learned?.use && (p.learned.use !== 'offered' || p.learned.guess.isSure) ? { learned: { itemId: p.learned.guess.itemId, use: p.learned.use } } : {}),
       };
     });
 
     return finalResults;
+  }
+
+  /**
+   * Asks what the company's own past quotes say about the lines that are still open (ADR-048). It fills in a line
+   * only when it has passed its test, somebody allowed it, nothing contradicts the item, and search did not find
+   * another one. Everything else it says is a suggestion, or is only written down to be compared later.
+   */
+  private async askLearner(
+    tenantId: string,
+    rfq: RequestToMatch,
+    pack: LoadedVerticalPack,
+    pending: Array<{ lineNo: number; attrs: Record<string, unknown>; words: number; unread: string[]; disputed: string[]; decided: Decision | null; once: Decision | null; candidates: DecisionCandidate[]; sameWording: string | null; unknownPartNumber: string | null; learned: Learned | null }>,
+  ): Promise<void> {
+    const open = pending.filter((p) => !p.decided);
+    if (open.length === 0) return;
+    const learner = await this.learning.inUse(tenantId).catch((err: unknown) => {
+      // Without it the lines are matched as they were before there was one.
+      logJson('warn', 'The learner could not be asked', { rfqId: rfq.id, err: (err as Error).message });
+      return null;
+    });
+    if (!learner) return;
+    const lineOf = new Map(rfq.lines.map((l) => [l.line_no, l]));
+    const guesses = open.flatMap((p) => {
+      const guess = learner.guess(aliasKey(lineOf.get(p.lineNo)!, pack), rfq.customer_id);
+      return guess && !p.disputed.includes(guess.itemId) ? [{ p, guess }] : [];
+    });
+    if (guesses.length === 0) return;
+    const items = await this.tenancy.withTenant(tenantId, (tx) =>
+      tx.catalogItem.findMany({ where: { is_active: true, id: { in: [...new Set(guesses.map((g) => g.guess.itemId))] } } }),
+    );
+    for (const { p, guess } of guesses) {
+      const item = items.find((i) => i.id === guess.itemId);
+      if (!item || isRetired(item)) continue;
+      const candidate = toCandidate(item, p.attrs, pack, 'LEARNED', guess.sureness, undefined, p.unread);
+      if (hasConflict(candidate.evidence)) continue;
+      // A part number nobody knows may be for something else. What a customer said once is asked about once more. And
+      // what others leave out, such as a finish, this customer may mean differently.
+      const isMeant = guess.own || !leavesVariantOpen(candidate.evidence);
+      const sure = isSure(guess, learner.proof) && isMeant && !p.unknownPartNumber && !p.once;
+      const learned: Learned = { guess: { ...guess, isSure: sure }, candidate, use: guess.sureness >= WORTH_OFFERING ? 'offered' : null };
+      p.learned = learned;
+      if (!sure) continue;
+      const bySearch = decideFromSearch(p.candidates, undefined, p.sameWording, p.words);
+      if (bySearch.decision === 'matched' && bySearch.chosen!.catalogItemId === item.id) {
+        learned.use = 'watched';
+      } else if (learner.fills && rfq.id && isSpotCheck(rfq.id, p.lineNo)) {
+        learned.use = 'check';
+      } else if (learner.fills && bySearch.decision === 'matched') {
+        p.decided = {
+          decision: 'needs_choice',
+          chosen: null,
+          alternatives: [candidate, bySearch.chosen!],
+          confidence: 0.5,
+          reason: `Your past quotes have ${candidate.sku} for “${guess.like}”, but the words fit ${bySearch.chosen!.sku} too`,
+        };
+      } else if (learner.fills) {
+        learned.use = 'filled';
+        p.decided = decideKnown(candidate, 0.95, `Your past quotes have this item for “${guess.like}”`);
+      }
+    }
   }
 
   /** What a customer's confirmed quotes taught us, unless that is switched off for them. */
@@ -574,9 +685,8 @@ export class MatchingService {
       where: { rfq_id: params.rfqId, stage: 'match.lines', status: 'ok' },
       orderBy: { attempt: 'desc' },
     });
-    const drafted = new Map(
-      ((matchRun?.output ?? []) as unknown as MatchResult[]).map((m) => [m.lineNo, m.chosen?.catalogItemId ?? null]),
-    );
+    const proposed = (matchRun?.output ?? []) as unknown as MatchResult[];
+    const drafted = new Map(proposed.map((m) => [m.lineNo, m.chosen?.catalogItemId ?? null]));
 
     const learned = params.lines.flatMap((line) => {
       const asked = line.rfq_line_id ? rfqLines.get(line.rfq_line_id) : undefined;
@@ -585,7 +695,15 @@ export class MatchingService {
       // An approved substitution is a one-off. Remembering it would turn it into the default.
       if (line.match_stage === 'SUBSTITUTE' || hasConflict(line.match_evidence as Evidence[] | null)) return [];
       const partNumber = asked.part_number_raw ?? '';
-      return [{ asked, itemId, rawNorm: aliasKey(asked, pack), partNumber, pnNorm: partNumber ? normId(partNumber) : '' }];
+      return [{ asked, itemId, byItself: line.match_stage === 'LEARNED', rawNorm: aliasKey(asked, pack), partNumber, pnNorm: partNumber ? normId(partNumber) : '' }];
+    });
+
+    await this.learning.record(tx, {
+      tenantId: params.tenantId,
+      customerId: params.customerId,
+      rfqId: params.rfqId,
+      proposed,
+      lines: learned.map((l) => ({ lineId: l.asked.id, lineNo: l.asked.line_no, wording: l.rawNorm, itemId: l.itemId, byItself: l.byItself })),
     });
 
     // Two approvals at the same moment may be about the same items. Both save in the same order, so
@@ -606,7 +724,9 @@ export class MatchingService {
       `;
     }
 
-    for (const { asked, itemId, rawNorm } of inOrder('rawNorm')) {
+    for (const { asked, itemId, rawNorm, byItself } of inOrder('rawNorm')) {
+      // Filled in by the learner and left as it was: that is its own answer, not one more person's word for it.
+      if (byItself) continue;
       const pickedByRep = drafted.get(asked.line_no) !== itemId;
       await tx.$executeRaw`
         INSERT INTO public.sku_aliases

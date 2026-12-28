@@ -29,6 +29,8 @@ export const NOT_ABOUT_A_REQUEST = [
   '/v1/customers/',
   '/v1/erp/connect/',
   '/v1/exports/',
+  // Only for managers and admins, who see every request.
+  '/v1/learning/',
   '/v1/mailboxes/',
   // Operators have a sign-in of their own.
   '/v1/operator/',

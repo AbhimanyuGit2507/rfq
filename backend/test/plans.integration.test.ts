@@ -129,6 +129,8 @@ describe('a plan', () => {
     expect(looked).not.toHaveBeenCalled();
     looked.mockRestore();
 
+    // On a Monday the server itself has sent one already, before the plan ended.
+    await inTenant((tx) => tx.tenantSettings.updateMany({ data: { weekly_email_sent_on: null } }));
     // 8 in the morning on a Monday in New York.
     await s.get(WeeklyService).runFor(TENANT, new Date('2027-01-04T13:05:00Z'));
     expect((await inTenant((tx) => tx.tenantSettings.findFirstOrThrow())).weekly_email_sent_on).toBeNull();

@@ -9,6 +9,7 @@ import {
   CalendarClock,
   ChartColumn,
   FileWarning,
+  GraduationCap,
   CreditCard,
   Inbox,
   ListChecks,
@@ -153,6 +154,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         { to: '/price-rules', label: 'Price rules', icon: Tags, show: can('rules:manage') },
         { to: '/sourcing', label: 'Supplier quotes', icon: Truck, show: true },
         { to: '/aliases', label: 'Cross-references', icon: BookA, show: can('aliases:manage') || can('aliases:suggest') },
+        { to: '/learning', label: 'Learning', icon: GraduationCap, show: can('aliases:manage') },
       ],
     },
     {

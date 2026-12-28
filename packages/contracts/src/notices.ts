@@ -72,6 +72,10 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
       return { title: `${p.erp} refused the connection`, detail: `${p.reason ?? ''} Until it is connected again, items, customers and prices stay as they were.`.trim(), to: '/settings' };
     case 'erp.offline':
       return { title: `${p.erp} has not answered since ${day(p.endsAt)}`, detail: 'Items, customers and prices are as old as that. Check that the computer it runs on is on.', to: '/settings' };
+    case 'learning.ready':
+      return { title: 'Learning has passed its test on your own quotes', detail: 'You can now let it fill in lines it is sure of. A person still approves every quote.', to: '/learning' };
+    case 'learning.paused':
+      return { title: 'Learning was paused', detail: 'It was wrong too often lately, or no longer passes its test. Your team chooses those items again.', to: '/learning' };
     case 'plan.ending':
       return { title: `Your ${p.pilot ? 'pilot' : `${p.plan} plan`} ends on ${day(p.endsAt)}`, detail: 'Tell us how you want to go on, so your quotes do not stop.', to: '/plan' };
     case 'plan.overdue':

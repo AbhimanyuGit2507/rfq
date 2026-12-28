@@ -9,6 +9,7 @@ import { PlanService } from '../billing/plan.service.js';
 import { CatalogService, READ_CATALOG } from '../catalog/catalog.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
+import { LearningService, PROVE } from '../learning/learning.service.js';
 import { SetupReminders } from './setup-reminders.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { StorageService } from '../storage/storage.service.js';
@@ -36,6 +37,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly tenancy: TenancyService,
     private readonly updates: UpdatesSender,
     private readonly catalog: CatalogService,
+    private readonly learning: LearningService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -53,6 +55,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
 
   async process(job: Job<{ tenantId?: string }>): Promise<void> {
     if (job.name === READ_CATALOG && job.data.tenantId) return this.catalog.readAgain(job.data.tenantId);
+    if (job.name === PROVE && job.data.tenantId) return this.learning.prove(job.data.tenantId);
     if (job.name === SEND_UPDATES) return this.updates.run();
     if (job.name === ALERTS) {
       // One that waited for the mail account, or was cut off by a restart.
@@ -80,6 +83,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
         await this.storage.deleteOlderThan(`llm/${t.id}/`, new Date(today - 90 * DAY));
         await this.tenancy.withTenant(t.id, (tx) => tx.$executeRaw`DELETE FROM public.llm_calls WHERE created_at < now() - interval '13 months'`);
       });
+      await this.attempt('learning', t.id, () => this.learning.prove(t.id));
     }
   }
 

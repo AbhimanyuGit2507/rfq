@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
-import { PLANS, PLAN_IDS, ROLE_WORDS, YEARLY_MONTHS_PAID, planName, type PlanId, type UserRole } from '@cd/contracts';
+import { PAST_QUOTES, PLANS, PLAN_IDS, ROLE_WORDS, YEARLY_MONTHS_PAID, planName, type PlanId, type UserRole } from '@cd/contracts';
 import { ApiError } from '../api/client';
 import { Modal } from '../components/Modal';
 import { DataTable, EmptyState, Loading, Meter, PageHeader, SectionCard, StatusBadge } from '../components/ui';
@@ -100,6 +100,7 @@ export function CustomerPage() {
         </div>
         <div className="min-w-0 space-y-5">
           <NoteCard key={w.id} w={w} />
+          <PastQuotesCard key={`${w.id}-${w.pastLines}`} w={w} />
           <SectionCard title={`Setup, ${w.setupDone} of ${w.setupTotal} done`}>
             <ul className="space-y-1.5">
               {w.setup.map((s) => (
@@ -377,6 +378,37 @@ function WorkCard({ w }: { w: WorkspaceDetail }) {
           </>
         )}
       </div>
+    </SectionCard>
+  );
+}
+
+function PastQuotesCard({ w }: { w: WorkspaceDetail }) {
+  const [text, setText] = useState(String(w.pastSetupAskedAt ? PAST_QUOTES.setup.lines : w.pastLines));
+  const lines = Number(text);
+  const isFine = Number.isInteger(lines) && lines >= PAST_QUOTES.included && lines <= PAST_QUOTES.setup.lines;
+  const save = useAct(() => call(`/workspaces/${w.id}/past-quotes`, 'PATCH', { lines }), 'The limit is changed');
+  return (
+    <SectionCard title="Past quotes for learning">
+      {w.pastSetupAskedAt && (
+        <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-amber-800">
+          They asked for the setup on {formatDate(w.pastSetupAskedAt)}. Agree it with them, send the invoice for {formatMoney(PAST_QUOTES.setup.once)}, then raise the limit.
+        </p>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <Field label="Lines they may load" hint={`From ${PAST_QUOTES.included.toLocaleString()}, which every plan includes, to ${PAST_QUOTES.setup.lines.toLocaleString()}.`}>
+          <input className="field" inputMode="numeric" value={text} onChange={(e) => setText(e.target.value.trim())} />
+        </Field>
+        {(lines !== w.pastLines || w.pastSetupAskedAt) && (
+          <button type="submit" className="btn btn-primary mt-3" disabled={save.isPending || !isFine}>
+            Save limit
+          </button>
+        )}
+      </form>
     </SectionCard>
   );
 }

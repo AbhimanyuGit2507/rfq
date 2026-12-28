@@ -86,7 +86,8 @@ export class CustomerMemoryService {
       `;
       const numbers = await tx.customerPartNumber.deleteMany({ where: { customer_id: customerId, source: 'LEARNED' } });
       await this.dropSharedWithoutSupport(tx, gone.map((g) => g.raw_text_norm));
-      const removed = { wordings: gone.length, numbers: numbers.count };
+      const examples = await tx.learningExample.deleteMany({ where: { customer_id: customerId } });
+      const removed = { wordings: gone.length, numbers: numbers.count, examples: examples.count };
       // What was forgotten is not written down again here.
       await this.log(tx, actor, customerId, 'customer.memory_wiped', removed);
       return removed;
@@ -102,6 +103,7 @@ export class CustomerMemoryService {
         const wording = await tx.skuAlias.findFirst({ where: { id, customer_id: customerId } });
         if (!wording) throw new AppError('NOT_FOUND', 'That wording is no longer remembered', HttpStatus.NOT_FOUND);
         await tx.skuAlias.delete({ where: { id } });
+        await tx.learningExample.deleteMany({ where: { customer_id: customerId, wording: wording.raw_text_norm } });
         await this.dropSharedWithoutSupport(tx, [wording.raw_text_norm]);
       }
       await this.log(tx, actor, customerId, 'customer.memory_removed', { [kind]: 1 });

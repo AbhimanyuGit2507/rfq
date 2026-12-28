@@ -248,6 +248,19 @@ export function HomePage() {
         <h2 className="site-h2">Also in every plan</h2>
         <dl className="grid gap-x-12 gap-y-8 sm:grid-cols-2">
           <div>
+            <dt className="text-lg font-semibold">Learning from your quotes</dt>
+            <dd className="mt-1 leading-relaxed text-slate-700">
+              Every approved quote teaches it which item your buyers mean, and you can load old quotes too. It tests itself on them and fills in lines from what it learned only
+              after it passes and you allow it. Nothing it learns is used for another company.
+            </dd>
+          </div>
+          <div>
+            <dt className="text-lg font-semibold">Supplier quotes</dt>
+            <dd className="mt-1 leading-relaxed text-slate-700">
+              Ask your suppliers for the price of items you do not stock, compare their answers and put the cost on your quote.
+            </dd>
+          </div>
+          <div>
             <dt className="text-lg font-semibold">Exception reports</dt>
             <dd className="mt-1 leading-relaxed text-slate-700">
               Duplicate bills, bill prices above PO, sales below cost, past-due invoices, dead stock and more, from the records in QuickBooks Desktop or Odoo. Each

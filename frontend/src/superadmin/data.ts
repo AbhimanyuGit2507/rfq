@@ -33,12 +33,15 @@ export interface Workspace {
   aiCost30Days: number;
   setupDone: number;
   setupTotal: number;
+  /** Lines of past quotes they may load to learn from. */
+  pastLines: number;
+  pastSetupAskedAt: string | null;
 }
 
 export interface Attention {
   workspaceId: string;
   workspace: string;
-  kind: 'ended' | 'overdue' | 'ending' | 'deleting' | 'failed' | 'near_limit' | 'to_bill' | 'no_mail' | 'not_joined' | 'quiet';
+  kind: 'ended' | 'overdue' | 'ending' | 'deleting' | 'failed' | 'near_limit' | 'to_bill' | 'wants_setup' | 'no_mail' | 'not_joined' | 'quiet';
   count?: number;
   at?: string | null;
 }
@@ -147,6 +150,8 @@ export function sayAttention(a: Attention, pilot: boolean): string {
       return `${a.count?.toLocaleString()} requests used, nearly all or more than the ${pilot ? 'pilot' : 'plan'} holds.`;
     case 'to_bill':
       return `Add ${formatMoney(a.count)} to their next bill, for last month’s extra requests.`;
+    case 'wants_setup':
+      return `They asked for the past quotes setup on ${dayOf(a.at)}.`;
     case 'not_joined':
       return `Nobody has joined since the invitation on ${dayOf(a.at)}.`;
     case 'no_mail':
@@ -162,6 +167,7 @@ const EVENTS: Record<string, string> = {
   login: 'Signed in',
   'workspace.created': 'Customer added',
   'workspace.suspended': 'Paused',
+  'past_quotes.allowed': 'Past quotes limit changed',
   'workspace.resumed': 'Access restored',
   'plan.changed': 'Plan changed',
   'plan.paid': 'Marked as paid',

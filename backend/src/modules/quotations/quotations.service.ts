@@ -1085,6 +1085,8 @@ export class QuotationsService {
       tenantId,
       packId,
       useWording: true,
+      // These lines belong to no line of a request, so what a person changes on them would never be counted.
+      useLearner: false,
       rfq: {
         customer_id: customerId,
         lines: adds.map((c, i) => ({

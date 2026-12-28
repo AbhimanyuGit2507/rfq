@@ -106,7 +106,7 @@ export function ColumnChoice({
   onChoose: (key: string, column: number | null) => void;
 }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] items-end gap-3">
       {fields.map((f) => {
         const missing = f.needed && (chosen[f.key] ?? null) === null;
         return (
@@ -186,12 +186,18 @@ export function ListImport<R = never>({
   kind,
   what,
   action = 'Add',
+  url = '/v1/lists',
+  said: saidSaved,
   onDone,
 }: {
   kind: 'customers' | 'prices' | 'part_numbers' | 'past_quotes';
   /** One and many, such as ['customer', 'customers']. */
   what: [one: string, many: string];
   action?: string;
+  /** Where the file goes, for lists that are kept by something else. */
+  url?: string;
+  /** What to say once it is saved, when it is not simply added and updated. */
+  said?: (result: ListCheck<R>) => string;
   onDone: (result: ListCheck<R>) => void;
 }) {
   const { notify } = useToast();
@@ -205,11 +211,11 @@ export function ListImport<R = never>({
     setBusy(true);
     setError(null);
     try {
-      const res = await apiFetch<ListCheck<R>>('/v1/lists', { method: 'POST', body: JSON.stringify({ kind, ...f, columns, save }) });
+      const res = await apiFetch<ListCheck<R>>(url, { method: 'POST', body: JSON.stringify({ ...(url === '/v1/lists' ? { kind } : {}), ...f, columns, save }) });
       if (!save) return setCheck(res);
       setFile(null);
       setCheck(null);
-      if (res.saved) notify('success', `${said(res.saved.added)} added, ${res.saved.updated.toLocaleString()} updated${res.saved.removed ? `, ${res.saved.removed.toLocaleString()} from an earlier file removed` : ''}`);
+      if (res.saved) notify('success', saidSaved ? saidSaved(res) : `${said(res.saved.added)} added, ${res.saved.updated.toLocaleString()} updated${res.saved.removed ? `, ${res.saved.removed.toLocaleString()} from an earlier file removed` : ''}`);
       onDone(res);
     } catch (err) {
       setError(problemText(err, 'The file could not be read.'));
