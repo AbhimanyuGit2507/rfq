@@ -185,14 +185,16 @@ export class ErpDocumentsService {
     for (const kind of kinds) {
       const s = (state[kind] ??= { months: {} });
       const from = new Date(Date.now() - OVERLAP).toISOString().replace(/\.\d{3}Z$/, '+00:00');
-      if (s.since && now.getTime() - Date.parse(s.changedAt ?? '1970-01-01') > CHANGES_EVERY) {
+      const isDue = now.getTime() - Date.parse(s.changedAt ?? '1970-01-01') > CHANGES_EVERY;
+      if (s.since && isDue) {
         const changed = await read(kind, { kind, changedSince: s.since });
         if (changed) {
           await this.store(tenantId, id, kind, changed, now);
           await this.readOpenAgain(tenantId, id, kind, read, now);
         }
       }
-      if (!stop.has(kind)) Object.assign(s, { since: from, changedAt: now.toISOString() });
+      // Only what was read moves the mark. While months are read for the first time, changes wait for their turn.
+      if (!stop.has(kind) && (!s.since || isDue)) Object.assign(s, { since: from, changedAt: now.toISOString() });
       await this.save(tenantId, id, state);
     }
 
@@ -259,6 +261,7 @@ export class ErpDocumentsService {
         }
         if (answer.removed.length > 0) await tx.erpDocument.deleteMany({ where: { kind, erp_document_id: { in: answer.removed } } });
         await this.fillUnits(tx, documents);
+        await this.fillCustomers(tx, documents);
         for (let i = 0; i < documents.length; i += 500) await upsert(tx, tenantId, documents.slice(i, i + 500));
       },
       { timeoutMs: 120_000 },
@@ -274,6 +277,15 @@ export class ErpDocumentsService {
       SELECT erp_item_id, uom_conversions AS units FROM public.catalog_items WHERE erp_item_id = ANY(${ids}::text[])`;
     const units = new Map(items.map((i) => [i.erp_item_id, i.units]));
     for (const l of lines) l.unitSize = unitSize(units.get(l.erpItemId!) ?? [], l.uom);
+  }
+
+  /** Work on a job is work for the customer it is done for: one balance, and one habit of buying. */
+  private async fillCustomers(tx: TenantTx, documents: ErpDocument[]): Promise<void> {
+    const names = [...new Set(documents.flatMap((d) => d.jobOf ?? []))];
+    if (names.length === 0) return;
+    const customers = await tx.customer.findMany({ where: { name: { in: names } }, select: { name: true, erp_customer_id: true } });
+    const idOf = new Map(customers.map((c) => [c.name, c.erp_customer_id]));
+    for (const d of documents) if (d.jobOf && idOf.has(d.jobOf)) Object.assign(d, { partyId: idOf.get(d.jobOf), partyName: d.jobOf });
   }
 
   /** Turning it off removes the copy and everything found in it. */

@@ -11,7 +11,7 @@ import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { HELD } from '../understanding/final-error.js';
 
-export type PlanRow = Pick<BillingSubscription, 'units_before' | 'units_before_month' | 'plan' | 'status' | 'included_units' | 'grace_until' | 'current_period_end' | 'monthly_price' | 'reading_factor'>;
+export type PlanRow = Pick<BillingSubscription, 'units_before' | 'units_before_month' | 'plan_before' | 'included_before' | 'plan_before_month' | 'plan' | 'status' | 'included_units' | 'grace_until' | 'current_period_end' | 'monthly_price' | 'reading_factor'>;
 
 /** A workspace nobody has set a plan for: a pilot without an end. */
 const NO_PLAN: PlanRow = {
@@ -24,6 +24,9 @@ const NO_PLAN: PlanRow = {
   reading_factor: 1,
   units_before: 0,
   units_before_month: null,
+  plan_before: null,
+  included_before: null,
+  plan_before_month: null,
 };
 /** Kept mail is read in parts, so that it leaves room in the day's reading limit for what comes in now. */
 const KEPT_AT_ONCE = 200;
@@ -53,8 +56,11 @@ async function toBill(tx: TenantTx, row: PlanRow) {
   // It was still a pilot then, and a pilot pays once.
   if (row.plan === 'pilot' || (row.units_before_month && row.units_before_month > month)) return null;
   const used = await usedIn(tx, row, month);
-  const charge = extraCharge(row.plan, used, row.included_units);
-  return charge > 0 ? { month, used, extra: used - row.included_units, extraCharge: charge } : null;
+  // A plan that was changed this month did not hold for the month before.
+  const changed = row.plan_before_month === thisMonth() && row.plan_before !== null && row.included_before !== null;
+  const [plan, included] = changed ? [row.plan_before!, row.included_before!] : [row.plan, row.included_units];
+  const charge = extraCharge(plan, used, included);
+  return charge > 0 ? { month, used, extra: used - included, extraCharge: charge } : null;
 }
 
 /** How much of the last 24 hours' reading limit is used, from 0 to 1 and above. It keeps a runaway from costing a fortune. */
@@ -137,9 +143,14 @@ export class PlanService {
       const change = decide(before);
       if (!change) return false;
       const startsPaying = before.plan === 'pilot' && change.plan && change.plan !== 'pilot';
+      const isOther = (change.plan ?? before.plan) !== before.plan || (change.included_units ?? before.included_units) !== before.included_units;
+      const isFirst = before.plan_before_month !== thisMonth();
       const after = await tx.billingSubscription.update({
         where: { tenant_id: tenantId },
-        data: { ...change, ...(startsPaying ? { units_before: await requestsRead(tx, thisMonth()), units_before_month: thisMonth() } : {}), updated_at: new Date() },
+        data: { ...change, ...(startsPaying ? { units_before: await requestsRead(tx, thisMonth()), units_before_month: thisMonth() } : {}),
+          // The first change of a month is the one that ends the plan of the month before.
+          ...(isOther && isFirst ? { plan_before: before.plan, included_before: before.included_units, plan_before_month: thisMonth() } : {}),
+          updated_at: new Date() },
       });
       if (planState(termsOf(after)) === 'running') {
         // Old news about a plan that runs again would only worry people.

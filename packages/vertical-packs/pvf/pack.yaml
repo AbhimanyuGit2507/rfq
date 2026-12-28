@@ -1,62 +1,599 @@
 id: pvf
-version: 1
+version: 2
+numbers_matter: true
+size_starts_name: copper|cu|brass|bronze|pvc|cpvc|blk|black|galv|galvanized|ss|cs|ci|di|mi|mall|malleable|cxc|steel|sch ?\d+|sch
 attributes:
   - key: nominal_size
     fit: true
     primary: true
     type: text
     reliability: high
+  - key: product
+    fit: true
+    type: enum
+    collect: true
+    reliability: high
+    values:
+      [pipe, tube, elbow, street_elbow, tee, coupling, union, reducer, bushing, cap, plug, nipple, cross, wye, adapter, male_adapter,
+       female_adapter, flange, valve, ball_valve, gate_valve, globe_valve, check_valve, butterfly_valve, plug_valve, needle_valve,
+       relief_valve, solenoid_valve, angle_valve, angle_stop, swing_check_valve, gasket, strainer, hanger, clevis_hanger, clamp, trap, bolt_set]
+    # A pipe cap is a cap, and a flanged valve is a valve.
+    weak: [pipe, tube, flange, adapter]
+    broader:
+      valve: [ball_valve, gate_valve, globe_valve, check_valve, butterfly_valve, plug_valve, needle_valve, relief_valve, solenoid_valve, angle_valve, angle_stop, swing_check_valve]
+      check_valve: [swing_check_valve]
+      angle_valve: [angle_stop]
+      hanger: [clevis_hanger]
+      adapter: [male_adapter, female_adapter]
+      elbow: [street_elbow]
+    synonyms:
+      pipes: pipe
+      tubing: tube
+      elbows: elbow
+      ell: elbow
+      ells: elbow
+      el: elbow
+      elb: elbow
+      street ell: street_elbow
+      street el: street_elbow
+      st ell: street_elbow
+      st elbow: street_elbow
+      street 90: street_elbow
+      street 45: street_elbow
+      bend: elbow
+      bends: elbow
+      tees: tee
+      couplings: coupling
+      cplg: coupling
+      cplgs: coupling
+      cpl: coupling
+      coup: coupling
+      unions: union
+      reducers: reducer
+      red cplg: reducer
+      red coupling: reducer
+      reducing coupling: reducer
+      reducer coupling: reducer
+      bell reducer: reducer
+      bushings: bushing
+      bush: bushing
+      bshg: bushing
+      reducer bushing: bushing
+      reducing bushing: bushing
+      hex bushing: bushing
+      caps: cap
+      plugs: plug
+      nipples: nipple
+      nip: nipple
+      nips: nipple
+      nppl: nipple
+      crosses: cross
+      wyes: wye
+      adapters: adapter
+      adaptor: adapter
+      adptr: adapter
+      male adaptor: male_adapter
+      male adapters: male_adapter
+      male adptr: male_adapter
+      female adaptor: female_adapter
+      female adapters: female_adapter
+      female adptr: female_adapter
+      flanges: flange
+      flg: flange
+      flgs: flange
+      flng: flange
+      valves: valve
+      vlv: valve
+      ball valves: ball_valve
+      ball vlv: ball_valve
+      bv: ball_valve
+      gate valves: gate_valve
+      gate vlv: gate_valve
+      globe valves: globe_valve
+      globe vlv: globe_valve
+      check valves: check_valve
+      check vlv: check_valve
+      chk vlv: check_valve
+      chk valve: check_valve
+      swing check: swing_check_valve
+      swing check vlv: swing_check_valve
+      butterfly valves: butterfly_valve
+      butterfly vlv: butterfly_valve
+      bfv: butterfly_valve
+      plug valves: plug_valve
+      plug vlv: plug_valve
+      needle valves: needle_valve
+      needle vlv: needle_valve
+      relief vlv: relief_valve
+      solenoid vlv: solenoid_valve
+      angle vlv: angle_valve
+      angle stops: angle_stop
+      flange gasket: gasket
+      gaskets: gasket
+      strainers: strainer
+      hangers: hanger
+      clevis hangers: clevis_hanger
+      clevis: clevis_hanger
+      clamps: clamp
+      p trap: trap
+      p-trap: trap
+      bolt set: bolt_set
+      bolt kit: bolt_set
+      stud set: bolt_set
+      flange bolt set: bolt_set
+  - key: angle
+    fit: true
+    type: text
+    reliability: medium
+  - key: length
+    fit: true
+    type: text
+    reliability: medium
   - key: schedule
     fit: true
     type: enum
-    values: [sch40, sch80, sch160]
+    values: [sch5, sch10, sch20, sch40, sch80, sch120, sch160]
     synonyms:
-      "40": sch40
-      "s40": sch40
-      "80": sch80
-      "s80": sch80
+      sch 5: sch5
+      sch 10: sch10
+      sch 20: sch20
+      sch 40: sch40
+      sch 80: sch80
+      sch 120: sch120
+      sch 160: sch160
+      sched 5: sch5
+      sched 10: sch10
+      sched 40: sch40
+      sched 80: sch80
+      sched 160: sch160
+      schedule 5: sch5
+      schedule 10: sch10
+      schedule 20: sch20
+      schedule 40: sch40
+      schedule 80: sch80
+      schedule 120: sch120
+      schedule 160: sch160
+      sch10s: sch10
+      sch40s: sch40
+      sch-40: sch40
+      sch-80: sch80
+      sched40: sch40
+      sched80: sch80
+      s40: sch40
+      s80: sch80
+      s 40: sch40
+      s 80: sch80
     reliability: medium
-  - key: material
-    type: enum
-    values: [carbon_steel, stainless_304, stainless_316, brass, pvc, cpvc]
-    synonyms:
-      "cs": carbon_steel
-      "304": stainless_304
-      "316": stainless_316
-      "ss": stainless_304
-    reliability: high
   - key: pressure_class
     fit: true
-    type: enum
-    values: ["150", "300", "600", "3000"]
+    type: text
     reliability: medium
+  - key: rating
+    fit: true
+    type: text
+    reliability: medium
+  - key: sdr
+    fit: true
+    type: text
+    reliability: medium
+  - key: tube_type
+    fit: true
+    type: enum
+    values: [type_k, type_l, type_m, dwv]
+    reliability: medium
+  - key: material
+    fit: true
+    type: enum
+    collect: true
+    reliability: high
+    values:
+      [steel, carbon_steel, forged_steel, stainless, stainless_304, stainless_304l, stainless_304_304l, stainless_316, stainless_316l,
+       stainless_316_316l, brass, bronze, copper, pvc, cpvc, abs, hdpe, pex, iron, cast_iron, ductile_iron, malleable_iron, aluminum]
+    broader:
+      stainless: [stainless_304, stainless_304l, stainless_304_304l, stainless_316, stainless_316l, stainless_316_316l]
+      steel: [carbon_steel, forged_steel, stainless, stainless_304, stainless_304l, stainless_304_304l, stainless_316, stainless_316l, stainless_316_316l]
+      carbon_steel: [forged_steel]
+      iron: [cast_iron, ductile_iron, malleable_iron]
+    covers:
+      stainless_304_304l: [stainless_304, stainless_304l]
+      stainless_316_316l: [stainless_316, stainless_316l]
+    synonyms:
+      cs: carbon_steel
+      c.s: carbon_steel
+      carb stl: carbon_steel
+      stl: steel
+      black steel: carbon_steel
+      blk stl: carbon_steel
+      blk steel: carbon_steel
+      forged stl: forged_steel
+      fs: forged_steel
+      forged carbon steel: forged_steel
+      ss: stainless
+      s.s: stainless
+      sst: stainless
+      stainless steel: stainless
+      stainless stl: stainless
+      "304": stainless_304
+      304ss: stainless_304
+      ss304: stainless_304
+      304 ss: stainless_304
+      ss 304: stainless_304
+      304 stainless: stainless_304
+      304 stainless steel: stainless_304
+      stainless steel 304: stainless_304
+      stainless 304: stainless_304
+      t304: stainless_304
+      304l: stainless_304l
+      304l ss: stainless_304l
+      304l stainless: stainless_304l
+      304l stainless steel: stainless_304l
+      304 304l: stainless_304_304l
+      304 l: stainless_304_304l
+      304 304l ss: stainless_304_304l
+      304 304l stainless: stainless_304_304l
+      304 304l stainless steel: stainless_304_304l
+      "316": stainless_316
+      316ss: stainless_316
+      ss316: stainless_316
+      316 ss: stainless_316
+      ss 316: stainless_316
+      316 stainless: stainless_316
+      316 stainless steel: stainless_316
+      stainless steel 316: stainless_316
+      stainless 316: stainless_316
+      t316: stainless_316
+      316l: stainless_316l
+      316l ss: stainless_316l
+      316l stainless: stainless_316l
+      316l stainless steel: stainless_316l
+      316 316l: stainless_316_316l
+      316 l: stainless_316_316l
+      316 316l ss: stainless_316_316l
+      316 316l stainless: stainless_316_316l
+      316 316l stainless steel: stainless_316_316l
+      brs: brass
+      brz: bronze
+      cu: copper
+      cop: copper
+      poly: hdpe
+      ci: cast_iron
+      c.i: cast_iron
+      di: ductile_iron
+      d.i: ductile_iron
+      ductile: ductile_iron
+      mi: malleable_iron
+      m.i: malleable_iron
+      mall: malleable_iron
+      malleable: malleable_iron
+      mall iron: malleable_iron
+      alum: aluminum
+      black malleable iron: malleable_iron
+  # The usual ASTM specifications. Each one says what the part is made of; A53 pipe is still not A106.
+  - key: spec
+    fit: true
+    type: enum
+    values: [a53, a105, a105n, a106, a216_wcb, a234_wpb, a312, a333, a350_lf2, a403]
+    synonyms:
+      a53b: a53
+      a53 b: a53
+      a53 gr b: a53
+      a53 gr.b: a53
+      a53 grade b: a53
+      a106b: a106
+      a106 b: a106
+      a106 gr b: a106
+      a106 gr.b: a106
+      a106 grade b: a106
+      wcb: a216_wcb
+      a216 wcb: a216_wcb
+      a216 gr wcb: a216_wcb
+      wpb: a234_wpb
+      a234 wpb: a234_wpb
+      a234 gr wpb: a234_wpb
+      lf2: a350_lf2
+      a350 lf2: a350_lf2
+      a350 gr lf2: a350_lf2
+    reliability: low
+  - key: finish
+    fit: true
+    type: enum
+    values: [black, galvanized, chrome]
+    synonyms:
+      blk: black
+      black iron: black
+      blk iron: black
+      galv: galvanized
+      galvd: galvanized
+      galvanised: galvanized
+      chrome plated: chrome
+      cp: chrome
+    reliability: medium
+  - key: flange_type
+    fit: true
+    type: enum
+    values: [weld_neck, slip_on, blind, lap_joint]
+    synonyms:
+      wn: weld_neck
+      weldneck: weld_neck
+      welding neck: weld_neck
+      slip-on: slip_on
+      so: slip_on
+      bl: blind
+      blnd: blind
+      lj: lap_joint
+    reliability: medium
+  - key: ends
+    fit: true
+    type: enum
+    collect: true
+    combine: true
+    not_within: flange_type
+    values: [threaded, male_threaded, female_threaded, socket, socket_weld, butt_weld, solder, press, flanged, grooved, push, compression, flare, barb, mechanical_joint, no_hub]
+    weak: [flanged]
+    broader:
+      threaded: [male_threaded, female_threaded]
+    synonyms:
+      thrd: threaded
+      thrd'd: threaded
+      thd: threaded
+      thrded: threaded
+      scrd: threaded
+      screwed: threaded
+      npt: threaded
+      ips: threaded
+      mpt: male_threaded
+      mnpt: male_threaded
+      mip: male_threaded
+      mipt: male_threaded
+      fpt: female_threaded
+      fnpt: female_threaded
+      fip: female_threaded
+      fipt: female_threaded
+      male threaded: male_threaded
+      female threaded: female_threaded
+      slip: socket
+      sxs: socket
+      soc: socket
+      socket weld: socket_weld
+      sw: socket_weld
+      socketweld: socket_weld
+      butt weld: butt_weld
+      buttweld: butt_weld
+      butt-weld: butt_weld
+      bw: butt_weld
+      sweat: solder
+      swt: solder
+      cxc: solder
+      cxcxc: solder
+      propress: press
+      pro press: press
+      flg: flanged
+      flgd: flanged
+      flange: flanged
+      flanges: flanged
+      iffm: flanged
+      grv: grooved
+      groove: grooved
+      victaulic: grooved
+      push fit: push
+      comp: compression
+      flared: flare
+      barbed: barb
+      mj: mechanical_joint
+      no hub: no_hub
+      no-hub: no_hub
+      nh: no_hub
+    reliability: medium
+  - key: pipe_ends
+    fit: true
+    type: enum
+    values: [beveled, plain_end, threaded_both_ends, threaded_one_end, threaded_coupled]
+    synonyms:
+      be: beveled
+      bevel: beveled
+      bevelled: beveled
+      beveled ends: beveled
+      bev: beveled
+      pe: plain_end
+      plain ends: plain_end
+      plain: plain_end
+      tbe: threaded_both_ends
+      toe: threaded_one_end
+      t c: threaded_coupled
+      threaded coupled: threaded_coupled
+    reliability: medium
+  - key: construction
+    type: enum
+    values: [seamless, welded]
+    synonyms:
+      smls: seamless
+      seamls: seamless
+      sml: seamless
+      erw: welded
+    reliability: medium
+  - key: face
+    fit: true
+    type: enum
+    values: [raised_face, flat_face, ring_joint]
+    synonyms:
+      rf: raised_face
+      rfso: raised_face
+      ff: flat_face
+      rtj: ring_joint
+    reliability: medium
+  - key: radius
+    fit: true
+    type: enum
+    values: [long_radius, short_radius]
+    synonyms:
+      lr: long_radius
+      long rad: long_radius
+      sr: short_radius
+      short rad: short_radius
+    reliability: medium
+  - key: port
+    type: enum
+    values: [full_port, standard_port, reduced_port]
+    synonyms:
+      fp: full_port
+      full bore: full_port
+      std port: standard_port
+      regular port: standard_port
+      sp: standard_port
+      rp: reduced_port
+      reducing port: reduced_port
+    reliability: medium
+  - key: stem
+    fit: true
+    type: enum
+    values: [os_y, rising_stem, non_rising_stem]
+    synonyms:
+      osy: os_y
+      rs: rising_stem
+      nrs: non_rising_stem
+      non-rising stem: non_rising_stem
+    reliability: medium
+  - key: lead_free
+    type: enum
+    values: [lead_free]
+    synonyms:
+      lead-free: lead_free
+      leadfree: lead_free
+      no lead: lead_free
+      no-lead: lead_free
+      lf: lead_free
+      ab1953: lead_free
+      nsf 61: lead_free
+    reliability: medium
+patterns:
+  size: '\d+[- ]+\d+/(?:2|4|8|16)|\d+/(?:2|4|8|16)|\d*\.\d+|\d+'
+  # Without an inch mark only a fraction is sure to be a size. Pipe comes in 1-1/4 and 2-1/2, copper tube in eighths.
+  # There is no 8-3/4: that is eight of them in 3/4.
+  fraction: '1[- ]+1/4|[1-3][- ]+1/2|[1-6][- ]+[1357]/8|\d+/(?:2|4|8|16)'
+  nps: '1[- ]+1/4|[1-3][- ]+1/2|[1-6][- ]+[1357]/8|\d+/(?:2|4|8|16)|\d*\.\d+|\d+'
+  start: '(?<![\w./-])'
+  inch: '(?:"|in(?:ch(?:es)?)?\b\.?)'
+  class: '75|125|150|200|250|300|350|400|600|800|900|1500|2000|2500|3000|6000|9000'
+  nipple: '(?:(?<=\bnip.*)|(?=.*\bnip))'
 extractors:
-  - name: nps_size
-    # Every size of a fitting: 8 x 6 in, 8" x 6". A length in feet behind the size is not one.
-    regex: '(?<![\w./-])(?<nps>(?:\d+[- ]+\d+/(?:2|4|8)|\d+/\d+|\d*\.\d+|\d+)(?:\s*(?:"|in(?:ch(?:es)?)?\.?)?\s*x\s*(?:\d+[- ]+\d+/(?:2|4|8)|\d+/\d+|\d*\.\d+|\d+)(?=\s*(?:(?:"|in\b|inch|nps)|x\s*\d)))*)\s*(?:"|in\b|inch|nps)'
-    emits:
-      nominal_size: "NPS {nps}"
+  - name: angle_stated
+    regex: '<<start>>(?<a>90|60|45|30|22[- ]?1/2|22\.5|11[- ]?1/4|11\.25)\s*(?:°|deg(?:rees?)?\b\.?)'
+    emits: { angle: "{a} deg" }
+  - name: angle_before_elbow
+    regex: '<<start>>(?<a>90|60|45|30|22[- ]?1/2|22\.5|11[- ]?1/4|11\.25)\s+(?=(?:(?:street|st|long|short|lr|sr|rad(?:ius)?|reducing|vent)\s+)*(?:ell?s?|elb|elbows?|bends?)\b)'
+    emits: { angle: "{a} deg" }
+  - name: angle_after_elbow
+    regex: '(?<=\b(?:ell?s?|elb|elbows?|bends?|street|st)[ ,-]+)(?<a>90|60|45|30|22[- ]?1/2|22\.5|11[- ]?1/4|11\.25)(?![\w./"-]|\s*(?:x\b|in\b|inch|ft|feet|#))'
+    emits: { angle: "{a} deg" }
+  - name: elbow_by_its_angle
+    # "3/4 copper 90": nobody says elbow.
+    regex: '(?<=\b(?:copper|cu|pvc|cpvc|brass|black|blk|galv(?:anized)?|mall(?:eable)?|mi|cxc|sweat|press|threaded|steel|cs|ss|sch ?40|sch ?80)\s+)(?<a>90|45)s?\b(?!\s*(?:"|in\b|inch|ft|feet|x\b|#))(?!.*\b(?:tees?|wyes?|valve|vlv|pipe|cap|plug|union|coupling|cplg|flange|flg)\b)(?<!\b(?:tees?|wyes?|valve|vlv|pipe|cap|plug|union|coupling|cplg|flange|flg)\b.*)'
+    emits: { angle: "{a} deg", product: elbow }
+  - name: rating
+    regex: '<<start>>(?<r>\d{3,4})\s*(?:#|lbs?\b|psi\b)?\s*(?:wog|cwp|cwog)\b'
+    emits: { rating: "{r} WOG" }
+  - name: pressure_class_named
+    regex: '(?:\bclass|\bcl\.?|#)\s*(?<c><<class>>)\b(?![./-]\d)'
+    emits: { pressure_class: "class {c}" }
+  - name: pressure_class_marked
+    regex: '<<start>>(?<c><<class>>)\s*(?:#|lbs?\b\.?|class\b|cl\b)'
+    emits: { pressure_class: "class {c}" }
+  - name: sdr
+    regex: '\b(?<k>sdr|dr)[- ]*(?<n>\d+(?:\.\d+)?)\b'
+    emits: { sdr: "SDR {n}" }
+  - name: nipple
+    regex: '<<nipple>><<start>>(?<nps><<nps>>)[\s-]*(?:<<inch>>\s*)?x\s*(?<len><<size>>)[\s-]*<<inch>>?(?![\w/.])(?!\s*(?:ft|feet|'')\b)'
+    emits: { nominal_size: "NPS {nps}", length: "{len} in" }
+  - name: nipple_size_then_length
+    # "1-1/2 in nipple x 6"
+    regex: '<<nipple>><<start>>(?<nps><<fraction>>|\d+(?=\s*<<inch>>))\s*<<inch>>?(?=[^\d"]*\bnip)(?<between>[^\d"]*?)\s+x\s*(?<len><<size>>)[\s-]*<<inch>>?(?![\w/.])'
+    emits: { nominal_size: "NPS {nps}", length: "{len} in" }
+  # "2 x close": a nipple as short as its two threads, so the number before it is always the pipe size.
+  - name: size_by_close
+    regex: '<<start>>(?<nps><<nps>>)[\s-]*(?:<<inch>>\s*)?x\s*close\b'
+    emits: { nominal_size: "NPS {nps}", length: "close" }
+
+  - name: close_nipple
+    regex: '<<nipple>>\b(?<len>close|cls)\b'
+    emits: { length: "close" }
+  - name: feet
+    regex: '(?:x\s*)?<<start>>(?<ft>\d+(?:\.\d+)?)[\s-]*(?:ft\b|feet\b|foot\b|''(?![''\w]))\.?'
+    emits: { length: "{ft} ft" }
+  - name: size_with_inch_mark
+    regex: '<<start>>(?<nps><<nps>>(?:[\s-]*(?:<<inch>>\s*)?x\s*<<nps>>(?=[\s-]*(?:<<inch>>|nps\b|x\s*\d))){0,3})[\s-]*(?:<<inch>>|nps\b)'
+    emits: { nominal_size: "NPS {nps}" }
+  - name: size_named
+    regex: '\bnps\s*(?<nps><<nps>>(?:\s*x\s*<<nps>>){0,3})(?![\w/.])'
+    emits: { nominal_size: "NPS {nps}" }
+  - name: size_by_size
+    regex: '<<start>>(?<nps><<nps>>(?:\s*x\s*<<nps>>){1,3})(?![\w/.-])'
+    emits: { nominal_size: "NPS {nps}" }
+  - name: size_by_fraction
+    regex: '<<start>>(?<nps><<fraction>>)(?![\w/.-])'
+    emits: { nominal_size: "NPS {nps}" }
   - name: dn_size
     regex: '\bDN\s*(?<dn>\d+)\b'
-    emits:
-      nominal_size: "DN {dn}"
+    emits: { nominal_size: "DN {dn}" }
+implications:
+  - attribute: spec
+    in: [a53, a105, a105n, a106, a216_wcb, a234_wpb, a333, a350_lf2]
+    set: { material: carbon_steel }
+  - attribute: spec
+    in: [a312, a403]
+    set: { material: stainless }
+  - attribute: material
+    in: [malleable_iron]
+    set: { ends: threaded }
+  - attribute: material
+    in: [copper]
+    and: { product: [elbow, street_elbow, tee, coupling, reducer, cap] }
+    set: { ends: solder }
+  - attribute: material
+    in: [pvc, cpvc]
+    and: { product: [elbow, street_elbow, tee, coupling, reducer, cap, wye, cross] }
+    set: { ends: socket }
 noise_words: [please, need, asap, qty, the, for]
 filler_words:
-  [a, an, the, of, for, and, or, to, with, w, in, at, x, by, is, are, me, my, us, our, we, i, you, your, can, could,
+  [a, an, the, astm, asme, of, for, and, or, to, with, w, in, at, x, by, is, are, me, my, us, our, we, i, you, your, can, could,
    please, pls, plz, need, needs, want, quote, price, pricing, rfq, asap, urgent, usual, thanks, thank, hi, hello, qty, quantity,
-   pieces, piece, pcs, pc, item, items, line, approx, about, new, inch, inches, long, size, standard, std, regular]
+   pieces, piece, pcs, pc, item, items, line, approx, about, new, inch, inches, long, size, regular, fitting, fittings, od, nom, nominal,
+   type, end, ends, conn, connection]
+variant_words:
+  [reducing, eccentric, concentric, ecc, conc, street, dielectric, lined, jacketed, coated, insulated, repair, slip, vented, vacuum, heavy, xh, xs, xxh,
+   extra, double, sanitary, transition, lug, wafer, lever, gear, gearop, locking, drain, union, mounted, trunnion, y, lateral]
 abbreviations:
-  ss: stainless
-  bv: ball valve
-  flg: flange
+  red: reducing
+  rdcg: reducing
+  st: street
+  deg: degree
+  vlv: valve
+  soln: solenoid
+implied_words:
+  nipple: [both, ends]
+  malleable: [iron]
 equivalences:
+  - ["DN 8", "NPS 1/4"]
+  - ["DN 10", "NPS 3/8"]
   - ["DN 15", "NPS 1/2"]
   - ["DN 20", "NPS 3/4"]
   - ["DN 25", "NPS 1"]
+  - ["DN 32", "NPS 1-1/4"]
+  - ["DN 40", "NPS 1-1/2"]
   - ["DN 50", "NPS 2"]
+  - ["DN 65", "NPS 2-1/2"]
+  - ["DN 80", "NPS 3"]
+  - ["DN 100", "NPS 4"]
+  - ["DN 150", "NPS 6"]
+  - ["DN 200", "NPS 8"]
+  - ["DN 250", "NPS 10"]
+  - ["DN 300", "NPS 12"]
 uom_synonyms:
   ea: EA
   each: EA
   ft: FT
   lf: FT
   stick: EA
+  sticks: EA
+  joint: EA
+  joints: EA
+  jt: EA

@@ -469,7 +469,7 @@ export class OrdersService {
     const still = others.some(
       (o) => ['approved', 'written'].includes(o.status) || (isAcceptance(o.header) && (o.status !== 'cancelled' || (o.header as { retiredBy?: string }).retiredBy === order.id)),
     );
-    if (!still) await tx.quotation.updateMany({ where: { id: order.quote_id, outcome: 'won' }, data: { outcome: null } });
+    if (!still) await tx.quotation.updateMany({ where: { id: order.quote_id, outcome: 'won' }, data: { outcome: null, outcome_at: null } });
   }
 
   async resolveDifference(
@@ -717,7 +717,7 @@ export class OrdersService {
         data: { status: 'approved', updated_at: new Date() },
       });
       if (ord.quote_id) {
-        await tx.quotation.update({ where: { id: ord.quote_id }, data: { outcome: 'won' } });
+        await tx.quotation.update({ where: { id: ord.quote_id }, data: { outcome: 'won', outcome_at: new Date() } });
         await this.followups.cancelAllForQuotation(tx, ord.quote_id, 'po_linked');
       }
       await this.audit.log(tx, {

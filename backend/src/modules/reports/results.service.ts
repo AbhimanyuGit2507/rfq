@@ -36,13 +36,13 @@ export class ResultsService {
       SELECT count(*)::int AS n FROM public.quotations WHERE created_at >= ${since} AND created_at < ${to}`;
     const [decided] = await tx.$queryRaw<Array<{ n: number; won: number }>>`
       SELECT count(*)::int AS n, count(*) FILTER (WHERE outcome = 'won')::int AS won
-      FROM public.quotations WHERE outcome IS NOT NULL AND updated_at >= ${since} AND updated_at < ${to}`;
+      FROM public.quotations WHERE outcome IS NOT NULL AND outcome_at >= ${since} AND outcome_at < ${to}`;
     const [sent] = await tx.$queryRaw<Array<{ n: number; total: string; margin: number | null }>>`
       SELECT count(*)::int AS n, coalesce(sum(total), 0)::numeric(18,2)::text AS total, avg(blended_margin)::float8 AS margin
       FROM public.quote_versions
       WHERE status IN ('approved', 'sent') AND coalesce(approved_at, created_at) >= ${since} AND coalesce(approved_at, created_at) < ${to}`;
     const [lines] = await tx.$queryRaw<Array<{ n: number; untouched: number }>>`
-      SELECT count(*)::int AS n, count(*) FILTER (WHERE l.match_stage IS DISTINCT FROM 'MANUAL')::int AS untouched
+      SELECT count(*)::int AS n, count(*) FILTER (WHERE coalesce(l.match_stage, '') NOT IN ('MANUAL', 'SUBSTITUTE'))::int AS untouched
       FROM public.quote_lines l JOIN public.quote_versions v ON v.id = l.version_id
       WHERE v.status IN ('approved', 'sent') AND coalesce(v.approved_at, v.created_at) >= ${since} AND coalesce(v.approved_at, v.created_at) < ${to}`;
     const share = (part: number, of: number) => (of > 0 ? Number((part / of).toFixed(4)) : null);

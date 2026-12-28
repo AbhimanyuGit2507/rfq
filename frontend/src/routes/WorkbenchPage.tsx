@@ -181,10 +181,10 @@ export function WorkbenchPage() {
   };
 
   const actions: LineActions = {
-    pick: async (lineId, catalogItemId) => {
+    pick: async (lineId, catalogItemId, substitute) => {
       const next = open.find((l) => l.id !== lineId);
       const wasOpen = openIds.has(lineId);
-      const ok = await change(() => send(`/lines/${lineId}/swap`, 'POST', { catalogItemId }));
+      const ok = await change(() => send(`/lines/${lineId}/swap`, 'POST', { catalogItemId, substitute }));
       if (ok && wasOpen && next) setSelectedId(next.id);
     },
     search: (lineId) => ask({ kind: 'search', lineId }),
@@ -225,7 +225,7 @@ export function WorkbenchPage() {
     latest.current = actions;
   });
   const [rowActions] = useState<LineActions>(() => ({
-    pick: (lineId, catalogItemId) => latest.current.pick(lineId, catalogItemId),
+    pick: (lineId, catalogItemId, substitute) => latest.current.pick(lineId, catalogItemId, substitute),
     search: (lineId) => latest.current.search(lineId),
     editQty: (line, value) => latest.current.editQty(line, value),
     editPrice: (line, value) => latest.current.editPrice(line, value),
@@ -622,7 +622,7 @@ export function WorkbenchPage() {
           onClose={() => setDialog(null)}
           onPick={(item) => {
             setDialog(null);
-            actions.pick(dialog.lineId, item.id);
+            actions.pick(dialog.lineId, item.id, true);
           }}
         />
       )}

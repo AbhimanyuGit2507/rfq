@@ -139,6 +139,7 @@ export class QuotationsController {
       lineId,
       rowVersion: body.rowVersion,
       catalogItemId: body.catalogItemId,
+      substitute: body.substitute,
     });
   }
 

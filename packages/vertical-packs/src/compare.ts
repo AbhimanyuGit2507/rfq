@@ -28,6 +28,10 @@ export const sayValue = (v: string | null): string =>
 /** An 8 in tee and an 8 x 6 in tee may be the same one: the first says less. */
 const startsWithSizes = (all: string, some: string) => all.startsWith(`${some} x `);
 
+/** Threaded by glued: what was asked for, or a part of it. */
+const ends = (v: string) => v.split(' x ');
+const partOf = (some: string, all: string) => all.includes(' x ') && ends(some).every((v) => ends(all).includes(v));
+
 const present = (v: unknown) => v !== undefined && v !== null && v !== '';
 
 export function compareAttributes(
@@ -63,10 +67,14 @@ export function compareAttributes(
     else if (attr.type === 'length' && typeof r === 'number' && typeof i === 'number') {
       push(Math.abs(r - i) <= (Number(attr.tolerance) || 0.001) ? 'match' : 'conflict');
     } else if (norm(r) === norm(i)) push('match');
+    else if (attr.type === 'enum' && attr.covers?.[norm(i)]?.includes(norm(r))) push('match');
+    else if (attr.type === 'enum' && attr.covers?.[norm(r)]?.includes(norm(i))) push('item_less_specific');
+    else if (attr.type === 'enum' && attr.combine && partOf(norm(r), norm(i))) push('buyer_less_specific');
+    else if (attr.type === 'enum' && attr.combine && partOf(norm(i), norm(r))) push('item_less_specific');
     else if (attr.type === 'enum' && attr.broader?.[norm(r)]?.includes(norm(i))) push('buyer_less_specific');
     else if (attr.type === 'enum' && attr.broader?.[norm(i)]?.includes(norm(r))) push('item_less_specific');
-    else if (attr.type === 'text' && startsWithSizes(norm(i), norm(r))) push('buyer_less_specific');
-    else if (attr.type === 'text' && startsWithSizes(norm(r), norm(i))) push('item_less_specific');
+    else if (attr.type === 'text' && startsWithSizes(String(i), String(r))) push('buyer_less_specific');
+    else if (attr.type === 'text' && startsWithSizes(String(r), String(i))) push('item_less_specific');
     else push('conflict');
   }
   return out;

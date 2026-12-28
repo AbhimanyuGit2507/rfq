@@ -6,6 +6,7 @@ import type { PastQuoteRecord } from '../lists/list-reading.js';
 import { ListsService } from '../lists/lists.service.js';
 import { MatchingService, type RequestToMatch } from '../matching/matching.service.js';
 import { QuotePricingService, type RecomputeLineInput } from '../pricing/quote-pricing.service.js';
+import { erpName, ErpService } from '../erp/erp.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
 export type ReplayResult =
@@ -50,7 +51,14 @@ export class ReplayService {
     private readonly matching: MatchingService,
     private readonly pricing: QuotePricingService,
     private readonly lists: ListsService,
+    private readonly erp: ErpService,
   ) {}
+
+  /** Some ERPs give a customer's prices only while a quote is made. Then there is nothing here to compare prices with. */
+  async pricesOnlyIn(tenantId: string): Promise<string | null> {
+    const conn = await this.erp.getActiveConnection(tenantId);
+    return conn && conn.provider !== 'CSV' && !this.erp.canSyncPrices(conn.provider, tenantId) ? erpName(conn.provider) : null;
+  }
 
   async run(tenantId: string, params: { offset: number; limit: number; useWording: boolean }) {
     const { sent, total, packId } = await this.tenancy.withTenant(tenantId, async (tx) => {
@@ -71,6 +79,7 @@ export class ReplayService {
       return { sent, total, packId: settings?.vertical_pack ?? 'fasteners' };
     });
 
+    const pricesOnlyIn = await this.pricesOnlyIn(tenantId);
     const quotes = [];
     for (const quote of sent) {
       const version = quote.versions[0]!;
@@ -91,7 +100,7 @@ export class ReplayService {
         lines: await this.compare(tenantId, { packId, request: { ...rfq, customer_id: quote.customer_id }, sent: sentLines, useWording: params.useWording }),
       });
     }
-    return { total, offset: params.offset, quotes };
+    return { total, offset: params.offset, quotes, pricesOnlyIn };
   }
 
   /** The same for quotes from before the platform was used, read from a file. */
@@ -160,6 +169,7 @@ export class ReplayService {
         sourceVia: 'table',
       };
     });
+    const isPriced = (await this.pricesOnlyIn(tenantId)) === null;
     const priced = await this.tenancy.withTenant(tenantId, (tx) =>
       this.pricing.priceAndEvaluate(tx, {
         tenantId,
@@ -184,7 +194,7 @@ export class ReplayService {
             ? 'offered'
             : 'blank';
       const now = priced.pricedLineDetails[i]!;
-      const newPrice = result === 'same' ? now.priced.unitPrice : null;
+      const newPrice = isPriced && result === 'same' ? now.priced.unitPrice : null;
       return {
         asked: askedOf.get(line.lineNo)!.raw_text,
         sentSku: line.sku,

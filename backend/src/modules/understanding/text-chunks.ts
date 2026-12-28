@@ -35,8 +35,22 @@ export function splitText(text: string, max = MAX_TEXT_CHUNK): string[] {
 export function inOrderWritten<T extends { rawText: string }>(text: string, lines: T[]): T[] {
   const plain = (s: string) => s.replace(/\s+/g, ' ').trim();
   const body = plain(text);
-  const placed = lines.map((line) => ({ line, at: plain(line.rawText) ? body.indexOf(plain(line.rawText)) : -1 }));
-  return placed.some((p) => p.at < 0) ? lines : placed.sort((a, b) => a.at - b.at).map((p) => p.line);
+  const placed = lines.map((line) => ({ line, text: plain(line.rawText), at: -1 }));
+  const taken: Array<[number, number]> = [];
+  const searched = new Map<string, number>();
+  // The longest first, and no place twice: "5 ea coupling" is also how "5 ea coupling die cast" begins.
+  for (const p of [...placed].sort((a, b) => b.text.length - a.text.length)) {
+    const first = p.text ? body.indexOf(p.text) : -1;
+    if (first < 0) return lines;
+    const end = p.text.length;
+    let at = body.indexOf(p.text, searched.get(p.text) ?? first);
+    while (at >= 0 && taken.some(([from, to]) => at < to && at + end > from)) at = body.indexOf(p.text, at + 1);
+    searched.set(p.text, at < 0 ? body.length : at + end);
+    // Two items read from the same words stay together.
+    p.at = at < 0 ? first : at;
+    taken.push([p.at, p.at + end]);
+  }
+  return placed.sort((a, b) => a.at - b.at).map((p) => p.line);
 }
 
 const unescaped = (value: unknown) => (typeof value === 'string' ? value.replace(/\\+(?=["'])/g, '') : value);

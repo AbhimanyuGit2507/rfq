@@ -42,3 +42,17 @@ export function sanitiseTsTokens(text: string): string[] {
   return Array.from(new Set(rawTokens.map((t) => t.replace(/[&|!():*<>\\']/g, '')).filter(Boolean)));
 }
 
+
+/** Attributes read from the text again, except those a person or another source set. */
+export function mergeSpecs(stored: unknown, extracted: Record<string, unknown>): Record<string, unknown> {
+  const { _src, ...values } = (stored ?? {}) as Record<string, unknown> & { _src?: Record<string, string> };
+  const out: Record<string, unknown> = { ...extracted };
+  const src: Record<string, string> = Object.fromEntries(Object.keys(extracted).map((k) => [k, 'regex']));
+  for (const [key, from] of Object.entries(_src ?? {})) {
+    if (from !== 'regex' && values[key] !== undefined) {
+      out[key] = values[key];
+      src[key] = from;
+    }
+  }
+  return { ...out, _src: src };
+}

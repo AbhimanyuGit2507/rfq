@@ -21,6 +21,16 @@ describe('inOrderWritten', () => {
   it('keeps every line, also one the buyer wrote twice', () => {
     expect(inOrderWritten('b\na\na', lines('a', 'a', 'b')).map((l) => l.lineNo)).toEqual([3, 1, 2]);
   });
+
+  it('does not take the start or the end of a longer line for a short one', () => {
+    const written = ['5 ea 3/4" emt coupling die cast', '6 ea 3" pvc conduit', '25 ea 14 awg wire', '5 ea 14 awg wire', '5 ea 3/4" emt coupling', '5 ea 3/4" emt coupling die cast'];
+    const read = lines(...[...written].reverse());
+    expect(inOrderWritten(written.join('\n'), read).map((l) => l.rawText)).toEqual(written);
+  });
+
+  it('keeps two items of one written line together', () => {
+    expect(inOrderWritten('c\na and b\nd', lines('d', 'a and b', 'a and b', 'c')).map((l) => l.lineNo)).toEqual([4, 2, 3, 1]);
+  });
 });
 
 describe('asWritten', () => {

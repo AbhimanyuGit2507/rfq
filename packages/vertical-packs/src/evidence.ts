@@ -2,6 +2,10 @@ import type { Evidence } from '@cd/contracts';
 import { compareAttributes } from './compare.js';
 import type { LoadedVerticalPack } from './rules.js';
 
+/** "1 COPPER TEE" in an item list is one inch, so it gets its mark. */
+const markedName = (name: string, pack: LoadedVerticalPack) =>
+  pack.spec.size_starts_name ? name.replace(new RegExp(`^(\\d{1,2})(?=\\s+(?:${pack.spec.size_starts_name})\\b)`, 'i'), '$1"') : name;
+
 /**
  * Attributes of a catalog item: re-read from its name so a better parser helps without a
  * re-import, then anything an import or an admin set by hand, which wins.
@@ -12,7 +16,7 @@ export function itemAttributes(
 ): Record<string, unknown> {
   const { _src, ...stored } = (item.specs ?? {}) as Record<string, unknown> & { _src?: Record<string, string> };
   const setByHand = Object.fromEntries(Object.entries(stored).filter(([k]) => _src?.[k] !== undefined && _src[k] !== 'regex'));
-  const fromName = pack.extract(item.name);
+  const fromName = pack.extract(markedName(item.name, pack));
   const fromDescription = item.description ? pack.extract(item.description) : {};
   return { ...fromDescription, ...fromName, ...setByHand, ...((item.specs_overrides ?? {}) as Record<string, unknown>) };
 }
@@ -84,7 +88,7 @@ export function evidenceFor(
   const evidence: Evidence[] = compareAttributes(pack.spec, requested, itemAttributes(item, pack));
   // Read apart, or a size that stands in both would be read once and left over once. Where the name gives
   // numbers, those are the item's sizes: the same number somewhere in its description means something else.
-  const inName = pack.unread(item.name);
+  const inName = pack.unread(markedName(item.name, pack));
   const isNumber = (w: string) => /^\d[\d./-]*$/.test(w);
   const inDescription = pack.unread(item.description ?? '').filter((w) => !isNumber(w) || !inName.some(isNumber));
   const onItem = [...inName, ...inDescription];
@@ -93,7 +97,7 @@ export function evidenceFor(
   // and a description says much that is true of every item, so there only the known words count.
   const added = [...new Set(onItem)].filter((w) => !unread.includes(w));
   const variants = added.filter((w) => pack.spec.variant_words.includes(w));
-  const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && /^[a-z]{3,}$/.test(w));
+  const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && (/^[a-z]{3,}$/.test(w) || (pack.spec.numbers_matter && isNumber(w))));
   // The item has every word the buyer wrote, and no size or count that the buyer left out. A number alone is on many.
   const shared = [...new Set(unread)];
   if (shared.some((w) => /^[a-z]{3,}$/.test(w)) && notOnItem.length === 0 && inName.filter(isNumber).every((w) => shared.includes(w))) {

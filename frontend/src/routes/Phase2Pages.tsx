@@ -8,7 +8,7 @@ import { HexMark } from '../components/HexMark';
 import { Modal, Problem } from '../components/Modal';
 import { type Over, QuotedChart } from '../components/QuotedChart';
 import { DataTable, EmptyState, Listed, Loading, LoadFailed, PageHeader, SectionCard, StatusBadge, Tabs, useToast } from '../components/ui';
-import { formatDate, formatMinutes, formatMoney } from '../lib/format';
+import { daysText, formatDate, formatMinutes, formatMoney } from '../lib/format';
 import { useList } from '../lib/list';
 import { useMail } from '../lib/mail';
 import { PastQuotesCard, ReplayCard } from './ReplayCard';
@@ -129,6 +129,7 @@ export function FollowupsPage() {
   const { notify } = useToast();
   const { can } = useAuth();
   const canSend = can('quote:send');
+  const days = useQuery({ queryKey: ['settings'], queryFn: () => apiFetch<{ followup_days: number[] }>('/v1/settings') }).data?.followup_days;
   const canEdit = can('quote:edit');
   const [filter, setFilter] = useState<FollowupFilter>('drafted');
   const list = useList<Followup>(['followups', filter], `/v1/followups${filter ? `?status=${filter}` : ''}`);
@@ -175,7 +176,7 @@ export function FollowupsPage() {
     <div className="min-h-full">
       <PageHeader
         title="Follow-ups"
-        subtitle="Reminder emails drafted 3, 7 and 14 days after a quote is sent. They stop when the buyer replies or orders."
+        subtitle={days?.length === 0 ? "No reminder emails are drafted. You can turn them on in Settings." : `Reminder emails drafted ${days ? daysText(days) : "after a quote is sent"}. They stop when the buyer replies or orders.`}
         actions={
           canSend && (
             <button type="button" onClick={() => void runTick()} className="btn">

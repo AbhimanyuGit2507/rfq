@@ -6,7 +6,7 @@ import { apiFetch, ApiError } from '../api/client';
 import { useAuth } from '../lib/auth';
 import { Modal } from '../components/Modal';
 import { EmptyState, Listed, PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
-import { formatMoney, formatQty, formatUnitPrice, usualSign } from '../lib/format';
+import { formatDate, formatMoney, formatQty, formatUnitPrice, usualSign } from '../lib/format';
 import { useList } from '../lib/list';
 
 interface VendorRequest {
@@ -21,9 +21,9 @@ interface VendorRequest {
   lines: Array<{ id: string; line_ref: string; description: string; qty: string; uom: string }>;
   quotes: Array<{
     id: string;
-    status: string;
+    valid_until: string | null;
     freight_amount: string | null;
-    lines: Array<{ id: string; vendor_request_line_id: string | null; unit_price: string; lead_time_days: number | null }>;
+    lines: Array<{ id: string; vendor_request_line_id: string | null; unit_price: string; uom: string | null; moq: string | null; lead_time_days: number | null; selected: boolean }>;
   }>;
 }
 
@@ -195,23 +195,26 @@ export function SourcingPage() {
                 {vr.quotes.map((vq) => (
                   <div key={vq.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3">
                     <span className="flex items-center gap-2.5">
-                      <StatusBadge value={vq.status} />
+                      {vq.lines.some((l) => l.selected) && <StatusBadge value="used" />}
                       <span className="tabular-nums">
                         {vq.lines.length === 0
                           ? 'No price read'
                           : vq.lines.map((l) => (
                               <span key={l.id} className="block">
                                 {formatUnitPrice(l.unit_price)}
+                                {l.uom ? ` per ${l.uom.toUpperCase()}` : ''}
+                                {l.moq ? `, at least ${formatQty(l.moq)}` : ''}
                                 {l.lead_time_days ? `, ${l.lead_time_days} days` : ''}
                                 {vr.lines.length > 1 && <span className="text-slate-600"> for {vr.lines.find((r) => r.id === l.vendor_request_line_id)?.description ?? 'a line'}</span>}
                               </span>
                             ))}
+                        {vq.valid_until && <span className="block text-slate-600">Valid until {formatDate(vq.valid_until)}</span>}
                         {Number(vq.freight_amount) > 0 && (
                           <span className="block text-slate-600">Plus {formatMoney(vq.freight_amount)} freight, which is not in the cost. Cover it with the markup, or add it to the freight of the quote.</span>
                         )}
                       </span>
                     </span>
-                    {canEdit && vq.status !== 'applied' && vq.lines.length > 0 && (
+                    {canEdit && vq.lines.length > 0 && (
                       <span className="flex items-center gap-2">
                         <label className="flex items-center gap-2">
                           Add
@@ -225,7 +228,7 @@ export function SourcingPage() {
                           %
                         </label>
                         <button type="button" onClick={() => void applyQuote(vq.id)} className="btn btn-primary">
-                          Use in the quote
+                          {vq.lines.some((l) => l.selected) ? 'Use again' : 'Use in the quote'}
                         </button>
                       </span>
                     )}

@@ -1,58 +1,40 @@
 import React, { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router-dom';
-import { Plus } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { useAuth } from '../lib/auth';
-import { DEFAULT_MARGIN_FLOOR } from '@cd/contracts';
+import { DEFAULT_COST_STALE_DAYS, DEFAULT_MARGIN_FLOOR } from '@cd/contracts';
 import { ErpSettingsSection } from './ErpSettings';
+import { MailAddresses } from './MailAddresses';
+import { QuotingDefaults, type QuotingSettings } from './QuotingDefaults';
 import { WorkspaceData } from './WorkspaceData';
 import { AssistantTexts } from './AssistantTexts';
 import { CompanyDetails } from './CompanyDetails';
 import { HexMark } from '../components/HexMark';
-import { PageHeader, SectionCard, StatusBadge, useToast } from '../components/ui';
+import { PageHeader, SectionCard, useToast } from '../components/ui';
 import { formatDateTime, usualSign } from '../lib/format';
-import { activityName, meterName, PRODUCTS } from '../lib/words';
+import { activityName, meterName } from '../lib/words';
 
 const asPercent = (share: string) => String(Number((Number(share) * 100).toFixed(2)));
 
 export function SettingsPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
-  const [mailboxEmail, setMailboxEmail] = useState('');
-  const [verticalPack, setVerticalPack] = useState('fasteners');
-  const [regionPack, setRegionPack] = useState<'us' | 'ca' | 'uk'>('us');
-  const [validityDays, setValidityDays] = useState('30');
   const [marginFloorDraft, setMarginFloorDraft] = useState('');
   const [approvalTotal, setApprovalTotal] = useState('');
   const [askNoCost, setAskNoCost] = useState(false);
+  const [staleDays, setStaleDays] = useState('');
   const { can } = useAuth();
 
   const { data: settings } = useQuery({
     queryKey: ['settings'],
     queryFn: () =>
-      apiFetch<{ quote_validity_days: number; vertical_pack: string; region_pack?: 'us' | 'ca' | 'uk'; rep_view_all: boolean }>(
-        '/v1/settings',
-      ),
+      apiFetch<QuotingSettings>('/v1/settings'),
   });
   const { data: thresholds } = useQuery({
     queryKey: ['thresholds'],
     queryFn: () => apiFetch<{ items: Array<{ id: string; key: string; scope: string; value: string }> }>('/v1/thresholds'),
   });
-  const { data: mailboxes } = useQuery({
-    queryKey: ['mailboxes'],
-    queryFn: () =>
-      apiFetch<{ items: Array<{ id: string; display_address: string; intake_address: string; status: string }> }>('/v1/mailboxes'),
-    enabled: can('admin:mailboxes'),
-  });
-  useEffect(() => {
-    if (settings) {
-      setVerticalPack(settings.vertical_pack);
-      setRegionPack(settings.region_pack ?? 'us');
-      setValidityDays(String(settings.quote_validity_days));
-    }
-  }, [settings]);
-
   // The sections above grow while they load, so a link to one of them is followed after that.
   const { hash } = useLocation();
   useEffect(() => {
@@ -69,27 +51,9 @@ export function SettingsPage() {
       setMarginFloorDraft(asPercent(mf?.value ?? DEFAULT_MARGIN_FLOOR));
       setApprovalTotal(Number(total ?? 0) > 0 ? total! : '');
       setAskNoCost(thresholds.items.some((t) => t.scope === 'tenant' && t.key === 'approval.no_cost' && t.value === 'true'));
+      setStaleDays(thresholds.items.find((t) => t.scope === 'tenant' && t.key === 'cost.stale.days')?.value ?? String(DEFAULT_COST_STALE_DAYS));
     }
   }, [thresholds]);
-
-  const saveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/v1/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          verticalPack,
-          regionPack,
-          quoteValidityDays: Number(validityDays) || 30,
-        }),
-      });
-      notify('success', 'Settings saved');
-      void qc.invalidateQueries({ queryKey: ['settings'] });
-      void qc.invalidateQueries({ queryKey: ['auth', 'me'] });
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The settings were not saved. Try again.');
-    }
-  };
 
   const saveThreshold = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,6 +65,7 @@ export function SettingsPage() {
             { key: 'margin.floor', scope: 'tenant', scopeRef: '', value: String(Number((Number(marginFloorDraft) / 100).toFixed(4))) },
             { key: 'approval.total', scope: 'tenant', scopeRef: '', value: approvalTotal.trim() || '0' },
             { key: 'approval.no_cost', scope: 'tenant', scopeRef: '', value: String(askNoCost) },
+            { key: 'cost.stale.days', scope: 'tenant', scopeRef: '', value: staleDays.trim() },
           ],
         }),
       });
@@ -108,18 +73,6 @@ export function SettingsPage() {
       void qc.invalidateQueries({ queryKey: ['thresholds'] });
     } catch (err) {
       notify('error', err instanceof ApiError ? err.message : 'The rules were not saved. Try again.');
-    }
-  };
-
-  const addMailbox = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/v1/mailboxes', { method: 'POST', body: JSON.stringify({ displayAddress: mailboxEmail }) });
-      setMailboxEmail('');
-      notify('success', 'Address created');
-      void qc.invalidateQueries({ queryKey: ['mailboxes'] });
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The address was not created. Try again.');
     }
   };
 
@@ -132,37 +85,7 @@ export function SettingsPage() {
         <AssistantTexts />
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-          <SectionCard title="Quoting defaults">
-            <form onSubmit={saveSettings} className="space-y-3">
-              <div>
-                <label htmlFor="vertical" className="label">Products</label>
-                <select id="vertical" value={verticalPack} onChange={(e) => setVerticalPack(e.target.value)} className="field">
-                  {PRODUCTS.map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="region" className="label">Country</label>
-                  <select id="region" value={regionPack} onChange={(e) => setRegionPack(e.target.value as 'us' | 'ca' | 'uk')} className="field">
-                    <option value="us">United States (USD)</option>
-                    <option value="ca">Canada (CAD)</option>
-                    <option value="uk">United Kingdom (GBP)</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="validity" className="label">Quote validity (days)</label>
-                  <input id="validity" value={validityDays} onChange={(e) => setValidityDays(e.target.value)} className="field" />
-                </div>
-              </div>
-              <button type="submit" className="btn btn-primary">
-                Save
-              </button>
-            </form>
-          </SectionCard>
+          <QuotingDefaults settings={settings} />
 
           <SectionCard id="approval" title="Approval rules" subtitle="A quote needs a manager’s approval when one of these limits is passed.">
             <form onSubmit={saveThreshold} className="space-y-3">
@@ -177,6 +100,12 @@ export function SettingsPage() {
                   Maximum quote total without approval ({usualSign()})
                 </label>
                 <input id="approval-total" type="number" min="0" step="0.01" placeholder="No limit" value={approvalTotal} onChange={(e) => setApprovalTotal(e.target.value)} className="field" />
+              </div>
+              <div>
+                <label className="label" htmlFor="stale-days">
+                  Warn when a cost is older than (days)
+                </label>
+                <input id="stale-days" type="number" min="1" step="1" required value={staleDays} onChange={(e) => setStaleDays(e.target.value)} className="field" />
               </div>
               <label className="flex items-start gap-2">
                 <input type="checkbox" className="mt-1" checked={askNoCost} onChange={(e) => setAskNoCost(e.target.checked)} />
@@ -194,31 +123,7 @@ export function SettingsPage() {
 
         {can('admin:connectors') && <ErpSettingsSection />}
 
-        {can('admin:mailboxes') && <SectionCard id="email" title="Email addresses" subtitle="Have your mail server send a copy of buyer emails to the address shown and they become requests. Setup has the steps for Microsoft 365 and Google. An ordinary forward does not work: it hides who the buyer is.">
-          <form onSubmit={addMailbox} className="mb-3 flex gap-2">
-            <input
-              type="email"
-              required
-              placeholder="quotes@yourdistributor.com"
-              value={mailboxEmail}
-              onChange={(e) => setMailboxEmail(e.target.value)}
-              className="field min-w-0 flex-1"
-            />
-            <button type="submit" className="btn btn-primary">
-              <Plus className="h-3.5 w-3.5" /> Create address
-            </button>
-          </form>
-          <div className="divide-y divide-slate-100">
-            {mailboxes?.items.map((m) => (
-              <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                <span>
-                  <strong>{m.display_address}</strong> goes to <code className="break-all font-sans text-blue-700">{m.intake_address}</code>
-                </span>
-                <StatusBadge value={m.status} />
-              </div>
-            ))}
-          </div>
-        </SectionCard>}
+        {can('admin:mailboxes') && <MailAddresses />}
 
         <WorkspaceData />
       </div>

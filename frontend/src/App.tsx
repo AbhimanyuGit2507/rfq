@@ -33,7 +33,7 @@ const SettingsPage = page(admin, 'SettingsPage');
 const AliasesPage = page(master, 'AliasesPage');
 const CatalogPage = page(master, 'CatalogPage');
 const CustomersPage = page(master, 'CustomersPage');
-const PriceRulesPage = page(master, 'PriceRulesPage');
+const PriceRulesPage = page(() => import('./routes/PriceRulesPage'), 'PriceRulesPage');
 const FollowupsPage = page(phase2, 'FollowupsPage');
 const OrderReviewPage = page(() => import('./routes/OrderReviewPage'), 'OrderReviewPage');
 const OrdersPage = page(phase2, 'OrdersPage');

@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Package, Scale, Tags, Users } from 'lucide-react';
+import { Package, Tags, Users } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
-import { CatalogCheck, CatalogImport } from './CatalogTools';
+import { CatalogCheck, CatalogImport, EditItem, type Item } from './CatalogTools';
 import { ListImport } from '../components/ListImport';
-import { ConfirmDialog, Modal, Problem } from '../components/Modal';
+import { WrongTrade } from '../components/Trade';
+import { Modal } from '../components/Modal';
 import { useAuth } from '../lib/auth';
 import { DataTable, EmptyState, Listed, Loading, LoadFailed, PageHeader, SearchField, StatusBadge, useToast } from '../components/ui';
-import { customerNumber, formatDate, formatUnitPrice, usualSign } from '../lib/format';
+import { customerNumber, formatDate, formatUnitPrice } from '../lib/format';
 import { useList } from '../lib/list';
-import { aliasSource, ruleName, specText } from '../lib/words';
+import { aliasSource, specText } from '../lib/words';
 
 /** A search answers with this many at most. */
 const SHOWN = 20;
@@ -21,29 +22,21 @@ export function CatalogPage() {
   const wanted = params.get('q') ?? '';
   const [q, setQ] = useState(wanted);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Item | null>(null);
   // Arriving from search while already on this page changes the address, not the component.
   useEffect(() => {
     if (wanted) setQ(wanted);
   }, [wanted]);
   const { can } = useAuth();
 
+  const changed = () => void qc.invalidateQueries({ queryKey: ['catalog'] });
+
   const { data, isError, refetch } = useQuery({
     queryKey: ['catalog', 'search', q],
     queryFn: () =>
-      apiFetch<{
-        items: Array<{
-          id: string;
-          sku: string;
-          mpn: string | null;
-          name: string;
-          base_uom: string;
-          list_price: string | null;
-          standard_cost: string | null;
-          qty_available_cache: string | null;
-          specs: Record<string, unknown>;
-        }>;
-      }>(`/v1/catalog/search?q=${encodeURIComponent(q)}`),
+      apiFetch<{ items: Item[]; editable: boolean }>(`/v1/catalog/search?q=${encodeURIComponent(q)}`),
   });
+  const canChange = Boolean(data?.editable) && can('rules:manage');
 
   return (
     <div className="min-h-full">
@@ -63,6 +56,7 @@ export function CatalogPage() {
       />
 
       <div className="page space-y-5">
+        {can('thresholds:manage') && <WrongTrade />}
         {!data ? (
           isError ? (
             <LoadFailed what="the catalog" onRetry={() => void refetch()} />
@@ -91,6 +85,11 @@ export function CatalogPage() {
                   <th className="num">List price</th>
                   <th className="num hidden sm:table-cell">Cost</th>
                   <th className="hidden lg:table-cell">Attributes</th>
+                  {canChange && (
+                    <th>
+                      <span className="sr-only">Change</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -118,6 +117,13 @@ export function CatalogPage() {
                           ))}
                       </div>
                     </td>
+                    {canChange && (
+                      <td className="num">
+                        <button type="button" className="btn" aria-label={`Edit ${item.sku}`} onClick={() => setEditing(item)}>
+                          Edit
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -137,12 +143,20 @@ export function CatalogPage() {
         maxWidthClass="max-w-3xl"
       >
         <CatalogImport
-          onDone={() => {
-            setAdding(false);
-            void qc.invalidateQueries({ queryKey: ['catalog'] });
-          }}
+          onSaved={changed}
+          onDone={() => setAdding(false)}
         />
       </Modal>
+      {editing && (
+        <EditItem
+          item={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            changed();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -422,260 +436,6 @@ export function AliasesPage() {
           )}
         </Listed>
       </div>
-    </div>
-  );
-}
-
-interface PriceRule {
-  id: string;
-  rule_type: string;
-  customerName: string | null;
-  itemSku: string | null;
-  category_code: string | null;
-  rule_payload: Record<string, unknown> | null;
-}
-
-/** The one number a rule turns on. Rules with a whole table are deleted and made again. */
-const NUMBER: Record<string, { key: string; label: () => string }> = {
-  PCT_OFF_LIST: { key: 'pct', label: () => 'Percent off list price' },
-  COST_PLUS_PCT: { key: 'pct', label: () => 'Percent added to cost' },
-  FIXED_PRICE: { key: 'unit_price', label: () => `Unit price (${usualSign()})` },
-};
-const numberOf = (r: PriceRule) => NUMBER[r.rule_type];
-const effectOf = ({ rule_type, rule_payload }: PriceRule) => {
-  const p = (rule_payload ?? {}) as { pct?: string; unit_price?: string; uom?: string; level?: string; breaks?: Array<{ min_qty: string; unit_price: string }> };
-  const each = p.uom ? ` per ${p.uom.toUpperCase()}` : '';
-  if (rule_type === 'COST_PLUS_PCT') return `Cost plus ${p.pct}%`;
-  if (p.breaks) return p.breaks.map((b) => `${formatUnitPrice(b.unit_price)}${each} from ${Number(b.min_qty).toLocaleString()}`).join(', ');
-  return `${p.pct ? `${p.pct}% off list price` : `${formatUnitPrice(p.unit_price)}${each}`}${p.level ? `, level ${p.level}` : ''}`;
-};
-
-function EditRule({ rule, onSaved, onClose }: { rule: PriceRule; onSaved: () => void; onClose: () => void }) {
-  const { key, label } = numberOf(rule)!;
-  const [value, setValue] = useState(String(rule.rule_payload?.[key] ?? ''));
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      await apiFetch(`/v1/price-rules/${rule.id}`, { method: 'PATCH', body: JSON.stringify({ rulePayload: { ...rule.rule_payload, [key]: value.trim() } }) });
-      onSaved();
-    } catch (err) {
-      setProblem(err instanceof ApiError ? err.message : 'The rule was not saved. Check your connection and try again.');
-      setBusy(false);
-    }
-  };
-  return (
-    <Modal open onClose={onClose} title={ruleName(rule.rule_type)} subtitle={`Applies to ${rule.customerName ?? 'everyone without a price of their own'}. Quotes already made keep their prices.`}>
-      <Problem text={problem} />
-      <form onSubmit={(e) => void save(e)} className="space-y-4">
-        <label className="block">
-          <span className="label">{label()}</span>
-          <input autoFocus required inputMode="decimal" pattern="\d+(\.\d+)?" title="A number, such as 12.5" value={value} onChange={(e) => setValue(e.target.value)} className="field max-w-36" />
-        </label>
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" disabled={busy} className="btn btn-primary">
-            Save rule
-          </button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-export function PriceRulesPage() {
-  const qc = useQueryClient();
-  const { notify } = useToast();
-  const [open, setOpen] = useState<'discount' | 'file' | null>(null);
-  const [editing, setEditing] = useState<PriceRule | null>(null);
-  const [leaving, setLeaving] = useState<PriceRule | null>(null);
-  const [pct, setPct] = useState('15');
-  const [testResult, setTestResult] = useState<string | null>(null);
-
-  const { data, isError, refetch } = useQuery({
-    queryKey: ['price-rules'],
-    queryFn: () =>
-      apiFetch<{ items: PriceRule[]; fromErp: number; fromFile: number }>('/v1/price-rules'),
-  });
-
-  const testRule = async () => {
-    try {
-      const res = await apiFetch<{ unitPrice: string }>('/v1/price-rules/test', {
-        method: 'POST',
-        body: JSON.stringify({ ruleType: 'PCT_OFF_LIST', rulePayload: { pct } }),
-      });
-      setTestResult(formatUnitPrice(res.unitPrice));
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The rule could not be tested. Try again.');
-    }
-  };
-
-  const createRule = async () => {
-    try {
-      await apiFetch('/v1/price-rules', {
-        method: 'POST',
-        body: JSON.stringify({ ruleType: 'PCT_OFF_LIST', rulePayload: { pct }, priority: 100 }),
-      });
-      setOpen(null);
-      notify('success', 'Price rule saved');
-      void qc.invalidateQueries({ queryKey: ['price-rules'] });
-    } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The rule was not saved. Try again.');
-    }
-  };
-
-  const fromErp = data?.fromErp ?? 0;
-  const fromFile = data?.fromFile ?? 0;
-
-  return (
-    <div className="min-h-full">
-      <PageHeader
-        title="Price rules"
-        subtitle="Used when your ERP has no contract price for the customer."
-        actions={
-          <>
-            <button type="button" className="btn" onClick={() => setOpen('file')}>
-              Import contract prices
-            </button>
-            <button type="button" className="btn btn-primary" onClick={() => setOpen('discount')}>
-              Add a discount
-            </button>
-          </>
-        }
-      />
-      <div className="page space-y-4">
-        {!data ? (
-          isError ? (
-            <LoadFailed what="price rules" onRetry={() => void refetch()} />
-          ) : (
-            <Loading what="price rules" />
-          )
-        ) : !data.items.length && !fromErp && !fromFile ? (
-          <EmptyState icon={Scale} title="No price rules" description="Quotes use the contract price from the ERP, or the list price." />
-        ) : (
-          <DataTable label="Price rules">
-            <thead>
-              <tr>
-                <th>Rule</th>
-                <th>Effect</th>
-                <th className="hidden sm:table-cell">Applies to</th>
-                <th>
-                  <span className="sr-only">Change</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {fromFile > 0 && (
-                <tr>
-                  <td className="font-semibold">Contract prices</td>
-                  <td>{fromFile === 1 ? 'One price from a file' : `${fromFile.toLocaleString()} prices from files`}</td>
-                  <td className="hidden sm:table-cell">The customer in the file, or everyone</td>
-                  <td />
-                </tr>
-              )}
-              {fromErp > 0 && (
-                <tr>
-                  <td className="font-semibold">Price levels in your ERP</td>
-                  <td>{fromErp.toLocaleString()} prices, used when the ERP cannot be reached. Change them there.</td>
-                  <td className="hidden sm:table-cell">Customers on that level</td>
-                  <td />
-                </tr>
-              )}
-              {data.items.map((r) => (
-                <tr key={r.id}>
-                  <td className="font-semibold">{ruleName(r.rule_type)}</td>
-                  <td>
-                    {effectOf(r)}
-                  </td>
-                  <td className="hidden sm:table-cell">
-                    {r.customerName ?? 'Everyone without a price of their own'}
-                    {(r.itemSku ?? r.category_code) && <span className="block text-slate-600">Only for {r.itemSku ?? r.category_code}</span>}
-                  </td>
-                  <td className="num whitespace-nowrap">
-                    {numberOf(r) && (
-                      <button type="button" className="btn" onClick={() => setEditing(r)}>
-                        Edit
-                      </button>
-                    )}
-                    <button type="button" className="btn ml-2" onClick={() => setLeaving(r)}>
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </DataTable>
-        )}
-      </div>
-
-      <Modal open={open === 'discount'} onClose={() => setOpen(null)} title="Add a discount" subtitle="Everyone gets it, unless they have a price of their own.">
-        <label className="block">
-          <span className="label">Percent off list price</span>
-          <input inputMode="decimal" value={pct} onChange={(e) => setPct(e.target.value)} className="field max-w-28" />
-        </label>
-        {testResult && (
-          <p role="status" className="mt-3 rounded-lg bg-blue-50 px-3 py-2">
-            An item with a list price of {usualSign()}20 would be quoted at {testResult}
-          </p>
-        )}
-        <div className="mt-5 flex flex-wrap gap-2">
-          <button type="button" onClick={() => void createRule()} className="btn btn-primary">
-            Save rule
-          </button>
-          <button type="button" onClick={() => void testRule()} className="btn">
-            Try it on a {usualSign()}20 item
-          </button>
-        </div>
-      </Modal>
-      {editing && (
-        <EditRule
-          rule={editing}
-          onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            notify('success', 'Price rule saved');
-            void qc.invalidateQueries({ queryKey: ['price-rules'] });
-          }}
-        />
-      )}
-      {leaving && (
-        <ConfirmDialog
-          title={`Delete “${ruleName(leaving.rule_type)}”?`}
-          text={`It applies to ${leaving.customerName ?? 'everyone without a price of their own'}. Quotes already made keep their prices.`}
-          action="Delete rule"
-          onClose={() => setLeaving(null)}
-          onConfirm={async () => {
-            try {
-              await apiFetch(`/v1/price-rules/${leaving.id}`, { method: 'DELETE' });
-              notify('success', 'Price rule deleted');
-              void qc.invalidateQueries({ queryKey: ['price-rules'] });
-              setLeaving(null);
-            } catch (err) {
-              notify('error', err instanceof ApiError ? err.message : 'The rule was not deleted. Try again.');
-            }
-          }}
-        />
-      )}
-      <Modal
-        open={open === 'file'}
-        onClose={() => setOpen(null)}
-        title="Contract prices"
-        subtitle="One row for each customer and item. Leave the customer empty for a price everyone gets. A file replaces the whole earlier price list of each customer in it, so include every price that still applies."
-        maxWidthClass="max-w-3xl"
-      >
-        <ListImport
-          kind="prices"
-          what={['price', 'prices']}
-          onDone={() => {
-            setOpen(null);
-            void qc.invalidateQueries({ queryKey: ['price-rules'] });
-          }}
-        />
-      </Modal>
     </div>
   );
 }

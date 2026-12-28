@@ -36,7 +36,9 @@ describe('packages/vertical-packs — fasteners', () => {
     const npsAttrs = pvf.extract('1/2" 304 80 bv');
     expect(npsAttrs.nominal_size).toBe('nps 1/2');
     expect(npsAttrs.material).toBe('stainless_304');
-    expect(npsAttrs.schedule).toBe('sch80');
+    // A bare 80 could as well be a length or a count, so nobody is told that it is a schedule.
+    expect(npsAttrs.schedule).toBeUndefined();
+    expect(pvf.unread('1/2" 304 80 bv')).toEqual(['80']);
 
     const elec = loadDefaultPack('electrical');
     expect(elec.spec.id).toBe('electrical');

@@ -5,8 +5,8 @@ import { isOptionalStep } from '@cd/contracts';
 import { Copy } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
+import { TradeChoice, WrongTrade } from '../components/Trade';
 import { Loading, LoadFailed, Meter, PageHeader, useToast } from '../components/ui';
-import { PRODUCTS } from '../lib/words';
 import { rememberStep, useSetup } from '../lib/setup';
 
 /** What the person who looks after the company's email has to do, for the two systems most companies use. */
@@ -15,9 +15,11 @@ function MailInstructions() {
   const [system, setSystem] = useState<'microsoft' | 'google'>('microsoft');
   const { data } = useQuery({
     queryKey: ['mailboxes'],
-    queryFn: () => apiFetch<{ items: Array<{ display_address: string; intake_address: string }> }>('/v1/mailboxes'),
+    queryFn: () => apiFetch<{ items: Array<{ id: string; display_address: string; intake_address: string; status: string }> }>('/v1/mailboxes'),
   });
-  const box = data?.items[0];
+  const [chosen, setChosen] = useState<string | null>(null);
+  const boxes = data?.items ?? [];
+  const box = boxes.find((b) => b.id === chosen) ?? boxes.at(-1);
   if (!box) return null;
   const steps = {
     microsoft: [
@@ -54,6 +56,23 @@ function MailInstructions() {
   };
   return (
     <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+      {box.status === 'needs_redirect_fix' && (
+        <p role="alert" className="mb-3 rounded-lg bg-amber-200 px-3 py-2">
+          The last email came in as an ordinary forward from {box.display_address}, so we cannot see who the buyer is. Use the steps below instead of the forward.
+        </p>
+      )}
+      {boxes.length > 1 && (
+        <label className="mb-2 flex flex-wrap items-center gap-2">
+          Steps for
+          <select value={box.id} onChange={(e) => setChosen(e.target.value)} className="field w-auto max-w-full py-1.5">
+            {boxes.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.display_address}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="flex flex-wrap items-center gap-2">
         Your email is with
         <select value={system} onChange={(e) => setSystem(e.target.value as typeof system)} className="field w-auto py-1.5">
@@ -72,19 +91,11 @@ function MailInstructions() {
 /** A made-up request, read and priced for real, for whoever has no file at hand yet. */
 function Example({ state, onGone }: { state: 'none' | 'open' | 'gone'; onGone: () => void }) {
   const { notify } = useToast();
-  const qc = useQueryClient();
   const navigate = useNavigate();
   const [busy, setBusy] = useState<'open' | 'remove' | null>(null);
-  const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: () => apiFetch<{ vertical_pack: string }>('/v1/settings') });
-  const [picked, setPicked] = useState<string | null>(null);
-  const products = picked ?? settings?.vertical_pack ?? 'fasteners';
   const open = async () => {
     setBusy('open');
     try {
-      if (settings && products !== settings.vertical_pack) {
-        await apiFetch('/v1/settings', { method: 'PATCH', body: JSON.stringify({ verticalPack: products }) });
-        void qc.invalidateQueries({ queryKey: ['settings'] });
-      }
       // The request gets its number once it has been read, which takes some seconds.
       for (let i = 0; i < 20; i++) {
         const { rfqId } = await apiFetch<{ rfqId: string | null }>('/v1/settings/example', { method: 'POST' });
@@ -117,16 +128,9 @@ function Example({ state, onGone }: { state: 'none' | 'open' | 'gone'; onGone: (
         We read a made-up request and draft its quote from a few made-up items. One line needs your answer. The example goes away when you add your own items.
       </p>
       {state !== 'open' && (
-        <label className="mt-3 flex flex-wrap items-center gap-2">
-          You sell
-          <select value={products} disabled={busy !== null} onChange={(e) => setPicked(e.target.value)} className="field w-auto py-1.5">
-            {PRODUCTS.map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="mt-3">
+          <TradeChoice disabled={busy !== null} />
+        </div>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="btn" disabled={busy !== null} onClick={() => void open()}>
@@ -174,6 +178,7 @@ export function SetupPage() {
         ) : (
           <>
             {!steps.find((s) => s.id === 'catalog')?.done && <Example state={example} onGone={again} />}
+            <WrongTrade />
             <section className="sheet max-w-3xl">
               <div className="border-b border-slate-200 px-5 py-4">
                 <h2 className="mb-2 font-semibold">{next ? `${settled} of ${steps.length} done` : 'Everything is ready'}</h2>

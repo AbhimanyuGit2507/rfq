@@ -581,7 +581,7 @@ export class IntakeService {
           where: { id: mailbox.id },
           data: {
             last_message_at: new Date(),
-            ...(isForward ? { status: 'needs_redirect_fix' } : {}),
+            ...(isForward ? { status: 'needs_redirect_fix' } : mailbox.status === 'needs_redirect_fix' ? { status: 'active' } : {}),
           },
         });
       }

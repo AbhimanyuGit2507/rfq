@@ -33,6 +33,8 @@ export function withoutQuantities(d: Distributor): Distributor {
 export class PretendQuickBooks {
   /** Nothing gets through to QuickBooks. */
   down = false;
+  /** Someone withdrew the key at Conductor. */
+  revoked = false;
   /** The next document is saved and the answer is lost. */
   loseNextAnswer = false;
   /** Most requests that were ever open at once. A company file takes one at a time. */
@@ -116,7 +118,9 @@ export class PretendQuickBooks {
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
         const { status, body: answer } = this.down
           ? refused('We could not reach the QuickBooks Web Connector.', 'INTEGRATION_CONNECTION_NOT_ACTIVE', 'INTEGRATION_CONNECTION_ERROR', 502)
-          : this.answer(method, path, url.searchParams, body);
+          : this.revoked
+            ? refused('Your secret key is not valid any more.', 'INVALID_API_KEY', 'AUTHENTICATION_ERROR', 401)
+            : this.answer(method, path, url.searchParams, body);
         this.log.push({ method, path, query: [...url.searchParams], body, status, answer });
         if (method === 'POST' && this.loseNextAnswer) {
           this.loseNextAnswer = false;
@@ -142,8 +146,9 @@ export class PretendQuickBooks {
       ...h.vendors.map((v) => [v.number, { id: `VEN-${v.number}`, fullName: v.name }] as const),
     ]);
     const paths = { INVOICE: 'invoices', CREDIT_MEMO: 'credit-memos', BILL: 'bills', VENDOR_CREDIT: 'vendor-credits', PURCHASE_ORDER: 'purchase-orders', SALES_ORDER: 'sales-orders' } as const;
-    for (const list of Object.values(paths)) this.lists[list] ??= [];
-    for (const doc of h.documents) {
+    for (const list of [...Object.values(paths), 'sales-receipts']) this.lists[list] ??= [];
+    const linked = new Set(h.documents.flatMap((doc) => [...(doc.links.length > 0 ? [doc.id] : []), ...doc.links]));
+    for (const [k, doc] of h.documents.entries()) {
       const total = doc.lines.reduce((sum, l) => sum + Math.round(l.amount * 100), 0) / 100;
       const buys = doc.kind === 'BILL' || doc.kind === 'VENDOR_CREDIT' || doc.kind === 'PURCHASE_ORDER';
       const lines = doc.lines.map((l) => {
@@ -157,6 +162,14 @@ export class PretendQuickBooks {
       });
       const party = partyOf.get(doc.party)!;
       const open = (doc.paid ? 0 : total).toFixed(2);
+      if (doc.kind === 'INVOICE' && doc.paid && !linked.has(doc.id) && k % 9 === 0) {
+        // Paid at the counter, so there never was an invoice.
+        this.lists['sales-receipts']!.push({
+          id: doc.id, updatedAt: changed, transactionDate: doc.date, refNumber: doc.number, customer: party, isPending: false, currency: null, exchangeRate: null, dueDate: doc.date,
+          subtotal: total.toFixed(2), salesTaxTotal: '0.00', totalAmount: total.toFixed(2), lines, lineGroups: [],
+        });
+        continue;
+      }
       this.lists[paths[doc.kind]]!.push({
         id: doc.id, updatedAt: changed, transactionDate: doc.date, refNumber: buys && doc.theirNumber ? doc.theirNumber : doc.number, [buys ? 'vendor' : 'customer']: party, isPending: false, currency: null, exchangeRate: null,
         linkedTransactions: doc.links.map((id) => ({ id, transactionType: id.split('-')[0]!.toLowerCase(), linkType: 'quantity', amount: null })),

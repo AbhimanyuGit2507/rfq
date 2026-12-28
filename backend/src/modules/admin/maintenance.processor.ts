@@ -6,6 +6,7 @@ import { logJson } from '../../common/logger.js';
 import { AlertsService } from '../notifications/alerts.service.js';
 import { PlanNoticesService } from '../billing/plan-notices.service.js';
 import { PlanService } from '../billing/plan.service.js';
+import { CatalogService, READ_CATALOG } from '../catalog/catalog.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
 import { SetupReminders } from './setup-reminders.service.js';
@@ -34,6 +35,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly planNotices: PlanNoticesService,
     private readonly tenancy: TenancyService,
     private readonly updates: UpdatesSender,
+    private readonly catalog: CatalogService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -49,7 +51,8 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     await this.queue.upsertJobScheduler('alerts-tick', { every: 5 * 60_000 }, { name: ALERTS, opts: { removeOnComplete: true, removeOnFail: 20 } });
   }
 
-  async process(job: Job): Promise<void> {
+  async process(job: Job<{ tenantId?: string }>): Promise<void> {
+    if (job.name === READ_CATALOG && job.data.tenantId) return this.catalog.readAgain(job.data.tenantId);
     if (job.name === SEND_UPDATES) return this.updates.run();
     if (job.name === ALERTS) {
       // One that waited for the mail account, or was cut off by a restart.

@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HexMark } from '../components/HexMark';
-import { SAMPLE, SHELF, type ShelfItem } from './catalog';
 import { readEmail } from './reader';
+import type { ShelfItem, Trade } from './trades/trade';
 
 const dollars = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const cost = (item: ShelfItem, qty: number) => (Math.round(Number(item.price) * 100) * qty) / 100;
@@ -10,10 +10,11 @@ const cost = (item: ShelfItem, qty: number) => (Math.round(Number(item.price) * 
 const useMeasure = typeof window === 'undefined' ? () => undefined : useLayoutEffect;
 
 /** The buyer's email, which the visitor can change, and what the product's own rules make of each line. */
-export function TryIt() {
-  const [email, setEmail] = useState(SAMPLE);
+export function TryIt({ trade }: { trade: Trade }) {
+  const { shelf, sample } = trade;
+  const [email, setEmail] = useState(sample);
   const [picked, setPicked] = useState<Record<string, ShelfItem>>({});
-  const lines = useMemo(() => readEmail(email), [email]);
+  const lines = useMemo(() => readEmail(email, trade), [email, trade]);
   const rows = lines.flatMap(({ text, qty, answer }, at) => {
     if (answer.state === 'words') return [];
     const mine = picked[text];
@@ -137,7 +138,7 @@ export function TryIt() {
                 )}
               </li>
             ))}
-            {rows.length === 0 && <li className="px-5 py-6 text-slate-700">Type a line such as “40 ea 1/2-13 hex nut”.</li>}
+            {rows.length === 0 && <li className="px-5 py-6 text-slate-700">Type a line such as “{sample.split('\n')[1]}”.</li>}
           </ul>
           <p aria-live="polite" className="flex flex-wrap items-baseline justify-between gap-x-6 border-t border-slate-200 bg-slate-50 px-5 py-3.5">
             <span className="text-sm text-slate-700">{open === 0 ? (rows.length > 0 ? 'Ready for you to approve' : 'Nothing to quote yet') : open === 1 ? '1 line needs review' : `${open} lines need review`}</span>
@@ -154,9 +155,9 @@ export function TryIt() {
           also reads full sentences, spreadsheets, PDFs and scans.
         </p>
         <details className="mt-2">
-          <summary className="w-fit cursor-pointer py-1 font-medium text-white underline underline-offset-2">See the {SHELF.length} items on the shelf</summary>
+          <summary className="w-fit cursor-pointer py-1 font-medium text-white underline underline-offset-2">See the {shelf.length} items on the shelf</summary>
           <ul className="mt-2 grid gap-x-10 gap-y-1 sm:grid-cols-2">
-            {SHELF.map((i) => (
+            {shelf.map((i) => (
               <li key={i.sku}>{i.name}</li>
             ))}
           </ul>

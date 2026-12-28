@@ -25,7 +25,7 @@ const MOST = 50;
 const AT_ONCE = 50;
 
 /** How the answers compare with what was sent, and every line to look at. */
-function Comparison({ lines }: { lines: Array<Compared & { source: React.ReactNode }> }) {
+function Comparison({ lines, pricesOnlyIn }: { lines: Array<Compared & { source: React.ReactNode }>; pricesOnlyIn: string | null }) {
   const missing = lines.filter((l) => l.result === 'not_in_catalog').length;
   const scored = lines.length - missing;
   const count = (r: Compared['result']) => lines.filter((l) => l.result === r).length;
@@ -51,6 +51,7 @@ function Comparison({ lines }: { lines: Array<Compared & { source: React.ReactNo
           </div>
         ))}
       </dl>
+      {pricesOnlyIn && <p className="mt-3 text-sm text-slate-600">Prices are not compared: {pricesOnlyIn} gives a customer’s prices only while a quote is made.</p>}
       {missing > 0 && (
         <p className="mt-3 text-sm text-slate-600">
           {missing === 1 ? 'One more line is' : `${missing} more lines are`} not counted: the item you quoted is not in the catalog here.
@@ -100,6 +101,7 @@ export function ReplayCard() {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState('');
   const [useWording, setUseWording] = useState(false);
+  const [pricesOnlyIn, setPricesOnlyIn] = useState<string | null>(null);
 
   const run = async () => {
     setRunning(true);
@@ -107,12 +109,13 @@ export function ReplayCard() {
     try {
       let found: ReplayQuote[] = [];
       for (let offset = 0; offset < MOST; offset += 5) {
-        const page = await apiFetch<{ total: number; quotes: ReplayQuote[] }>('/v1/reports/replay', {
+        const page = await apiFetch<{ total: number; quotes: ReplayQuote[]; pricesOnlyIn: string | null }>('/v1/reports/replay', {
           method: 'POST',
           body: JSON.stringify({ offset, limit: 5, useWording }),
         });
         found = [...found, ...page.quotes];
         setQuotes(found);
+        setPricesOnlyIn(page.pricesOnlyIn);
         setProgress(`${found.length} of ${Math.min(MOST, page.total)} quotes`);
         if (offset + 5 >= page.total) break;
       }
@@ -150,7 +153,7 @@ export function ReplayCard() {
         </span>
       </div>
       {quotes && !running && lines.length === 0 && <p className="mt-3 text-sm text-slate-600">No sent quotes to replay yet.</p>}
-      {lines.length > 0 && <Comparison lines={lines} />}
+      {lines.length > 0 && <Comparison lines={lines} pricesOnlyIn={pricesOnlyIn} />}
     </SectionCard>
   );
 }
@@ -159,6 +162,7 @@ export function ReplayCard() {
 export function PastQuotesCard() {
   const { notify } = useToast();
   const [lines, setLines] = useState<Array<Compared & { quote: string | null }>>([]);
+  const [pricesOnlyIn, setPricesOnlyIn] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
   const running = progress !== null && progress.done < progress.of;
 
@@ -167,11 +171,12 @@ export function PastQuotesCard() {
     setProgress({ done: 0, of: records.length });
     try {
       for (let at = 0; at < records.length; at += AT_ONCE) {
-        const page = await apiFetch<{ lines: Array<Compared & { quote: string | null }> }>('/v1/reports/past-quotes', {
+        const page = await apiFetch<{ lines: Array<Compared & { quote: string | null }>; pricesOnlyIn: string | null }>('/v1/reports/past-quotes', {
           method: 'POST',
           body: JSON.stringify({ lines: records.slice(at, at + AT_ONCE) }),
         });
         setLines((all) => [...all, ...page.lines]);
+        setPricesOnlyIn(page.pricesOnlyIn);
         setProgress({ done: Math.min(at + AT_ONCE, records.length), of: records.length });
       }
     } catch (err) {
@@ -192,7 +197,7 @@ export function PastQuotesCard() {
         </p>
       )}
       {lines.length > 0 && (
-        <Comparison lines={lines.map((l) => ({ ...l, source: l.quote ? <span className="block text-xs text-slate-500">{l.quote}</span> : null }))} />
+        <Comparison pricesOnlyIn={pricesOnlyIn} lines={lines.map((l) => ({ ...l, source: l.quote ? <span className="block text-xs text-slate-500">{l.quote}</span> : null }))} />
       )}
     </SectionCard>
   );

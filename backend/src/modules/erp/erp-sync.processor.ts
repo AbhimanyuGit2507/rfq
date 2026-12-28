@@ -9,7 +9,7 @@ import { TenancyService } from '../tenancy/tenancy.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { MoneyService } from '../money/money.service.js';
 import { ErpDocumentsService } from './erp-documents.service.js';
-import { ErpService, type SyncEntity } from './erp.service.js';
+import { erpName, ErpService, type SyncEntity, tellAdmins } from './erp.service.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -17,6 +17,7 @@ const CHECK_EVERY = 15 * MINUTE;
 /** Just under an hour, so a check every 15 minutes gives a sync every hour. */
 const DUE_AFTER = 55 * MINUTE;
 const STUCK_AFTER = 2 * 60 * MINUTE;
+const OFFLINE_IS_NEWS_AFTER = 3 * DAY;
 
 /**
  * A full read finds items deleted in the ERP. It keeps the ERP busy for a while, so it waits for
@@ -61,11 +62,24 @@ export class ErpSyncProcessor extends WorkerHost implements OnModuleInit {
     }
   }
 
+  /** A computer that is off at night or over the weekend is no news. One that is off for longer is forgotten about. */
+  private async tellOffline(tenantId: string, connectionId: string, provider: string): Promise<void> {
+    await this.tenancy.withTenant(tenantId, async (tx) => {
+      const last = await tx.syncCursor.findFirst({ where: { connection_id: connectionId, last_success_at: { not: null } }, orderBy: { last_success_at: 'desc' }, select: { last_success_at: true } });
+      const since = last?.last_success_at;
+      if (!since || Date.now() - since.getTime() < OFFLINE_IS_NEWS_AFTER) return;
+      await tellAdmins(tx, tenantId, { kind: 'erp.offline', since, payload: { erp: erpName(provider), endsAt: since.toISOString() } });
+    });
+  }
+
   async syncTenant(tenantId: string): Promise<void> {
     if (await this.tenancy.withTenant(tenantId, planEnded)) return;
     const conn = await this.erp.getActiveConnection(tenantId);
     if (!conn || conn.provider === 'CSV') return;
-    if (conn.status !== 'connected' && !(await this.erp.checkHealth(tenantId)).ok) return;
+    if (conn.status !== 'connected' && !(await this.erp.checkHealth(tenantId)).ok) {
+      await this.tellOffline(tenantId, conn.id, conn.provider);
+      return;
+    }
 
     const now = new Date();
     const state = await this.tenancy.withTenant(tenantId, async (tx) => {
@@ -74,14 +88,15 @@ export class ErpSyncProcessor extends WorkerHost implements OnModuleInit {
         data: { status: 'failed', finished_at: now, errors: [{ message: 'The sync stopped before it was finished' }] },
       });
       const cursors = await tx.syncCursor.findMany({ where: { connection_id: conn.id } });
-      const fullRead = await tx.syncRun.findFirst({
-        where: { connection_id: conn.id, entity: 'catalog', mode: 'full', status: 'success' },
-        orderBy: { started_at: 'desc' },
+      const fullRead = await tx.syncRun.groupBy({
+        by: ['entity'],
+        where: { connection_id: conn.id, mode: 'full', status: 'success' },
+        _max: { started_at: true },
       });
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId }, select: { timezone: true } });
       return {
         last: new Map(cursors.map((c) => [c.entity, c.last_success_at?.getTime() ?? 0])),
-        fullRead: fullRead?.started_at ?? null,
+        fullRead: new Map(fullRead.map((r) => [r.entity, r._max.started_at])),
         timezone: settings?.timezone ?? 'UTC',
       };
     });
@@ -90,7 +105,7 @@ export class ErpSyncProcessor extends WorkerHost implements OnModuleInit {
     const entities: SyncEntity[] = ['catalog', 'customers'];
     if (this.erp.canSyncPrices(conn.provider, tenantId)) entities.push('price_rules');
     for (const entity of entities) {
-      const full = entity === 'catalog' && needsFullRead(state.fullRead, now, state.timezone);
+      const full = entity !== 'price_rules' && needsFullRead(state.fullRead.get(entity) ?? null, now, state.timezone);
       if (!full && now.getTime() - (state.last.get(entity) ?? 0) < DUE_AFTER) continue;
       try {
         await this.erp.syncEntity({ tenantId, entity, mode: full ? 'full' : 'delta' });

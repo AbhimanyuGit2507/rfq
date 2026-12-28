@@ -207,6 +207,13 @@ export class AdminController {
     return this.exportsSvc.request(session.tenantId, session.userId);
   }
 
+  /** The newest one, so whoever left the page while it was made finds it again. */
+  @Get('exports')
+  @RequirePermission('admin:export')
+  async latestExport(@CurrentSession() session: AuthenticatedSession) {
+    return { latest: await this.exportsSvc.latest(session.tenantId) };
+  }
+
   @Get('exports/:id')
   @RequirePermission('admin:export')
   async getExport(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {

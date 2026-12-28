@@ -121,7 +121,8 @@ export const CHECKS: Record<MoneyKind, Check> = {
   async BILL_TWICE(tx, _today, { amount }) {
     const rows = await tx.$queryRaw<Array<Row & { party: string; number: string | null; both_paid: boolean }>>`
       WITH bills AS (
-        SELECT *, ltrim(regexp_replace(upper(their_number), '[^A-Z0-9]', '', 'g'), '0') AS plain, ltrim(regexp_replace(their_number, '[^0-9]', '', 'g'), '0') AS digits
+        SELECT *, ltrim(regexp_replace(upper(their_number), '[^A-Z0-9]', '', 'g'), '0') AS plain, ltrim(regexp_replace(their_number, '[^0-9]', '', 'g'), '0') AS digits,
+               regexp_replace(upper(their_number), '[^A-Z]', '', 'g') AS letters
         FROM public.erp_documents WHERE kind = 'BILL' AND total > 0 AND foreign_currency IS NULL AND party_id IS NOT NULL
       )
       SELECT DISTINCT ON (b.id) b.erp_document_id AS fingerprint, b.total::numeric(18,2)::text AS amount, b.doc_date::text AS happened_on, b.party_name AS party, b.their_number AS number,
@@ -131,7 +132,11 @@ export const CHECKS: Record<MoneyKind, Check> = {
                jsonb_build_array(b.their_number, b.doc_date, b.total, CASE WHEN b.is_open THEN 'Open' ELSE 'Paid' END)) AS rows
       FROM bills b
       JOIN bills a ON a.party_id = b.party_id AND a.total = b.total AND (a.doc_date, a.id) < (b.doc_date, b.id) AND b.doc_date - a.doc_date <= 365
-        AND ((a.plain <> '' AND a.plain = b.plain) OR (length(a.digits) >= 3 AND a.digits = b.digits)
+        -- "Jan 2026" and "Feb 2026" are two bills, "RENT" is one every month, and some print the account number on all of them.
+        AND ((a.digits <> '' AND a.plain = b.plain AND NOT EXISTS (
+            SELECT 1 FROM bills c WHERE c.party_id = b.party_id AND c.plain = b.plain HAVING count(DISTINCT c.doc_date) >= 3 AND max(c.doc_date) - min(c.doc_date) > 45))
+          OR (length(a.digits) >= 3 AND a.digits = b.digits AND a.letters <> b.letters AND '' IN (a.letters, b.letters))
+          OR (a.doc_date = b.doc_date AND a.plain = b.plain)
           OR (a.doc_date = b.doc_date AND (coalesce(a.plain, '') = '' OR coalesce(b.plain, '') = '')))
       WHERE b.total >= ${amount}::numeric AND NOT EXISTS (
         SELECT 1 FROM public.erp_documents c WHERE c.kind = 'VENDOR_CREDIT' AND c.party_id = b.party_id AND c.total = b.total AND c.doc_date >= b.doc_date)

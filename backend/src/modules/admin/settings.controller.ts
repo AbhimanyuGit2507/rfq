@@ -9,8 +9,9 @@ import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
-import { TenancyService } from '../tenancy/tenancy.service.js';
+import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { setupSteps } from './setup-steps.js';
+import { CatalogService } from '../catalog/catalog.service.js';
 import { ExampleService } from '../workspace/example.service.js';
 import { onboardingOf, saveOnboarding } from '../workspace/example.js';
 import { newIntakeAddress } from '../workspace/provision.js';
@@ -45,6 +46,11 @@ const PatchSettingsSchema = z.object({
   requireShipTo: z.boolean().optional(),
   requireDueDate: z.boolean().optional(),
   weeklyEmail: z.boolean().optional(),
+  followupDays: z
+    .array(z.number().int().min(1).max(90))
+    .max(5)
+    .refine((days) => new Set(days).size === days.length, 'Each day can be there once')
+    .optional(),
   requireTwoStep: z.boolean().optional(),
   featureFlags: z.record(z.string(), z.boolean()).optional(),
 });
@@ -87,6 +93,12 @@ const CreateMailboxSchema = z.object({
   displayAddress: z.string().email(),
 });
 
+async function notInUse(tx: TenantTx, address: string, by?: string): Promise<void> {
+  if (await tx.mailbox.findFirst({ where: { display_address: address, ...(by ? { id: { not: by } } : {}) } })) {
+    throw new AppError('VERSION_CONFLICT', `${address} is already in the list`, HttpStatus.CONFLICT);
+  }
+}
+
 @Controller('v1')
 export class SettingsController {
   constructor(
@@ -94,6 +106,7 @@ export class SettingsController {
     private readonly platform: PlatformService,
     private readonly audit: AuditService,
     private readonly example: ExampleService,
+    private readonly catalog: CatalogService,
   ) {}
 
   @Get('settings')
@@ -156,6 +169,7 @@ export class SettingsController {
       }
     }
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const before = await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId }, select: { vertical_pack: true } });
       const updated = await tx.tenantSettings.update({
         where: { tenant_id: session.tenantId },
         data: {
@@ -168,6 +182,7 @@ export class SettingsController {
           ...(body.requireShipTo !== undefined ? { require_ship_to: body.requireShipTo } : {}),
           ...(body.requireDueDate !== undefined ? { require_due_date: body.requireDueDate } : {}),
           ...(body.weeklyEmail !== undefined ? { weekly_email: body.weeklyEmail } : {}),
+          ...(body.followupDays !== undefined ? { followup_days: [...body.followupDays].sort((a, b) => a - b) } : {}),
           ...(body.requireTwoStep !== undefined ? { require_two_step: body.requireTwoStep } : {}),
           ...(body.featureFlags !== undefined ? { feature_flags: body.featureFlags as object } : {}),
           updated_at: new Date(),
@@ -182,6 +197,7 @@ export class SettingsController {
         entityId: updated.id,
         after: updated,
       });
+      if (updated.vertical_pack !== before?.vertical_pack) await this.catalog.readAgainSoon(session.tenantId);
       return updated;
     });
   }
@@ -236,7 +252,8 @@ export class SettingsController {
   @Get('mailboxes')
   async listMailboxes(@CurrentSession() session: AuthenticatedSession) {
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      return { items: await tx.mailbox.findMany({ orderBy: { created_at: 'asc' } }) };
+      // Requests typed in or uploaded are kept under a mailbox of their own, which is no address.
+      return { items: await tx.mailbox.findMany({ where: { kind: 'redirect' }, orderBy: { created_at: 'asc' } }) };
     });
   }
 
@@ -247,9 +264,7 @@ export class SettingsController {
     @Body(new ZodValidationPipe(CreateMailboxSchema)) body: z.infer<typeof CreateMailboxSchema>,
   ) {
     const address = body.displayAddress.toLowerCase();
-    if (await this.tenancy.withTenant(session.tenantId, (tx) => tx.mailbox.findFirst({ where: { display_address: address } }))) {
-      throw new AppError('VERSION_CONFLICT', `${address} is already in the list`, HttpStatus.CONFLICT);
-    }
+    await this.tenancy.withTenant(session.tenantId, (tx) => notInUse(tx, address));
     const tenantRows = await this.platform.listActiveTenants();
     const t = tenantRows.find((r) => r.id === session.tenantId);
     const intakeAddress = newIntakeAddress(t?.slug ?? session.tenantId.slice(0, 8));
@@ -279,6 +294,59 @@ export class SettingsController {
 
     await this.platform.registerIntakeRoute(intakeAddress, session.tenantId, mailboxId, true);
     return mb;
+  }
+
+  /** An address typed wrong. Where its copies go stays the same, so nothing has to change at the mail server. */
+  @Patch('mailboxes/:id')
+  @RequirePermission('admin:mailboxes')
+  async renameMailbox(
+    @CurrentSession() session: AuthenticatedSession,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(CreateMailboxSchema)) body: z.infer<typeof CreateMailboxSchema>,
+  ) {
+    const address = body.displayAddress.toLowerCase();
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const before = await tx.mailbox.findFirst({ where: { id, kind: 'redirect' } });
+      if (!before) throw new AppError('NOT_FOUND', 'Address not found', HttpStatus.NOT_FOUND);
+      await notInUse(tx, address, id);
+      const mailbox = await tx.mailbox.update({ where: { id }, data: { display_address: address, updated_at: new Date() } });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'mailbox.update',
+        entity: 'mailbox',
+        entityId: id,
+        before: { address: before.display_address },
+        after: { address },
+      });
+      return mailbox;
+    });
+  }
+
+  @Delete('mailboxes/:id')
+  @RequirePermission('admin:mailboxes')
+  async removeMailbox(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
+    const gone = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+      const mailbox = await tx.mailbox.findFirst({ where: { id, kind: 'redirect' } });
+      if (!mailbox) throw new AppError('NOT_FOUND', 'Address not found', HttpStatus.NOT_FOUND);
+      if (await tx.message.findFirst({ where: { mailbox_id: id }, select: { id: true } })) {
+        throw new AppError('INVALID_TRANSITION', 'Emails have come in through this address, so it stays in the list. You can change how it is written.', HttpStatus.CONFLICT);
+      }
+      await tx.mailbox.delete({ where: { id } });
+      await this.audit.log(tx, {
+        tenantId: session.tenantId,
+        actorType: 'user',
+        actorId: session.userId,
+        action: 'mailbox.delete',
+        entity: 'mailbox',
+        entityId: id,
+        before: { address: mailbox.display_address },
+      });
+      return mailbox;
+    });
+    await this.platform.registerIntakeRoute(gone.intake_address, session.tenantId, id, false);
+    return { ok: true };
   }
 
   @Post('mailboxes/:id/test')

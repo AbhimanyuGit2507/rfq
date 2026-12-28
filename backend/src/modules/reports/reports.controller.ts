@@ -52,7 +52,7 @@ export class ReportsController {
   @Post('past-quotes')
   @RequirePermission('audit:view')
   async pastQuotes(@CurrentSession() session: AuthenticatedSession, @Body(new ZodValidationPipe(PastQuotesSchema)) body: z.infer<typeof PastQuotesSchema>) {
-    return { lines: await this.replays.pastQuotes(session.tenantId, body.lines) };
+    return { lines: await this.replays.pastQuotes(session.tenantId, body.lines), pricesOnlyIn: await this.replays.pricesOnlyIn(session.tenantId) };
   }
 
   @Get(':name')

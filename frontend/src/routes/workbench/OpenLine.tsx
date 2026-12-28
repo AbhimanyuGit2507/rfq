@@ -6,7 +6,8 @@ import { openQuestion } from '../../lib/open-question';
 import { differences, type QuoteIssue, type QuoteLine } from './types';
 
 export interface LineActions {
-  pick: (lineId: string, catalogItemId: string) => void;
+  /** A substitute is for this quote only, and is not remembered as what the customer means. */
+  pick: (lineId: string, catalogItemId: string, substitute?: boolean) => void;
   search: (lineId: string) => void;
   editQty: (line: QuoteLine, value: string) => void;
   editPrice: (line: QuoteLine, value: string) => void;

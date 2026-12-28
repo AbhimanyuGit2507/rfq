@@ -45,9 +45,9 @@ export class FollowupsService {
     tx: TenantTx,
     tenantId: string,
     quotationId: string,
-    steps = [3, 7, 14],
   ): Promise<void> {
     const now = new Date();
+    const steps = (await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId }, select: { followup_days: true } }))?.followup_days ?? [3, 7, 14];
     for (const stepDays of steps) {
       const dueAt = addBusinessDays(now, stepDays);
       await tx.followup.upsert({

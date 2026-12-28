@@ -30,7 +30,7 @@ import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, isOfAnother, itemWithSameWording, typedNumbers, withMaker } from './match-inputs.js';
+import { aliasKey, changesTheItem, factsOutside, isOfAnother, itemWithSameWording, typedNumbers, withMaker } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
@@ -229,6 +229,8 @@ export class MatchingService {
       reviewed: DecisionCandidate[] | null;
       doubted: ReadonlySet<string>;
       remembered: { candidate: DecisionCandidate; wording: string } | null;
+      /** What was given for the same words once, with something left open. Kept unless the words alone name that very item. */
+      once: Decision | null;
       rows: CatalogSearchRow[];
       tierUsed: number | null;
       sameWording: string | null;
@@ -245,6 +247,7 @@ export class MatchingService {
       reviewed: null,
       doubted: new Set(),
       remembered: null,
+      once: null,
       rows: [],
       tierUsed: null,
       sameWording: null,
@@ -280,6 +283,7 @@ export class MatchingService {
                 where: { is_active: true, OR: [{ sku_norm: pnNorm }, { mpn_norm: pnNorm }, { upc: pnRaw }] },
                 take: 5,
               });
+          let facts = attrs;
           if (items.length === 0) {
             // "Ridge Union 058601": the maker's name and number in one cell. Both have to be the item's.
             const byMaker = await tx.catalogItem.findMany({
@@ -287,9 +291,10 @@ export class MatchingService {
               take: 50,
             });
             items.push(...byMaker.filter((i) => withMaker.names(pnRaw, i)).slice(0, 5));
+            if (items.length > 0) facts = factsOutside(pnRaw, line, attrs, pack);
           }
           const live = items.filter((i) => !isRetired(i));
-          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, attrs, pack, 'EXACT', 1, undefined, unread)));
+          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, facts, pack, 'EXACT', 1, undefined, unread)));
           const changes = exact.length === 1 ? changesTheItem(exact[0]!.evidence, pack) : [];
           if (changes.length > 0) {
             entry.decided = {
@@ -321,15 +326,13 @@ export class MatchingService {
         // Stage 2: wording a rep confirmed before, for this customer first, then for everyone
         const key = aliasKey(line, pack);
         const include = { catalog_item: true } as const;
-        const own = rfq.customer_id && memory.on
-          ? await tx.skuAlias.findFirst({
-              where: { customer_id: rfq.customer_id, raw_text_norm: key, status: 'active' },
-              include,
-            })
+        const known = rfq.customer_id && memory.on
+          ? await tx.skuAlias.findFirst({ where: { customer_id: rfq.customer_id, raw_text_norm: key, status: { in: ['active', 'retired'] } }, include })
           : null;
-        const alias =
-          own ??
-          (await tx.skuAlias.findFirst({ where: { customer_id: null, raw_text_norm: key, status: 'active' }, include }));
+        const own = known?.status === 'active' ? known : null;
+        const general = own ? null : await tx.skuAlias.findFirst({ where: { customer_id: null, raw_text_norm: key, status: 'active' }, include });
+        // Switched off for this customer, it is not used for them because others mean the same item by it either.
+        const alias = own ?? (general && general.catalog_item_id === known?.catalog_item_id ? null : general);
         if (params.useWording && alias?.catalog_item.is_active) {
           const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT', 1, undefined, unread);
           const neverConfirmed = alias.source === 'HISTORICAL_PDF' && alias.confirmations === 0;
@@ -350,14 +353,13 @@ export class MatchingService {
             ? open.length === 0 || alias.source === 'REP_CORRECTION' || alias.confirmations >= 2
             : open.length === 0 && (alias.confirmations >= 2 || alias.verified_by !== null);
           if (own && !trusted) {
-            entry.decided = {
+            entry.once = {
               decision: 'needs_choice',
               chosen: null,
               alternatives: [candidate],
               confidence: 0.5,
               reason: `This customer used the same wording once before, but ${describeEvidence(open[0]!)}`,
             };
-            continue;
           }
           if (trusted) {
             entry.decided = own
@@ -385,6 +387,8 @@ export class MatchingService {
         entry.candidates = candidates
           .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
           .map((c) => (wordsProveNothing ? { ...c, evidence: c.evidence.filter((e) => e.attribute !== 'wording' || e.state !== 'match') } : c))
+          // Nor does a size and a material, where not even the product was read.
+          .map((c) => (wordsProveNothing && attrs.product === undefined ? { ...c, evidence: [...c.evidence, { attribute: 'wording', state: 'buyer_adds' as const, requested: pnRaw, item: null, reliability: 'high' as const }] } : c))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
 
         // Nearly the wording this customer confirmed before. Two items for it settle nothing.
@@ -449,7 +453,8 @@ export class MatchingService {
 
     const finalResults: MatchResult[] = pending.map((p) => {
       const found = p.decided ?? decideFromSearch(p.ordered ?? p.reviewed ?? p.candidates, p.doubted, p.sameWording);
-      const d = p.remembered ? offerRemembered(found, p.remembered) : found;
+      const byWords = p.remembered ? offerRemembered(found, p.remembered) : found;
+      const d = p.once && byWords.chosen?.catalogItemId !== p.once.alternatives[0]!.catalogItemId ? p.once : byWords;
       return {
         lineNo: p.lineNo,
         chosen: d.chosen,
@@ -531,6 +536,7 @@ export class MatchingService {
       lines: Array<{
         rfq_line_id: string | null;
         catalog_item_id: string | null;
+        match_stage: string | null;
         match_evidence: unknown;
       }>;
     },
@@ -556,7 +562,7 @@ export class MatchingService {
       const itemId = line.catalog_item_id;
       if (!asked || !itemId) return [];
       // An approved substitution is a one-off. Remembering it would turn it into the default.
-      if (hasConflict(line.match_evidence as Evidence[] | null)) return [];
+      if (line.match_stage === 'SUBSTITUTE' || hasConflict(line.match_evidence as Evidence[] | null)) return [];
       const partNumber = asked.part_number_raw ?? '';
       return [{ asked, itemId, rawNorm: aliasKey(asked, pack), partNumber, pnNorm: partNumber ? normId(partNumber) : '' }];
     });
@@ -573,10 +579,9 @@ export class MatchingService {
         VALUES
           (${params.tenantId}::uuid, ${params.customerId}::uuid, ${pnNorm}, ${partNumber}, ${itemId}::uuid, 'LEARNED')
         ON CONFLICT (tenant_id, customer_id, part_number_norm)
-        DO UPDATE SET
-          source = CASE WHEN public.customer_part_numbers.catalog_item_id = EXCLUDED.catalog_item_id
-                        THEN public.customer_part_numbers.source ELSE 'LEARNED' END,
-          catalog_item_id = EXCLUDED.catalog_item_id
+        DO UPDATE SET catalog_item_id = EXCLUDED.catalog_item_id
+        -- What the company's own list says about a number is only changed by a list.
+        WHERE public.customer_part_numbers.source = 'LEARNED'
       `;
     }
 
@@ -597,7 +602,9 @@ export class MatchingService {
           confidence = EXCLUDED.confidence,
           usage_count = public.sku_aliases.usage_count + 1,
           verified_by = EXCLUDED.verified_by,
-          status = 'active',
+          -- Somebody switched this off on purpose, so only another answer brings the wording back.
+          status = CASE WHEN public.sku_aliases.status = 'retired' AND public.sku_aliases.catalog_item_id = EXCLUDED.catalog_item_id
+                        THEN 'retired' ELSE 'active' END,
           last_used_at = now(),
           updated_at = now()
       `;
@@ -613,7 +620,8 @@ export class MatchingService {
           ON CONFLICT (tenant_id, customer_id, raw_text_norm)
           DO UPDATE SET
             confirmations = GREATEST(public.sku_aliases.confirmations, EXCLUDED.confirmations),
-            status = CASE WHEN public.sku_aliases.catalog_item_id = EXCLUDED.catalog_item_id THEN 'active' ELSE 'conflict' END,
+            status = CASE WHEN public.sku_aliases.catalog_item_id <> EXCLUDED.catalog_item_id THEN 'conflict'
+                          WHEN public.sku_aliases.status = 'retired' THEN 'retired' ELSE 'active' END,
             updated_at = now()
         `;
       }

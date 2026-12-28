@@ -970,6 +970,14 @@ describe('price levels read from the ERP', () => {
     expect(price([everyone, percent])).toBe('16.200000');
   });
 
+  it('takes the level\'s price for a category before its price for everything', () => {
+    const here = { source: 'ADMIN' as const };
+    const all = rule('level', { level: 'Contractor', pct: '-10' }, here);
+    const bolts = rule('category', { level: 'Contractor', pct: '-20' }, { ...here, categoryCode: boltItem.categoryCode });
+    expect(price([all, bolts])).toBe('14.400000');
+    expect(price([all, rule('other', { level: 'Contractor', pct: '-20' }, { ...here, categoryCode: 'ANOTHER' })])).toBe('16.200000');
+  });
+
   it('gives a level only to its own customers', () => {
     expect(price([percent, itemPrice], { id: 'c2', priceLevel: 'Retail' })).toBe('18.000000');
     expect(price([percent, itemPrice], null)).toBe('18.000000');

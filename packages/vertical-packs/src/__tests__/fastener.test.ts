@@ -109,3 +109,15 @@ describe('the short words of ERP item lists', () => {
     expect(pack.unread('pipe nipple threaded one end')).toContain('one');
   });
 });
+
+describe('words from item lists and counters', () => {
+  const pack = loadDefaultPack('fasteners');
+  it.each([
+    ['SHCS M8-1.25 X 30 CL12.9', { grade: 'class_12_9', head: 'socket' }],
+    ['HCS M10-1.5 X 40 CL 10.9 ZP', { grade: 'class_10_9' }],
+    ['M8-1.25 x 30 allen bolt 12.9', { product: 'bolt', head: 'socket', grade: 'class_12_9' }],
+    ['1/4-20 x 1 button head allen screw', { head: 'button' }],
+  ])('reads %s', (text, facts) => {
+    expect(pack.extract(text)).toMatchObject(facts);
+  });
+});

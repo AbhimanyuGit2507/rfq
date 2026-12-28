@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
+import { plainNumber } from '../lists/list-reading.js';
 import { visiblePage } from '../auth/request-visibility.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { SourcingService } from './sourcing.service.js';
@@ -24,7 +25,16 @@ const CreateVendorReqSchema = z.object({
 
 const IngestReplySchema = z.object({
   replyText: z.string().min(1),
-  freightAmount: z.string().nullable().optional(),
+  freightAmount: z
+    .string()
+    .transform((text, ctx) => {
+      if (!text.trim()) return null;
+      const amount = plainNumber(text.trim());
+      if (amount === null) ctx.addIssue({ code: 'custom', message: `“${text}” is not an amount. Write the freight as 25 or 1,250.00` });
+      return amount;
+    })
+    .nullable()
+    .optional(),
 });
 
 const ApplyQuoteSchema = z.object({

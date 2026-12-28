@@ -95,6 +95,8 @@ interface QbTransaction {
   refNumber: string | null;
   externalId: string | null;
   customer?: { id: string | null } | null;
+  currency?: { fullName: string | null } | null;
+  exchangeRate?: number | null;
   lines?: Array<{ quantity?: number | null; amount?: string | null }>;
 }
 
@@ -271,12 +273,20 @@ export class QbdConductorConnector implements ErpConnector {
       status: 'all',
       updatedAfter: cursor?.cursor ?? undefined,
     });
-    const customers = rows.map((c) => {
+    const domainOf = (c: QbCustomer) => {
       const domain = c.email?.split('@')[1]?.trim().toLowerCase();
+      return domain && !FREE_MAIL.has(domain) ? [domain] : [];
+    };
+    // A job is listed as a customer of its own, "Acme:Dock 4". A request from that address is one from Acme.
+    const topOf = (c: QbCustomer) => (c.fullName ?? c.name).split(':')[0]!;
+    const domains = new Map<string, Set<string>>();
+    for (const c of rows) for (const d of domainOf(c)) domains.set(topOf(c), (domains.get(topOf(c)) ?? new Set()).add(d));
+    const customers = rows.map((c) => {
+      const name = c.fullName ?? c.name;
       return {
         erpCustomerId: c.id,
-        name: c.fullName ?? c.name,
-        emailDomains: domain && !FREE_MAIL.has(domain) ? [domain] : [],
+        name,
+        emailDomains: name === topOf(c) ? [...(domains.get(name) ?? [])] : [],
         priceLevel: c.priceLevel?.fullName ?? null,
         terms: c.terms?.fullName ?? null,
         creditLimit: c.creditLimit,
@@ -530,6 +540,9 @@ export class QbdConductorConnector implements ErpConnector {
           { sameCustomer: !created.customer?.id || created.customer.id === doc.erpCustomerId, moneyIs: 'comes to', within: 0.005 },
         )
       : ['QuickBooks did not send back the lines, so they could not be compared'];
+    if (created.exchangeRate && created.exchangeRate !== 1) {
+      differences.push(`It is in ${created.currency?.fullName ?? 'another currency'}, the currency of this customer in QuickBooks. The prices were agreed in your own currency`);
+    }
     return { erpExternalId: created.id, erpReference: doc.reference, rawResponse: created, mode: 'erp', differences };
   }
 

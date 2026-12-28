@@ -157,12 +157,21 @@ export class OdooConnector implements ErpConnector {
     const since = cursor?.cursor ? odooTime(cursor.cursor) : null;
     const isFullSync = !since;
     // A name or price is kept on the template, so a change there does not touch the product itself.
-    const changed: OdooDomain = since ? ['|', ['write_date', '>=', since], ['product_tmpl_id.write_date', '>=', since]] : [];
+    // Nor does a delivery. An item that moves every hour is read every hour, the rest stays as it is.
+    const moved = since ? await this.stockChanged(odoo, since) : [];
+    const changed: OdooDomain = since ? ['|', '|', ['write_date', '>=', since], ['product_tmpl_id.write_date', '>=', since], ['id', 'in', moved]] : [];
     const units = await this.units(odoo);
     const pages = this.pages<Product>(odoo, 'product.product', changed, await odoo.known('product.product', PRODUCT_FIELDS));
     for await (const { rows, isLast } of pages) {
       yield { items: rows.map((p) => toCatalogItem(p, units(p), odoo.appId(p.id))), nextCursor: isLast ? nextCursor : null, isFullSync };
     }
+  }
+
+  /** Products whose stock or reservations changed. None when the stock app is not installed. */
+  private async stockChanged(odoo: OdooClient, since: string): Promise<number[]> {
+    if ((await odoo.known('stock.quant', ['write_date'])).length === 0) return [];
+    const quants = await odoo.search<{ product_id: Ref }>('stock.quant', [['write_date', '>=', since]], ['product_id']);
+    return [...new Set(quants.flatMap((q) => (q.product_id ? [q.product_id[0]] : [])))];
   }
 
   async *syncCustomers(ctx: ConnCtx, cursor: SyncCursor | null): AsyncIterable<CustomerPage> {
@@ -405,7 +414,9 @@ export class OdooConnector implements ErpConnector {
     const id = draft?.id ?? (await this.makeOrder(odoo, doc, idempotencyKey));
     if (draft?.order_line.length === 0) draft = undefined;
     try {
-      await odoo.call('sale.order', 'write', [[id], await this.orderValues(odoo, doc)], {}, true);
+      const own = await this.ownCurrency(odoo, id);
+      // The order takes over the customer's price list, and with it another currency. The prices were agreed in ours.
+      await odoo.call('sale.order', 'write', [[id], { ...(own.isUsed ? {} : { pricelist_id: false }), ...(await this.orderValues(odoo, doc)) }], {}, true);
     } catch (err) {
       throw draft ? unfinished(err, `An earlier attempt is still in Odoo as draft ${draft.name}. It was not changed`) : err;
     }
@@ -419,10 +430,17 @@ export class OdooConnector implements ErpConnector {
     }
   }
 
+  private async ownCurrency(odoo: OdooClient, orderId: number): Promise<{ isUsed: boolean; order: string; own: string }> {
+    const [order] = await odoo.search<{ currency_id: Ref; company_id: Ref }>('sale.order', [['id', '=', orderId]], ['currency_id', 'company_id']);
+    const [company] = order?.company_id ? await odoo.search<{ currency_id: Ref }>('res.company', [['id', '=', order.company_id[0]]], ['currency_id'], { limit: 1 }) : [];
+    const [used, own] = [order?.currency_id || null, company?.currency_id || null];
+    return { isUsed: !used || !own || used[0] === own[0], order: used?.[1] ?? '', own: own?.[1] ?? '' };
+  }
+
   /** Reads the saved order back. The order is there either way, so a failure to read it is said, not thrown. */
   private async differences(odoo: OdooClient, id: number, doc: DraftErpDocument): Promise<string[]> {
     try {
-      const [[order], rows] = await Promise.all([
+      const [[order], rows, currency] = await Promise.all([
         odoo.search<{ partner_id: [number, string] | false }>('sale.order', [['id', '=', id]], ['partner_id']),
         odoo.search<{ product_uom_qty: number; price_unit: number; display_type: string | false }>(
           'sale.order.line',
@@ -430,12 +448,14 @@ export class OdooConnector implements ErpConnector {
           ['product_uom_qty', 'price_unit', 'display_type'],
           { order: 'sequence, id' },
         ),
+        this.ownCurrency(odoo, id),
       ]);
-      return compareSaved(
+      const differences = compareSaved(
         [...doc.lines.map((l) => ({ qty: l.qty, money: l.unitPrice })), ...(doc.freight ? [{ qty: '1', money: doc.freight.amount }] : [])],
         rows.filter((r) => !r.display_type).map((r) => ({ qty: r.product_uom_qty, money: r.price_unit })),
         { sameCustomer: Boolean(order?.partner_id) && (order!.partner_id as [number, string])[0] === odoo.recordId(doc.erpCustomerId), moneyIs: 'has a price of', within: 0.0000005 },
       );
+      return currency.isUsed ? differences : [...differences, `It is in ${currency.order}, not ${currency.own}`];
     } catch {
       return ['Odoo saved it but could not be asked for it afterwards, so it was not compared'];
     }

@@ -19,6 +19,7 @@ interface QbLine {
   receivedQuantity?: number | null;
   unbilledQuantity?: number | null;
   quantityInvoiced?: number | null;
+  isManuallyClosed?: boolean | null;
 }
 
 interface QbDocument {
@@ -104,6 +105,14 @@ export async function readQbDocuments(client: ConductorClient, ctx: ConnCtx, que
   } else {
     rows = await list({ transactionDateFrom: query.from, transactionDateTo: query.to });
   }
+  // What is sold and paid at the counter is a sales receipt. Nothing on it is open, so none is ever looked up again.
+  if (query.kind === 'INVOICE' && !('ids' in query)) {
+    const receipts = await client.listAll<QbDocument>(ctx, 'sales-receipts', {
+      includeLineItems: 'true',
+      ...('changedSince' in query ? { updatedAfter: query.changedSince } : { transactionDateFrom: query.from, transactionDateTo: query.to }),
+    });
+    rows = [...rows, ...receipts.map((r) => ({ ...r, isPaid: true }))];
+  }
   // A pending invoice or bill is a note that counts nowhere in QuickBooks yet.
   const valid = rows.filter((r) => !r.isPending);
   return { documents: valid.map((r) => toDocument(query.kind, r)), removed: [...gone, ...rows.filter((r) => r.isPending).map((r) => r.id)] };
@@ -122,6 +131,8 @@ function toDocument(kind: ErpDocumentKind, d: QbDocument): ErpDocument {
     erpDocumentId: d.id,
     partyId: party?.id ?? null,
     partyName: party?.fullName ?? null,
+    // A name cannot have a colon in QuickBooks: it is what stands between a customer and its job.
+    ...(d.customer?.fullName?.includes(':') ? { jobOf: d.customer.fullName.split(':')[0]! } : {}),
     number: d.refNumber || null,
     theirNumber: (d.vendor ? d.refNumber : d.purchaseOrderNumber) || null,
     date: d.transactionDate.slice(0, 10),
@@ -152,16 +163,18 @@ function openAmount(kind: ErpDocumentKind, d: QbDocument, total: string): string
 function toLine(kind: ErpDocumentKind, l: QbLine): ErpDocumentLine {
   const amount = clean(l.amount);
   const price = clean(l.rate ?? l.cost);
-  const ordered = l.quantity ?? null;
+  const written = l.quantity ?? null;
+  // Nothing more is coming on a line someone closed.
+  const ordered = kind === 'PURCHASE_ORDER' && l.isManuallyClosed ? (l.receivedQuantity ?? 0) : written;
   return {
     erpItemId: l.item?.id ?? null,
     description: l.description || l.item?.fullName || null,
     qty: text(ordered),
     uom: l.unitOfMeasure || null,
-    unitPrice: price ?? (ordered && amount ? trimZeros((Number(amount) / ordered).toFixed(6)) : null),
+    unitPrice: price ?? (written && amount ? trimZeros((Number(amount) / written).toFixed(6)) : null),
     amount,
     ...(kind === 'PURCHASE_ORDER'
-      ? { qtyReceived: text(l.receivedQuantity), qtyBilled: ordered === null || typeof l.unbilledQuantity !== 'number' ? null : text(ordered - l.unbilledQuantity) }
+      ? { qtyReceived: text(l.receivedQuantity), qtyBilled: written === null || typeof l.unbilledQuantity !== 'number' ? null : text(written - l.unbilledQuantity) }
       : {}),
     ...(kind === 'SALES_ORDER' ? { qtyBilled: text(l.quantityInvoiced) } : {}),
   };

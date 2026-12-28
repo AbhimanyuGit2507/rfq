@@ -947,6 +947,7 @@ export class QuotationsService {
     lineId: string;
     rowVersion: number;
     catalogItemId: string;
+    substitute?: boolean;
   }) {
     const live = await this.livePrices(params.tenantId, params.quotationId, { addItemIds: [params.catalogItemId] });
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
@@ -972,10 +973,10 @@ export class QuotationsService {
         where: { id: target.id },
         data: {
           catalog_item_id: item.id,
-          match_stage: 'MANUAL',
+          match_stage: params.substitute ? 'SUBSTITUTE' : 'MANUAL',
           match_confidence: '1.000',
           match_decision: 'matched',
-          match_reason: 'Chosen by a rep',
+          match_reason: params.substitute ? 'Substitute chosen by a rep' : 'Chosen by a rep',
           match_evidence: evidence as object,
           price_source: 'CATALOG_BASE',
         },

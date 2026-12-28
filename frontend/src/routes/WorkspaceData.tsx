@@ -19,7 +19,10 @@ const messageOf = (err: unknown, fallback: string) => (err instanceof ApiError ?
 export function WorkspaceData() {
   const { session, can, refetch } = useAuth();
   const { notify } = useToast();
-  const [exportId, setExportId] = useState<string | null>(null);
+  const [started, setStarted] = useState<string | null>(null);
+  const { data: before } = useQuery({ queryKey: ['export', 'latest'], queryFn: () => apiFetch<{ latest: ExportState | null }>('/v1/exports'), enabled: can('admin:export') });
+  // An export whose time is over is of no use, so it is not shown.
+  const exportId = started ?? (before?.latest && (before.latest.status !== 'completed' || before.latest.downloadUrl) ? before.latest.exportId : null);
   const [asking, setAsking] = useState(false);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -27,7 +30,7 @@ export function WorkspaceData() {
 
   const start = useMutation({
     mutationFn: () => apiFetch<ExportState>('/v1/exports', { method: 'POST' }),
-    onSuccess: (res) => setExportId(res.exportId),
+    onSuccess: (res) => setStarted(res.exportId),
     onError: (err) => notify('error', messageOf(err, 'The export was not started. Try again.')),
   });
   const { data: exported } = useQuery({

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, ApiError } from '../api/client';
 import { SectionCard, useToast } from '../components/ui';
 
-type Branding = Partial<Record<'companyName' | 'address' | 'phone' | 'email' | 'footerNote' | 'termsText' | 'logoDataUrl', string | null>>;
+type Branding = Partial<Record<'companyName' | 'address' | 'phone' | 'email' | 'footerNote' | 'termsText' | 'logoDataUrl' | 'primaryColor' | 'accentColor', string | null>>;
 
 /** Shrinks a chosen picture to the size a letterhead needs, so it fits in a request and in a PDF. */
 async function toLogo(file: File): Promise<string> {
@@ -26,6 +26,12 @@ const FIELDS = [
   ['email', 'Contact email'],
 ] as const;
 
+/** As the PDF has them until they are chosen. */
+const COLORS = [
+  ['primaryColor', 'Main color of your quotes', '#161f57'],
+  ['accentColor', 'Second color', '#2d3fb0'],
+] as const;
+
 export function CompanyDetails() {
   const qc = useQueryClient();
   const { notify } = useToast();
@@ -36,7 +42,8 @@ export function CompanyDetails() {
   });
   useEffect(() => {
     if (data) setForm(data.branding ?? {});
-  }, [data]);
+    // Another setting saved on this page reads the settings again. What is typed here has to survive that.
+  }, [data?.branding]);
 
   const set = (key: keyof Branding, value: string | null) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -100,6 +107,12 @@ export function CompanyDetails() {
             )}
           </div>
         </div>
+        {COLORS.map(([key, label, usual]) => (
+          <label key={key} className="flex items-center gap-3">
+            <input type="color" className="h-9 w-12 cursor-pointer rounded border border-slate-300 bg-white p-0.5" value={form[key] ?? usual} onChange={(e) => set(key, e.target.value)} />
+            {label}
+          </label>
+        ))}
         <div className="md:col-span-2">
           <button type="submit" className="btn btn-primary">
             Save company details

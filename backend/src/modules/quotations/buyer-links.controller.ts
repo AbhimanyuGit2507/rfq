@@ -309,7 +309,7 @@ export class BuyerLinksController {
       // An answer is proof that the link was sent, also when nobody said so.
       if (q.status === 'approved') await this.quotes.sentInTx(tx, route.tenant_id, { id: link.quotation_id, current_version: q.current_version }, null);
       if (body.action === 'accept') {
-        await tx.quotation.update({ where: { id: link.quotation_id }, data: { outcome: 'won' } });
+        await tx.quotation.update({ where: { id: link.quotation_id }, data: { outcome: 'won', outcome_at: new Date() } });
         await this.followups.cancelAllForQuotation(tx, link.quotation_id, 'buyer_accepted_link');
         await createAcceptanceOrder(tx, route.tenant_id, link.quotation_id, link.version, { buyerName: body.buyerName ?? null, poNumber: body.poNumber || null });
       } else {

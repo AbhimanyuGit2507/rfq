@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { formatDateTime } from '../lib/format';
 import { apiFetch, ApiError } from '../api/client';
+import { Modal } from '../components/Modal';
 import { SectionCard, StatusBadge, useToast } from '../components/ui';
 import { ConnectionCheck } from './ConnectionCheck';
 
@@ -45,6 +46,7 @@ export function ErpSettingsSection() {
   const [picked, setPicked] = useState<Provider | null>(null);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const { data: health } = useQuery({
     queryKey: ['erp-health'],
     queryFn: () => apiFetch<{ provider?: string; ok: boolean; message: string }>('/v1/erp/health'),
@@ -57,7 +59,7 @@ export function ErpSettingsSection() {
     queryKey: ['erp-sync-runs'],
     queryFn: () =>
       apiFetch<{
-        items: Array<{ id: string; entity: string; status: string; started_at: string; counts?: { upserted?: number } }>;
+        items: Array<{ id: string; entity: string; status: string; started_at: string; reason: string | null; counts?: { upserted?: number } }>;
         lastSuccess: Array<{ entity: string; last_success_at: string | null }>;
       }>('/v1/erp/sync-runs'),
     refetchInterval: 30_000,
@@ -90,6 +92,14 @@ export function ErpSettingsSection() {
       setCredentials({});
       setPicked(null);
       return `${erp.name} is connected`;
+    }, ['erp-health', 'erp-charges', 'erp-sync-runs', 'erp-check']);
+  };
+
+  const disconnect = () => {
+    setLeaving(false);
+    void run(async () => {
+      await apiFetch('/v1/erp/connection', { method: 'DELETE' });
+      return `${ERPS[current!].name} is disconnected`;
     }, ['erp-health', 'erp-charges', 'erp-sync-runs', 'erp-check']);
   };
 
@@ -154,17 +164,38 @@ export function ErpSettingsSection() {
           ))}
         </div>
         <p className="text-sm text-slate-600">{erp.note}</p>
-        <button type="submit" disabled={busy} className="btn btn-primary">
-          {provider === current ? 'Reconnect' : `Connect ${erp.name}`}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={busy} className="btn btn-primary">
+            {provider === current ? 'Reconnect' : `Connect ${erp.name}`}
+          </button>
+          {current && provider === current && (
+            <button type="button" disabled={busy} onClick={() => setLeaving(true)} className="btn">
+              Disconnect
+            </button>
+          )}
+        </div>
         {current && provider !== current && (
           <p className="text-sm text-slate-600">This replaces {ERPS[current].name}. One ERP is used at a time.</p>
         )}
       </form>
 
+      {current && (
+        <Modal open={leaving} onClose={() => setLeaving(false)} title={`Disconnect ${ERPS[current].name}?`} subtitle="Nothing is read from it or written to it any more, and the saved key is deleted. Items, customers and prices stay as they are now. Quotes and orders are saved as CSV files until an ERP is connected again.">
+          <div className="flex justify-end gap-2">
+            <button type="button" className="btn" onClick={() => setLeaving(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={disconnect}>
+              Disconnect
+            </button>
+          </div>
+        </Modal>
+      )}
+
       {connected && (
         <div className="mt-5">
-          <h3 className="text-sm font-semibold">Updated every hour</h3>
+          <h3 className="text-sm font-semibold">Changes are read every hour</h3>
+          <p className="text-sm text-slate-600">While a quote is drafted, prices and stock are asked for live. What was deleted in {current ? ERPS[current].name : 'the ERP'} is found once a week.</p>
           <ul className="mt-1 divide-y divide-slate-200 text-sm">
             {(Object.keys(NAMES) as Entity[]).filter((e) => e !== 'price_rules' || current !== 'ODOO').map((entity) => {
               const at = runs?.lastSuccess.find((l) => l.entity === entity)?.last_success_at;
@@ -219,8 +250,9 @@ export function ErpSettingsSection() {
         <ul className="mt-5 divide-y divide-slate-200 border-t border-slate-200 text-sm">
           {runs!.items.slice(0, 5).map((r) => (
             <li key={r.id} className="flex items-center justify-between py-2">
-              <span>
-                {r.counts?.upserted ?? 0} {nameOf(r.entity)}, {formatDateTime(r.started_at)}
+              <span className="min-w-0 pr-3">
+                {r.status === 'failed' ? <span className="inline-block first-letter:uppercase">{nameOf(r.entity)}</span> : `${r.counts?.upserted ?? 0} ${nameOf(r.entity)}`}, {formatDateTime(r.started_at)}
+                {r.reason && <span className="block text-slate-600">{r.reason}</span>}
               </span>
               <StatusBadge value={r.status} />
             </li>
