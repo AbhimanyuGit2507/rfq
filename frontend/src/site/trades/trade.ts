@@ -10,21 +10,25 @@ export interface ShelfItem {
 
 export type RulePack = ReturnType<typeof compilePack>;
 
+/** One supplier's items and an email to try on them. */
+export interface Example {
+  name: string;
+  pack: RulePack;
+  shelf: ShelfItem[];
+  sample: string;
+  /** For any product: words the AI found to mean the same. There is no AI on the page, so these are written down. */
+  pairs?: Array<{ buyer: string; item: string }>;
+}
+
 /**
  * What the public pages say about one trade. Every line in here that says what the rules do with it is held against
  * the rules in `reader.test.ts`.
  */
-export interface Trade {
+export interface Trade extends Example {
   /** Its address. */
   path: string;
-  /** In a sentence: "Counterdesk for ...". */
-  name: string;
   title: string;
   lead: string;
-  pack: RulePack;
-  /** A made-up supplier's items, for the email a visitor can change. */
-  shelf: ShelfItem[];
-  sample: string;
   /** One line of a request in pieces, with what each is taken for in words and in the rules. */
   anatomy: Array<{ wrote: string; is?: string; facts?: Record<string, unknown> }>;
   /** What stays open, and why. */

@@ -1,6 +1,6 @@
-import { decideFromSearch, evidenceFor, unreadWords, withoutQuantity, type DecisionCandidate } from '@cd/vertical-packs/rules';
+import { checkPick, decideFromSearch, evidenceFor, readGeneral, unreadWords, withoutQuantity, type DecisionCandidate } from '@cd/vertical-packs/rules';
 import { openQuestion } from '../lib/open-question';
-import type { RulePack, ShelfItem, Trade } from './trades/trade';
+import type { Example, RulePack, ShelfItem } from './trades/trade';
 
 export type Answer =
   | { state: 'settled'; item: ShelfItem; why: string }
@@ -15,7 +15,7 @@ export interface ReadLine {
 }
 
 /** What an email is read with: one trade's rules, and one supplier's items. */
-export type Shelf = Pick<Trade, 'pack' | 'shelf'>;
+export type Shelf = Pick<Example, 'pack' | 'shelf' | 'pairs'>;
 
 function quantities(pack: RulePack): [leading: RegExp, later: RegExp] {
   const units = [...Object.keys(pack.spec.uom_synonyms), 'pcs', 'pc', 'pieces', 'ea', 'each'].join('|');
@@ -27,12 +27,37 @@ function quantities(pack: RulePack): [leading: RegExp, later: RegExp] {
   ];
 }
 
-function read(text: string, { pack, shelf }: Shelf): ReadLine {
+/** Goods without rules: every word and size has to be on the item, or be paired with a word on it. */
+function readAny(text: string, wanted: string, { shelf, pairs = [] }: Shelf): Answer {
+  const items = shelf.map((s) => ({ ...s, id: s.sku }));
+  const checked = items.map((item) => ({ item, ...checkPick(wanted, items, { pick: item.id, proof: pairs, ask: [], alsoFits: [] }) }));
+  const [only] = checked.filter((c) => c.problem === null);
+  if (only) {
+    const read = (as: string, said: typeof only.explained) => said.map((p) => `“${p.buyer}” ${as} “${p.item}”`).join(', ');
+    if (only.unsure.length > 0) return { state: 'open', title: 'Is it this item?', detail: `Only if ${read('means', only.unsure)}`, choices: [only.item] };
+    return { state: 'settled', item: only.item, why: read('read as', only.explained) };
+  }
+  const fits = checked.filter((c) => c.unexplained.length === 0);
+  if (fits.length > 1) return { state: 'open', title: `${fits.length} items fit equally well`, detail: null, choices: fits.slice(0, 3).map((c) => c.item) };
+
+  const shared = new Map(readGeneral(wanted, items).compared.map((c) => [c.item.id, c.shared.filter((w) => /[a-z]{2}/.test(w)).length]));
+  const near = checked.filter((c) => shared.get(c.item.id)! + c.explained.length > 0).sort((a, b) => a.unexplained.length - b.unexplained.length || shared.get(b.item.id)! - shared.get(a.item.id)!);
+  if (near.length === 0) return { state: 'words' };
+  const alike = near.filter((c) => shared.get(c.item.id)! >= shared.get(near[0]!.item.id)!);
+  return { state: 'open', title: 'Not in the item list', detail: near[0]!.problem!.replace('the item', 'The nearest item'), choices: alike.slice(0, 2).map((c) => c.item) };
+}
+
+function read(text: string, from: Shelf): ReadLine {
+  const { pack, shelf } = from;
   const [leading, later] = quantities(pack);
   const found = leading.exec(text) ?? later.exec(text);
   const qty = found ? Number(found[1]!.replaceAll(',', '')) : null;
   const line = { raw_text: text, qty };
   const wanted = withoutQuantity(line, pack);
+  if (pack.spec.any_product) {
+    const answer = readAny(text, wanted, from);
+    return { text, qty, answer: answer.state === 'words' && qty !== null ? { state: 'open', title: 'Not in the item list', detail: null, choices: [] } : answer };
+  }
   const requested = pack.extract(wanted);
   const facts = Object.keys(requested).filter((k) => !k.startsWith('_'));
   if (facts.length === 0 && !(qty && found![0].trim() !== found![1])) return { text, qty, answer: { state: 'words' } };
@@ -57,9 +82,9 @@ function read(text: string, { pack, shelf }: Shelf): ReadLine {
 }
 
 /** Each line of the email with what the product's own rules make of it. */
-export const readEmail = (email: string, trade: Shelf): ReadLine[] =>
+export const readEmail = (email: string, from: Shelf): ReadLine[] =>
   email
     .split('\n')
     .slice(0, 12)
-    .map((l) => read(l.slice(0, 200), trade));
+    .map((l) => read(l.slice(0, 200), from));
 

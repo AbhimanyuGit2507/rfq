@@ -107,6 +107,11 @@ export const RerankOutputSchema = z.object({
           }),
         )
         .default([]),
+      /** The item the model says the buyer means. Only used once its proof was checked. */
+      pick: z.string().nullable().default(null),
+      proof: z.array(z.object({ buyer: z.string(), item: z.string() })).default([]),
+      alsoFits: z.array(z.string()).default([]),
+      ask: z.array(z.string()).default([]),
     }),
   ),
 });

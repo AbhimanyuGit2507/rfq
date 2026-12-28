@@ -10,6 +10,10 @@ export * from './rules.js';
 export * from './schema.js';
 export { parseFastenerSize } from './fastener-size.js';
 
+/** `general` reads any product. The others add what one trade knows, such as threads and pressure classes. */
+export const PACK_IDS = ['general', 'fasteners', 'pvf', 'electrical'] as const;
+export const DEFAULT_PACK = 'general';
+
 export function loadVerticalPackFromFile(filePath: string): LoadedVerticalPack {
   return compilePack(VerticalPackSchema.parse(yaml.parse(fs.readFileSync(filePath, 'utf8'))));
 }

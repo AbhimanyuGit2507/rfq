@@ -5,8 +5,10 @@ import { logJson } from '../../common/logger.js';
 import { Evidence, MatchCandidate, MatchResult } from '@cd/contracts';
 import type { RfqLine } from '@prisma/client';
 import {
+  DEFAULT_PACK,
   decideFromSearch,
   decideKnown,
+  decidePicked,
   type Decision,
   type DecisionCandidate,
   describeEvidence,
@@ -16,6 +18,7 @@ import {
   loadDefaultPack,
   type LoadedVerticalPack,
   offerRemembered,
+  type ModelPick,
   openQuestions,
   unreadWords,
   withoutQuantity,
@@ -30,7 +33,7 @@ import { QUEUES } from '../understanding/pipeline.constants.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
-import { aliasKey, changesTheItem, factsOutside, isOfAnother, itemWithSameWording, typedNumbers, withMaker } from './match-inputs.js';
+import { aliasKey, changesTheItem, factsOutside, isOfAnother, isShortNumber, itemWithSameWording, typedNumbers, withMaker } from './match-inputs.js';
 import { indexWordings } from './similar-wording.js';
 
 type ExactItem = {
@@ -132,7 +135,7 @@ export class MatchingService {
         return null;
       }
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
-      return { rfq, packId: settings?.vertical_pack ?? 'fasteners' };
+      return { rfq, packId: settings?.vertical_pack ?? DEFAULT_PACK };
     });
 
     if (!data) return [];
@@ -197,11 +200,12 @@ export class MatchingService {
       : [];
     const items = await tx.catalogItem.findMany({
       where: { is_active: true, OR: [{ sku_norm: { in: norms } }, { mpn_norm: { in: norms } }, { upc: { in: typed } }] },
-      select: { sku_norm: true, mpn_norm: true, upc: true },
+      select: { sku: true, mpn: true, sku_norm: true, mpn_norm: true, upc: true },
     });
     const known = new Set([...items.flatMap((i) => [i.sku_norm, i.mpn_norm, i.upc]), ...own.map((o) => o.part_number_norm)]);
+    const asWritten = new Set(items.flatMap((i) => [i.sku, i.mpn]).map((n) => n?.toUpperCase()));
     return lines.map((numbers) => {
-      const found = numbers.filter((t) => known.has(normId(t)) || known.has(t));
+      const found = numbers.filter((t) => (isShortNumber(t) ? asWritten.has(t.toUpperCase()) : known.has(normId(t)) || known.has(t)));
       return new Set(found.map(normId)).size === 1 ? found[0]! : null;
     });
   }
@@ -222,6 +226,8 @@ export class MatchingService {
       /** What the buyer asked for, without how many. */
       asked: string;
       attrs: Record<string, unknown>;
+      /** How many words of the line say what it is, where no rules of a trade read it. */
+      words: number;
       decided: Decision | null;
       candidates: DecisionCandidate[];
       /** The same candidates, best suggestion first. */
@@ -234,6 +240,10 @@ export class MatchingService {
       rows: CatalogSearchRow[];
       tierUsed: number | null;
       sameWording: string | null;
+      /** The line as it is compared with an item: without how many and without its place in the list. */
+      line: string;
+      /** The item the model says is meant, with its proof. */
+      said: (Omit<ModelPick, 'pick'> & { pick: string | null }) | null;
       unknownPartNumber: string | null;
     };
     const pending: Pending[] = rfq.lines.map((line) => ({
@@ -241,6 +251,7 @@ export class MatchingService {
       rawText: line.raw_text,
       asked: line.description_raw || withoutQuantity(line, pack),
       attrs: (line.attributes ?? {}) as Record<string, unknown>,
+      words: 0,
       decided: null,
       candidates: [],
       ordered: null,
@@ -251,6 +262,8 @@ export class MatchingService {
       rows: [],
       tierUsed: null,
       sameWording: null,
+      line: withoutQuantity(line, pack),
+      said: null,
       unknownPartNumber: null,
     }));
 
@@ -265,6 +278,7 @@ export class MatchingService {
         const entry = pending[from + k]!;
         const attrs = entry.attrs;
         const unread = unreadWords(line, pack);
+        entry.words = attrs.product === undefined ? new Set(unread).size : 0;
         const pnRaw = line.part_number_raw?.trim() ?? '';
 
         // Stage 1: the buyer named an item (their own part number, our SKU, the maker's number, a UPC)
@@ -409,8 +423,8 @@ export class MatchingService {
     );
 
     // Stage 4: the model orders the best of what search found and may raise doubts (§14.4). The best come
-    // first, so an item that could be chosen is always among them.
-    // It cannot select an item: a match is always decided by decideFromSearch.
+    // first, so an item that could be chosen is always among them. It also names the item it thinks is meant,
+    // which counts only if code finds every word of the buyer proven (decidePicked, ADR-047).
     const toReview = pending.filter((p) => !p.decided && p.candidates.length > 0);
     const review = async (batch: Pending[]) => {
       try {
@@ -442,6 +456,9 @@ export class MatchingService {
           const rest = p.candidates.filter((c) => !ranked.includes(c));
           p.reviewed = [...new Set(ranked), ...rest];
           p.doubted = doubted;
+          const idOf = (id: string) => byShort.get(id)?.catalogItemId;
+          const pick = r.pick ? (idOf(r.pick) ?? null) : null;
+          p.said = { pick: pick && !doubted.has(pick) ? pick : null, proof: r.proof, ask: r.ask, alsoFits: r.alsoFits.map(idOf).filter((id): id is string => Boolean(id)) };
         }
       } catch (err) {
         // The decision below needs no model. The order of suggestions and any doubt the model had are lost.
@@ -452,7 +469,11 @@ export class MatchingService {
     await Promise.all([this.putInOrder(toReview, rfq.id), ...batches.map((batch) => this.reviews.run(() => review(batch)))]);
 
     const finalResults: MatchResult[] = pending.map((p) => {
-      const found = p.decided ?? decideFromSearch(p.ordered ?? p.reviewed ?? p.candidates, p.doubted, p.sameWording);
+      const best = p.ordered ?? p.reviewed ?? p.candidates;
+      const bySearch = p.decided ?? decideFromSearch(best, p.doubted, p.sameWording, p.words);
+      // What the rules of a trade read in the line, they also decide. Everything else the model may name, with proof.
+      const byModel = !p.decided && p.said && p.attrs.product === undefined && !p.unknownPartNumber;
+      const found = byModel ? decidePicked(bySearch, p.line, best, p.rows, p.said!) : bySearch;
       const byWords = p.remembered ? offerRemembered(found, p.remembered) : found;
       const d = p.once && byWords.chosen?.catalogItemId !== p.once.alternatives[0]!.catalogItemId ? p.once : byWords;
       return {
@@ -545,7 +566,7 @@ export class MatchingService {
     const customer = await tx.customer.findUnique({ where: { id: params.customerId }, select: { memory_on: true } });
     if (!customer?.memory_on) return;
     const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
-    const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+    const pack = loadDefaultPack(settings?.vertical_pack ?? DEFAULT_PACK);
     const rfqLines = new Map(
       (await tx.rfqLine.findMany({ where: { rfq_id: params.rfqId } })).map((l) => [l.id, l]),
     );
@@ -636,7 +657,7 @@ export class MatchingService {
     let created = 0;
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: params.tenantId } });
-      const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+      const pack = loadDefaultPack(settings?.vertical_pack ?? DEFAULT_PACK);
       const off = new Set((await tx.customer.findMany({ where: { memory_on: false }, select: { id: true } })).map((c) => c.id));
       for (const e of params.entries) {
         if (e.customerId && off.has(e.customerId)) continue;

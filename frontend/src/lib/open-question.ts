@@ -4,7 +4,7 @@ interface OpenLine {
   catalog_item_id?: string | null;
   match_decision?: string | null;
   match_reason?: string | null;
-  alternatives?: ReadonlyArray<{ evidence?: ReadonlyArray<{ attribute: string; item: string | null }> | null }> | null;
+  alternatives?: ReadonlyArray<{ evidence?: ReadonlyArray<{ attribute: string; state?: string; item: string | null }> | null }> | null;
 }
 
 /** The one thing the rep has to settle, as a question when the suggestions differ in a single way. */
@@ -19,15 +19,16 @@ export function openQuestion(line: OpenLine): { title: string; detail: string | 
     const differing = [...keys]
       .map((key) => ({
         key,
-        values: [...new Set(alts.map((a) => sayValue(a.evidence?.find((e) => e.attribute === key)?.item ?? null)))],
+        values: [...new Set(alts.map((a) => (a.evidence ?? []).filter((e) => e.attribute === key && e.item).map((e) => sayValue(e.item)).join(', ')))],
       }))
       .filter((d) => d.values.length > 1);
     const only = differing[0];
-    if (differing.length === 1 && only && only.values.length <= 3 && only.values.every(Boolean)) {
+    if (differing.length === 1 && only && only.key !== 'wording' && only.values.length <= 3 && only.values.every(Boolean)) {
       const [last, ...rest] = [...only.values].reverse();
       return { title: `Which ${sayValue(only.key)}: ${rest.reverse().join(', ')} or ${last}?`, detail: null };
     }
-    if (differing.length === 0) return { title: `${alts.length} items fit equally well`, detail: null };
+    const lacking = alts.some((a) => a.evidence?.some((e) => e.state === 'buyer_adds'));
+    if (differing.length === 0 && !lacking) return { title: `${alts.length} items fit equally well`, detail: null };
   }
   return { title: 'Which item is this?', detail: line.match_reason ?? null };
 }

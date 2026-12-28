@@ -1,3 +1,4 @@
+import { PACK_IDS } from '@cd/vertical-packs';
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Ip, Param, ParseUUIDPipe, Patch, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { PLAN_IDS } from '@cd/contracts';
 import type { Request, Response } from 'express';
@@ -32,7 +33,7 @@ const NewWorkspaceSchema = z.object({
   adminEmail: email,
   buyerAddress: email,
   plan: z.enum(PLAN_IDS),
-  pack: z.enum(['fasteners', 'pvf', 'electrical']).optional(),
+  pack: z.enum(PACK_IDS).optional(),
   timezone: z.string().max(60).optional(),
   pilotRequestId: z.uuid().optional(),
 });

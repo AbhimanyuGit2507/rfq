@@ -20,8 +20,11 @@ export function typedNumbers(line: Line, pack: LoadedVerticalPack): string[] {
   const text = withoutQuantity(line, pack);
   const words = text.split(ANOTHER)[0]!.split(/[\s,;:|()[\]"“”]+/).map((w) => w.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ''));
   const mixed = words.filter((w) => /[a-z]/i.test(w) && /\d/.test(w) && pack.unread(w).length > 0);
-  return [...new Set([text, ...mixed])].filter((w) => /\d/.test(w) && normId(w).length >= 5).slice(0, 20);
+  return [...new Set([text, ...mixed])].filter((w) => /\d/.test(w) && (normId(w).length >= 5 || isShortNumber(w))).slice(0, 20);
 }
+
+/** "LG-N2": too short to be told from a size or a grade by itself, so it counts only if an item has it letter by letter. */
+export const isShortNumber = (w: string) => normId(w).length < 5 && /^[a-z]{2,3}-(?=[a-z]*\d)[a-z\d]{1,3}$/i.test(w);
 
 /** The same thing written two ways: `12IN.`, `12"` and `12 inch`; `NO.42` and `#42`; `X1000` and `x 1000`. */
 const SPELLINGS: ReadonlyArray<[RegExp, string]> = [

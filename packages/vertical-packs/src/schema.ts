@@ -87,6 +87,8 @@ export const VerticalPackSchema = z.object({
   abbreviations: z.record(z.string(), z.string()).default({}),
   /** What a word already says: a nipple is threaded on both ends. The words listed tell nothing more beside it. */
   implied_words: z.record(z.string(), z.array(z.string())).default({}),
+  /** Words are compared as `generalWords` writes them: plurals, units and sizes in one spelling. */
+  any_product: z.boolean().default(false),
   equivalences: z.array(z.tuple([z.string(), z.string()])).default([]),
   uom_synonyms: z.record(z.string(), z.string()).default({}),
 });

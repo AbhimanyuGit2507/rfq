@@ -8,7 +8,7 @@ import {
   ParsedDocument,
 } from '@cd/contracts';
 import type { QuoteLine } from '@prisma/client';
-import { loadDefaultPack, withoutQuantity } from '@cd/vertical-packs';
+import { DEFAULT_PACK, loadDefaultPack, withoutQuantity } from '@cd/vertical-packs';
 import {
   ClassifyOutput,
   ExtractHeaderOutput,
@@ -482,7 +482,7 @@ export class UnderstandingService {
         request,
         answered,
         parsedDocs: (parseRun?.output ?? []) as unknown as ParsedDocument[],
-        packId: settings?.vertical_pack ?? 'fasteners',
+        packId: settings?.vertical_pack ?? DEFAULT_PACK,
       };
     });
     if (!state) return;

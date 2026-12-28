@@ -1,5 +1,6 @@
 import type { Evidence, MatchCandidate, MatchDecision } from '@cd/contracts';
 import { sayValue } from './compare.js';
+import { checkPick, sayWords, type GeneralItem, type ModelPick } from './general.js';
 
 /** Two agreeing high-reliability facts (e.g. product and diameter) are the least that can identify an item. */
 const MIN_HIGH_MATCHES = 2;
@@ -52,9 +53,9 @@ export function describeEvidence(e: Evidence): string {
     case 'not_stated':
       return `buyer did not give the ${a}, item is ${sayValue(e.item)}`;
     case 'buyer_adds':
-      return `buyer wrote “${e.requested}”, the item does not mention it`;
+      return `buyer wrote “${sayWords(e.requested)}”, the item does not mention it`;
     case 'item_adds':
-      return `item says “${e.item}”, the buyer did not`;
+      return `item says “${sayWords(e.item)}”, the buyer did not`;
   }
 }
 
@@ -73,6 +74,16 @@ export function openQuestions(evidence: readonly Evidence[]): Evidence[] {
   return evidence.filter(
     (e) => e.state !== 'match' && e.state !== 'conflict' && !(e.state === 'not_stated' && e.reliability === 'low'),
   );
+}
+
+/**
+ * One shared word, "mil" on a glove and on a trash bag, is enough to be found but no reason to be suggested:
+ * an item has to have more than half as many of the buyer's words as the nearest one.
+ */
+function nearOnes(items: DecisionCandidate[], words: number): DecisionCandidate[] {
+  const has = (c: DecisionCandidate) => words - c.evidence.filter((e) => e.state === 'buyer_adds').flatMap((e) => e.requested?.split(', ') ?? []).length;
+  const most = Math.max(...items.map(has));
+  return most > 0 ? items.filter((c) => has(c) * 2 > most) : items;
 }
 
 /** `nppl` for nipple, `hvy` for heavy: the same first letter, and the others in the same order. */
@@ -115,11 +126,15 @@ export function decideKnown(candidate: DecisionCandidate, confidence: number, ho
   };
 }
 
-/** Items found by search. `all` is best first; order only affects what is offered, never what is chosen. */
+/**
+ * Items found by search. `all` is best first; order only affects what is offered, never what is chosen.
+ * `words` is how many words of the line there are to go by, where it is read word by word.
+ */
 export function decideFromSearch(
   all: DecisionCandidate[],
   rejectedByReview: ReadonlySet<string> = new Set(),
   sameWording: string | null = null,
+  words = 0,
 ): Decision {
   const ordered = all.filter((c) => !c.retired);
   const fits = ordered.filter((c) => !hasConflict(c.evidence));
@@ -181,7 +196,7 @@ export function decideFromSearch(
   }
 
   const fitting = proven.length > 0 ? [...proven, ...mayFit] : [];
-  const offered = [...fitting, ...viable.filter((c) => !fitting.includes(c))].slice(0, 5);
+  const offered = nearOnes([...fitting, ...viable.filter((c) => !fitting.includes(c))], words).slice(0, 5);
   let reason: string;
   if (only) reason = 'The review step raised a doubt about the best fit';
   else if (best && leftOut) reason = describeEvidence(leftOut);
@@ -191,6 +206,30 @@ export function decideFromSearch(
     reason = open.length > 0 ? list(open.slice(0, 2).map(describeEvidence)) : 'The line does not say enough to identify one item';
   }
   return { decision: 'needs_choice', chosen: null, alternatives: offered, confidence: 0.5, reason: reason[0]!.toUpperCase() + reason.slice(1) };
+}
+
+/**
+ * The model said which item is meant. It is taken only if the buyer's words prove it (`checkPick`), and is
+ * otherwise the first suggestion, with what is open. What was read as different is never overruled.
+ */
+export function decidePicked(found: Decision, line: string, all: readonly DecisionCandidate[], items: readonly GeneralItem[], said: Omit<ModelPick, 'pick'> & { pick: string | null }): Decision {
+  const picked = all.find((c) => c.catalogItemId === said.pick);
+  if (found.decision === 'matched' || !picked || picked.retired || hasConflict(picked.evidence)) return found;
+  const usable = new Set(all.filter((c) => !c.retired).map((c) => c.catalogItemId));
+  const { problem, explained, unsure } = checkPick(line, items.filter((i) => usable.has(i.id)), { ...said, pick: picked.catalogItemId });
+  const others = found.alternatives.filter((a) => a.catalogItemId !== picked.catalogItemId);
+  if (problem || unsure.length > 0) {
+    const open = problem ? `but ${problem}` : `if ${list(unsure.slice(0, 3).map((p) => `“${p.buyer}” means “${p.item}”`))}`;
+    return { decision: 'needs_choice', chosen: null, alternatives: [picked, ...others].slice(0, 5), confidence: 0.5, reason: `Probably ${picked.sku ?? 'the first item'}, ${open}` };
+  }
+  const meant = explained.map((p): Evidence => ({ attribute: 'wording', state: 'match', requested: p.buyer, item: p.item, reliability: 'medium' }));
+  return {
+    decision: 'matched',
+    chosen: { ...picked, evidence: [...picked.evidence.filter((e) => e.state !== 'buyer_adds'), ...meant] },
+    alternatives: others.slice(0, 3),
+    confidence: 0.9,
+    reason: `Everything the buyer wrote is on this item${explained.length ? `, with ${list(explained.slice(0, 3).map((p) => `“${p.buyer}” read as “${p.item}”`))}` : ''}`,
+  };
 }
 
 /**

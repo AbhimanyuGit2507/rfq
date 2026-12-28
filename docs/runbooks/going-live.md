@@ -194,7 +194,7 @@ sh scripts/server.sh exec api \
   --admin-email lee@boltbarn.example --buyer-address quotes@boltbarn.example --timezone America/Chicago --plan pilot
 ```
 
-Say what they sell there, or with `--pack` (`fasteners`, `pvf` or `electrical`); their items and requests are read with the rules for it.
+A workspace reads any products. If the list is mostly fasteners, pipe or electrical supplies, add the extra rules for it there, or with `--pack` (`fasteners`, `pvf` or `electrical`).
 It can be changed later in Settings, and then the items are read again.
 
 It prints the intake address. The admin gets an invitation by email, or the command prints the link when no mail

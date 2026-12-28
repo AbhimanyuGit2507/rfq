@@ -5,7 +5,7 @@ import { PRODUCTS } from '../lib/words';
 import { problemText } from './ListImport';
 import { useToast } from './ui';
 
-const nameOf = (id: string) => (PRODUCTS.find(([p]) => p === id)?.[1] ?? id).replace(', inch and metric', '').toLowerCase();
+const nameOf = (id: string) => (PRODUCTS.find(([p]) => p === id)?.[1] ?? id).replace(', inch and metric', '').toLowerCase().replace('mostly ', '');
 
 /** What the company sells: its items and its buyers' requests are read with the rules for it. */
 export function useTrade() {
@@ -19,7 +19,7 @@ export function useTrade() {
       await apiFetch('/v1/settings', { method: 'PATCH', body: JSON.stringify({ verticalPack: trade }) });
       qc.setQueryData(['catalog', 'trade'], { trade, looksLike: null });
       void qc.invalidateQueries({ queryKey: ['settings'] });
-      notify('success', `Requests are now read as ${nameOf(trade)}`);
+      notify('success', 'Saved. Your items are being read again.');
     } catch (err) {
       notify('error', problemText(err, 'The change was not saved. Try again.'));
     } finally {
@@ -53,10 +53,12 @@ export function WrongTrade() {
   return (
     <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-amber-200 px-4 py-3">
       <p className="min-w-0 flex-1 basis-72">
-        Your items look like {nameOf(looksLike)}, but they are read as {nameOf(trade)}. Fewer lines are filled in this way.
+        {trade === 'general'
+          ? `Your items look like ${nameOf(looksLike)}. With the extra rules for them, more lines can be filled in.`
+          : `Your items look like ${nameOf(looksLike)}, but they are read as ${nameOf(trade)}. Fewer lines are filled in this way.`}
       </p>
       <button type="button" className="btn" disabled={saving} onClick={() => void change(looksLike)}>
-        Read them as {nameOf(looksLike)}
+        Use the rules for {nameOf(looksLike)}
       </button>
     </div>
   );

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { dec } from '@cd/pricing';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { DEFAULT_PACK, loadDefaultPack } from '@cd/vertical-packs';
 import { normId } from '../catalog/normalise.js';
 import type { PastQuoteRecord } from '../lists/list-reading.js';
 import { ListsService } from '../lists/lists.service.js';
@@ -76,7 +76,7 @@ export class ReplayService {
         }),
         tx.tenantSettings.findUnique({ where: { tenant_id: tenantId } }),
       ]);
-      return { sent, total, packId: settings?.vertical_pack ?? 'fasteners' };
+      return { sent, total, packId: settings?.vertical_pack ?? DEFAULT_PACK };
     });
 
     const pricesOnlyIn = await this.pricesOnlyIn(tenantId);
@@ -108,7 +108,7 @@ export class ReplayService {
     const { packId, itemOf, customerOf } = await this.tenancy.withTenant(tenantId, async (tx) => {
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: tenantId } });
       return {
-        packId: settings?.vertical_pack ?? 'fasteners',
+        packId: settings?.vertical_pack ?? DEFAULT_PACK,
         itemOf: await this.lists.itemsOf(tx, records.map((r) => r.item)),
         customerOf: await this.lists.customersOf(tx, records.map((r) => r.customer)),
       };

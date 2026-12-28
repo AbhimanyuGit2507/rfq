@@ -12,6 +12,18 @@ interface Example {
 }
 
 const EXAMPLES: Record<string, Example> = {
+  general: {
+    items: [
+      ['SAMPLE-GLV-NTR-L', 'Nitrile Gloves 5 Mil Powder Free Blue Large 100/Box', 'BX', '11.90', '7.40'],
+      ['SAMPLE-GLV-NTR-XL', 'Nitrile Gloves 5 Mil Powder Free Blue X-Large 100/Box', 'BX', '11.90', '7.40'],
+      ['SAMPLE-LNR-55-BLK', 'Trash Liner 55 Gallon 1.5 Mil Black 100/Case', 'CS', '38.50', '24.10'],
+      ['SAMPLE-LNR-33-BLK', 'Trash Liner 33 Gallon 1.2 Mil Black 150/Case', 'CS', '31.20', '19.60'],
+      ['SAMPLE-TAPE-2-110', 'Packing Tape 2 in x 110 yd Clear', 'RL', '2.95', '1.70'],
+      ['SAMPLE-FLT-20-25-1', 'Air Filter 20 x 25 x 1 MERV 8 Pleated', 'EA', '4.80', '2.90'],
+      ['SAMPLE-LED-A19-60', 'LED Bulb A19 60 Watt Equivalent Warm White', 'EA', '2.40', '1.30'],
+    ],
+    request: ['10 boxes nitrile gloves 5 mil powder free blue large 100/box', '24 rolls packing tape 2 in x 110 yd clear', '12 ea air filter 20 x 25 x 1 MERV 8 pleated', '5 cases trash liner 40 gallon 1.5 mil black 100/case'],
+  },
   fasteners: {
     items: [
       ['SAMPLE-HCS-38-150-G8', 'Hex Cap Screw 3/8-16 x 1-1/2 Grade 8 Zinc', 'EA', '0.41', '0.26'],
@@ -49,7 +61,7 @@ const EXAMPLES: Record<string, Example> = {
 const quoted = (s: string) => `"${s.replaceAll('"', '""')}"`;
 
 export function exampleFor(pack: string, reference: string) {
-  const { items, request } = EXAMPLES[pack] ?? EXAMPLES.fasteners!;
+  const { items, request } = EXAMPLES[pack] ?? EXAMPLES.general!;
   return {
     csv: [
       'erp_item_id,sku,name,base_uom,list_price,standard_cost',

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { type ExtractedHeader, type FreightConfig, inCurrency, type ItemPricingData, type MatchResult, sameUnit, type UomConversion } from '@cd/contracts';
 import { compareOrder, dec, OrderDiffItem, roundHalfUp } from '@cd/pricing';
-import { loadDefaultPack } from '@cd/vertical-packs';
+import { DEFAULT_PACK, loadDefaultPack } from '@cd/vertical-packs';
 import type { InboundOrder, OrderDifference } from '@prisma/client';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { visiblePage } from '../auth/request-visibility.js';
@@ -223,7 +223,7 @@ export class OrdersService {
     const descriptions = new Map(rfqLines.map((l) => [l.line_no, l.description_raw]));
     const attributes = new Map(rfqLines.map((l) => [l.line_no, l.attributes]));
     const settings = await tx.tenantSettings.findFirst({ select: { vertical_pack: true } });
-    const uomSynonyms = loadDefaultPack(settings?.vertical_pack ?? 'fasteners').spec.uom_synonyms;
+    const uomSynonyms = loadDefaultPack(settings?.vertical_pack ?? DEFAULT_PACK).spec.uom_synonyms;
 
     const itemIds = lines.map((l) => l.catalog_item_id).filter((id): id is string => Boolean(id));
     const rows = await tx.catalogItem.findMany({

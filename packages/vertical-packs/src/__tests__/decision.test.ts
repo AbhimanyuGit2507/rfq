@@ -1,4 +1,4 @@
-import { compareAttributes, decideFromSearch, decideKnown, type DecisionCandidate, loadDefaultPack, offerRemembered, sayValue } from '../index.js';
+import { compareAttributes, decideFromSearch, decideKnown, decidePicked, evidenceFor, type DecisionCandidate, loadDefaultPack, offerRemembered, sayValue } from '../index.js';
 import { describe, expect, it } from 'vitest';
 
 const pack = loadDefaultPack('fasteners');
@@ -138,4 +138,52 @@ it('does not offer another kind of product beside one of the right kind', () => 
   const near = [cand(buyer, 'Lock Washer 3/8 Zinc'), cand(buyer, 'Socket Head Cap Screw M8-1.25 x 40 Class 12.9')];
   expect(decideFromSearch(near).alternatives.map((a) => a.catalogItemId)).toEqual(['Socket Head Cap Screw M8-1.25 x 40 Class 12.9']);
   expect(decideFromSearch([near[0]!]).alternatives).toHaveLength(1);
+});
+
+it('leaves out items that have next to nothing of what the buyer wrote, beside one that has it all', () => {
+  const any = loadDefaultPack('general');
+  const search = (line: string, names: string[]) =>
+    decideFromSearch(names.map((name) => ({ catalogItemId: name, score: 1, stage: 'RETRIEVAL' as const, conflicts: [], evidence: evidenceFor({}, { name }, any, any.unread(line)) })), undefined, null, any.unread(line).length);
+  const [large, extra, liner] = ['Nitrile Gloves 5 Mil Powder Free Blue Large 100/Box', 'Nitrile Gloves 5 Mil Powder Free Blue X-Large 100/Box', 'Trash Liner 55 Gallon 1.5 Mil Black 100/Case'] as const;
+  expect(search('nitrile gloves 5 mil powder free blue', [liner, large, extra]).alternatives.map((a) => a.catalogItemId)).toEqual([large, extra]);
+  expect(search('nitrile gloves 5 mil powder free blue', [liner]).alternatives).toHaveLength(1);
+  const cleaner = search('glass cleaner 1 gallon', ['Glass Cleaner 32 oz Spray Bottle', liner]);
+  expect(cleaner.alternatives).toHaveLength(1);
+  expect(cleaner.reason).toBe('Buyer wrote “1 gallon”, the item does not mention it and item says “32, spray, bottle”, the buyer did not');
+  expect(search('nitrile gloves 5 mil powder free blue', [extra]).reason).toBe('Item says “x-large, 100”, the buyer did not');
+});
+
+describe('decidePicked', () => {
+  const any = loadDefaultPack('general');
+  const items = [
+    { id: 'black', name: 'Trash Liner 55 Gallon 1.5 Mil Black 100/Case' },
+    { id: 'clear', name: 'Trash Liner 55 Gallon 1.5 Mil Clear 100/Case' },
+    { id: 'old', name: 'Can Liner 55 Gallon 2 Mil Black (discontinued)' },
+  ];
+  const line = '55 gal can liners 1.5 mil black';
+  const candidates = items.map((i): DecisionCandidate => ({
+    catalogItemId: i.id, sku: i.id.toUpperCase(), name: i.name, score: 1, stage: 'RETRIEVAL', conflicts: [], evidence: evidenceFor({}, i, any, any.unread(line)), ...(i.id === 'old' ? { retired: true } : {}),
+  }));
+  const said = (pick: string | null, proof = [{ buyer: 'can liners', item: 'Trash Liner' }], ask: string[] = []) => ({ pick, proof, ask, alsoFits: [] });
+  const decide = (s: ReturnType<typeof said>, text = line) => decidePicked(decideFromSearch(candidates), text, candidates, items, s);
+
+  it('reads the item list in the same words as the line', () =>
+    expect(candidates[0]!.evidence).toContainEqual({ attribute: 'wording', state: 'buyer_adds', requested: 'can', item: null, reliability: 'high' }));
+  it('fills in a pick that is proven by its letters, and shows what was read as what', () => {
+    const d = decide(said('black', [{ buyer: 'blk', item: 'Black' }]), '55 gal trash liners 1.5 mil blk');
+    expect(d).toMatchObject({ decision: 'matched', chosen: { catalogItemId: 'black' }, reason: 'Everything the buyer wrote is on this item, with “blk” read as “Black”' });
+    expect(d.chosen!.evidence).toContainEqual({ attribute: 'wording', state: 'match', requested: 'blk', item: 'Black', reliability: 'medium' });
+  });
+  it('asks first when only the model says that two words mean the same', () =>
+    expect(decide(said('black'))).toMatchObject({ decision: 'needs_choice', chosen: null, alternatives: [{ catalogItemId: 'black' }, {}], reason: 'Probably BLACK, if “can liners” means “Trash Liner”' }));
+  it('offers a pick that is not proven first, and says what is open', () =>
+    expect(decide(said('black', []))).toMatchObject({ decision: 'needs_choice', chosen: null, alternatives: [{ catalogItemId: 'black' }, {}], reason: 'Probably BLACK, but the item does not say “can”' }));
+  it('asks about what the item says and the buyer did not', () =>
+    expect(decide(said('black', undefined, ['Black']))).toMatchObject({ decision: 'needs_choice', reason: 'Probably BLACK, but the item says “Black”, the buyer did not' }));
+  it('leaves the line as it was without a pick', () => expect(decide(said(null))).toEqual(decideFromSearch(candidates)));
+  it('never picks an item that is no longer to be used', () => expect(decide(said('old', [])).chosen).toBeNull());
+  it('never picks against a fact that was read as different', () => {
+    const against = candidates.map((c) => ({ ...c, evidence: [{ attribute: 'material', state: 'conflict' as const, requested: 'brass', item: 'steel', reliability: 'high' as const }] }));
+    expect(decidePicked(decideFromSearch(against), line, against, items, said('black')).chosen).toBeNull();
+  });
 });

@@ -1,4 +1,4 @@
-import { itemAttributes, loadDefaultPack } from '@cd/vertical-packs';
+import { DEFAULT_PACK, itemAttributes, loadDefaultPack } from '@cd/vertical-packs';
 import { substituteDifferences } from '../matching/substitutes.js';
 import { Body, Controller, Get, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { NonNegativeDecimalSchema } from '@cd/contracts';
@@ -93,7 +93,7 @@ export class CatalogController {
       const target = await tx.catalogItem.findUnique({ where: { id } });
       if (!target) throw new AppError('NOT_FOUND', 'Catalog item not found', HttpStatus.NOT_FOUND);
       const settings = await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
-      const pack = loadDefaultPack(settings?.vertical_pack ?? 'fasteners');
+      const pack = loadDefaultPack(settings?.vertical_pack ?? DEFAULT_PACK);
       const original = itemAttributes(target, pack);
       const candidates = await tx.catalogItem.findMany({
         where: {

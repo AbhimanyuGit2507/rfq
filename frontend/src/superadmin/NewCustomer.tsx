@@ -36,7 +36,7 @@ function Form({ from, onMade, onClose }: { from?: PilotRequest; onMade: (m: Made
     adminEmail: from?.email ?? '',
     buyerAddress: '',
     plan: 'pilot' as PlanId,
-    pack: 'fasteners',
+    pack: 'general',
     timezone: 'America/New_York',
   });
   const create = useAct(() => call<Made>('/workspaces', 'POST', { ...form, ...(from ? { pilotRequestId: from.id } : {}) }), 'Customer added', onMade);

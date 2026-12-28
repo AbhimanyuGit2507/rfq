@@ -23,7 +23,7 @@ export function IndustryPage({ trade }: { trade: Trade }) {
             </div>
           </div>
           <div className="mt-10 lg:mt-14">
-            <TryIt trade={trade} />
+            <TryIt example={trade} />
           </div>
         </div>
       </div>
@@ -133,7 +133,7 @@ export function IndustryPage({ trade }: { trade: Trade }) {
 }
 
 /** Lines the rules leave open, with the question they ask. */
-export function Stops({ stops }: { stops: Trade['stops'] }) {
+export function Stops({ stops }: { stops: ReadonlyArray<Trade['stops'][number]> }) {
   return (
     <dl className="divide-y divide-slate-200 border-y border-slate-200">
       {stops.map((s) => (

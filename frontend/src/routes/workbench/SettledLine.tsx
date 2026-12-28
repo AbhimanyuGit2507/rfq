@@ -117,8 +117,8 @@ export const SettledLine = React.memo(function SettledLine({
                   </tr>
                 </thead>
                 <tbody>
-                  {line.match_evidence!.map((e) => (
-                    <tr key={e.attribute} className="border-t border-slate-100">
+                  {line.match_evidence!.map((e, i) => (
+                    <tr key={i} className="border-t border-slate-100">
                       <td className="py-1 pr-3 text-slate-500">{sayValue(e.attribute)}</td>
                       <td className="py-1 pr-3">{sayValue(e.requested) || '—'}</td>
                       <td className="py-1 pr-3">{sayValue(e.item) || '—'}</td>
@@ -127,7 +127,7 @@ export const SettledLine = React.memo(function SettledLine({
                           e.state === 'match' ? 'text-emerald-700' : e.state === 'conflict' ? 'font-semibold text-red-700' : 'text-slate-500'
                         }`}
                       >
-                        {EVIDENCE_WORD[e.state]}
+                        {e.state === 'match' && e.attribute === 'wording' && e.requested !== e.item ? 'Read as the same' : EVIDENCE_WORD[e.state]}
                       </td>
                     </tr>
                   ))}

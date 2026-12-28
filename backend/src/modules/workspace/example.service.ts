@@ -1,3 +1,4 @@
+import { DEFAULT_PACK } from '@cd/vertical-packs';
 import crypto from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors.js';
@@ -43,7 +44,7 @@ export class ExampleService {
         create: { ...known, name: 'Sample Customer', terms: 'Net 30' },
         update: { is_active: true },
       });
-      const pack = (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? 'fasteners';
+      const pack = (await tx.tenantSettings.findFirst({ select: { vertical_pack: true } }))?.vertical_pack ?? DEFAULT_PACK;
       // The number makes a second example after a removed one another request, and not a copy of the first.
       return { uploadId, isThere, customerId: customer.id, text: exampleFor(pack, `S-${crypto.randomInt(1000, 10_000)}`) };
     });

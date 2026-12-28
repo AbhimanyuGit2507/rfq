@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HexMark } from '../components/HexMark';
 import { readEmail } from './reader';
-import type { ShelfItem, Trade } from './trades/trade';
+import type { Example, ShelfItem } from './trades/trade';
 
 const dollars = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 const cost = (item: ShelfItem, qty: number) => (Math.round(Number(item.price) * 100) * qty) / 100;
@@ -10,11 +10,11 @@ const cost = (item: ShelfItem, qty: number) => (Math.round(Number(item.price) * 
 const useMeasure = typeof window === 'undefined' ? () => undefined : useLayoutEffect;
 
 /** The buyer's email, which the visitor can change, and what the product's own rules make of each line. */
-export function TryIt({ trade }: { trade: Trade }) {
-  const { shelf, sample } = trade;
+export function TryIt({ example }: { example: Example }) {
+  const { shelf, sample, pairs } = example;
   const [email, setEmail] = useState(sample);
   const [picked, setPicked] = useState<Record<string, ShelfItem>>({});
-  const lines = useMemo(() => readEmail(email, trade), [email, trade]);
+  const lines = useMemo(() => readEmail(email, example), [email, example]);
   const rows = lines.flatMap(({ text, qty, answer }, at) => {
     if (answer.state === 'words') return [];
     const mine = picked[text];
@@ -96,6 +96,7 @@ export function TryIt({ trade }: { trade: Trade }) {
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold">{r.item.name}</p>
                       <p className="text-sm text-slate-600">
+                        {r.answer.state === 'settled' && r.answer.why.startsWith('“') && <span className="block">{r.answer.why}</span>}
                         {r.noQty ? 'No quantity given, so 1' : r.qty.toLocaleString('en-US')} at {dollars(Number(r.item.price))}
                         {r.answer.state === 'open' && (
                           <>
@@ -151,11 +152,13 @@ export function TryIt({ trade }: { trade: Trade }) {
 
       <div className="mt-5 max-w-3xl text-sm text-blue-100">
         <p>
-          This runs Counterdesk’s own matching rules in your browser, on a made-up shelf with made-up prices. Nothing you type is sent anywhere. In the product, AI
-          also reads full sentences, spreadsheets, PDFs and scans.
+          This runs Counterdesk’s own checks in your browser, on a made-up item list with made-up prices. Nothing you type is sent anywhere.{' '}
+          {pairs
+            ? `There is no AI on this page, so it knows only a few pairs of words, such as “${pairs[0]!.buyer}” for “${pairs[0]!.item}”. In the product, AI finds them in your own item list, and reads full sentences, spreadsheets, PDFs and scans.`
+            : 'In the product, AI also reads full sentences, spreadsheets, PDFs and scans.'}
         </p>
         <details className="mt-2">
-          <summary className="w-fit cursor-pointer py-1 font-medium text-white underline underline-offset-2">See the {shelf.length} items on the shelf</summary>
+          <summary className="w-fit cursor-pointer py-1 font-medium text-white underline underline-offset-2">See the {shelf.length} items in the list</summary>
           <ul className="mt-2 grid gap-x-10 gap-y-1 sm:grid-cols-2">
             {shelf.map((i) => (
               <li key={i.sku}>{i.name}</li>

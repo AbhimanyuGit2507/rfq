@@ -26,6 +26,10 @@ const FIELDS = [
 
 const SAMPLE_HEAD = ['SKU', 'Name', 'Manufacturer part number', 'Unit', 'Pack unit', 'Pieces in a pack', 'List price', 'Cost', 'In stock'];
 const SAMPLE_ITEMS: Record<string, string[][]> = {
+  general: [
+    ['GLV-NTR-L', 'Nitrile Gloves 5 Mil Powder Free Blue Large 100/Box', '', 'BX', 'CS', '10', '11.90', '7.40', '320'],
+    ['LNR-55-BLK', 'Trash Liner 55 Gallon 1.5 Mil Black 100/Case', '', 'CS', '', '', '38.50', '24.10', '75'],
+  ],
   fasteners: [
     ['HCS-38-150-G8', 'Hex Cap Screw 3/8-16 x 1-1/2 Grade 8 Zinc', '', 'EA', 'BX', '100', '0.41', '0.26', '4200'],
     ['FW-38-Z', 'Flat Washer 3/8 Zinc', '', 'EA', 'BX', '500', '0.04', '0.02', '12000'],
@@ -102,7 +106,7 @@ export function CatalogImport({ onSaved, onDone }: { onSaved: () => void; onDone
       {!saved && <TradeChoice disabled={busy} />}
       <div className="flex flex-wrap items-center gap-3">
         <FileButton label={found ? 'Choose another file' : 'Choose a CSV or Excel file'} busy={busy} onFile={(f) => void choose(f)} />
-        {!found && <SampleFile name="sample-items.csv" rows={[SAMPLE_HEAD, ...(SAMPLE_ITEMS[trade ?? 'fasteners'] ?? [])]} />}
+        {!found && <SampleFile name="sample-items.csv" rows={[SAMPLE_HEAD, ...(SAMPLE_ITEMS[trade ?? 'general'] ?? [])]} />}
       </div>
       {error && (
         <p role="alert" className="font-medium text-red-700">
