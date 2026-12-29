@@ -14,12 +14,16 @@ from typing import Callable, Literal
 
 import numpy as np
 
+from .turns import give_way, somebody_waits
+
 MODEL_DIR = Path("/app/models/meaning")
 #: Vectors of two models do not compare, so each is kept with this name.
 MODEL = "embeddinggemma-2-q8"
 SIZE = 768
 MAX_TOKENS = 256
 TEXTS_AT_ONCE = 16
+#: Few, so that a line that comes in does not wait long.
+ITEMS_AT_ONCE = 4
 #: It could read pictures and sound too. The published file asks for them even where there are none.
 NOTHING_ELSE = {f"{kind}_features": np.zeros((0, 512), np.float32) for kind in ("image", "video", "audio")}
 
@@ -57,11 +61,20 @@ def load() -> Callable[[list[str]], np.ndarray]:
 
 def meaning(kind: Kind, texts: list[str]) -> list[list[float]]:
     """One vector of length 1 for each text, in the order given."""
+    if kind == "line":
+        with somebody_waits():
+            return _read(kind, texts, TEXTS_AT_ONCE)
+    return _read(kind, texts, ITEMS_AT_ONCE)
+
+
+def _read(kind: Kind, texts: list[str], at_once: int) -> list[list[float]]:
     vectors = np.zeros((len(texts), SIZE))
     # Texts of about the same length go together, so that little time is spent on padding.
     order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-    for start in range(0, len(order), TEXTS_AT_ONCE):
-        part = order[start : start + TEXTS_AT_ONCE]
+    for start in range(0, len(order), at_once):
+        part = order[start : start + at_once]
+        if kind == "item":
+            give_way()
         with _one_at_a_time:
             vectors[part] = load()([PREFIX[kind] + texts[i] for i in part])
     return np.round(vectors, 5).tolist()

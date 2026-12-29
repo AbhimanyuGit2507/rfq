@@ -1,11 +1,14 @@
 import math
 import os
+import threading
+import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import meaning
+from app import meaning, turns
 from app.main import app
 
 os.environ["INTERNAL_API_KEY"] = "test-sidecar-secret-key"
@@ -64,3 +67,28 @@ def test_it_says_so_when_the_model_is_not_there(monkeypatch: pytest.MonkeyPatch,
 
 def test_strangers_are_turned_away() -> None:
     assert TestClient(app).post("/v1/meaning", json={"kind": "line", "texts": []}).status_code == 401
+
+
+def test_items_wait_while_somebody_waits_for_a_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[str] = []
+
+    def model(texts: list[str]) -> np.ndarray:
+        read.append(texts[0])
+        return np.ones((len(texts), meaning.SIZE))
+
+    monkeypatch.setattr(meaning, "load", lambda: model)
+    with turns.somebody_waits():
+        items = threading.Thread(target=meaning.meaning, args=("item", ["bolt"]))
+        items.start()
+        time.sleep(0.2)
+        assert read == []
+        meaning.meaning("line", ["10 bolts"])
+    items.join(5)
+    assert [t.split(": ")[-1] for t in read] == ["10 bolts", "bolt"]
+
+
+def test_items_are_read_after_a_while_on_a_busy_day() -> None:
+    with turns.somebody_waits():
+        from_ = time.monotonic()
+        turns.give_way(0.1)
+        assert 0.05 < time.monotonic() - from_ < 2

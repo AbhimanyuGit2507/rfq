@@ -14,6 +14,8 @@ Buyers write "garbage bags", the item list says "TRASH LINER". Search by words a
 - Postgres compares a line with all items of the company, without an index that would only come near. With 100,000 items that took about 0.1 seconds for a line on a busy machine with four processors.
 - The assistant finds passages of the company's own documents in the same way.
 - If the service is away, search does without it.
+- Reading a new item list takes long, and people wait for quotes meanwhile. So lines go first on the processor, items are read when nobody waits, and lines are not read at all until the items are.
+- With the terms and the meaning, 60 requests with 360 lines that came in at once were drafted in 23 seconds instead of 17, while the items were still being read.
 
 A likeness in meaning is never proof. It changes what is found and shown, and never what is filled in.
 

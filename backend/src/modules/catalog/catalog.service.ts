@@ -561,7 +561,10 @@ export class CatalogService {
     const words = sanitiseTsTokens(params.cleanedQuery);
     // "with" and "in" stand in nearly every name, and would have nearly every item ranked.
     const telling = words.filter((w) => !pack.spec.filler_words.includes(w));
-    const tokens = [...new Set([...(telling.length > 0 ? telling : words), ...sanitiseTsTokens(searchWords(params.cleanedQuery, params.terms).join(' '))])];
+    const tokensWith = (terms?: Terms) => [...new Set([...(telling.length > 0 ? telling : words), ...sanitiseTsTokens(searchWords(params.cleanedQuery, terms).join(' '))])];
+    const tokens = tokensWith(params.terms);
+    // For the step that ranks the whole catalog, where each further word is felt.
+    const said = tokensWith();
     const queryVec = this.embeddings.hashEmbed(
       `${params.cleanedQuery} ${Object.entries(params.extractedAttrs).map(([k, v]) => `${k}=${v}`).join(' ')}`,
     );
@@ -753,7 +756,7 @@ export class CatalogService {
       `,
       params.tenantId,
       params.cleanedQuery,
-      tokens.length > 0 ? tokens : ['_none_'],
+      said.length > 0 ? said : ['_none_'],
       nearest,
     );
 
@@ -774,7 +777,7 @@ export class CatalogService {
     if (!trimmed) {
       return this.tenancy.withTenant(params.tenantId, (tx) => tx.catalogItem.findMany({ where: { is_active: true }, take: 20, orderBy: { sku: 'asc' } }));
     }
-    const [meaning] = await this.meanings.ofLines([trimmed], 3_000);
+    const [meaning] = await this.meanings.forSearch(params.tenantId, [trimmed], 3_000);
     const { exact, candidates, terms } = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const idNorm = normId(trimmed);
       const exact = await tx.catalogItem.findMany({

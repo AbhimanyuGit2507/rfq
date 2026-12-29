@@ -490,7 +490,7 @@ export class MatchingService {
         this.searches.run(async () => {
           const open = await this.tenancy.withTenant(params.tenantId, (tx) => findKnown(tx, from), { timeoutMs: 60_000 });
           if (open.length === 0) return;
-          const meanings = await this.meanings.ofLines(open.map((o) => o.entry.asked));
+          const meanings = await this.meanings.forSearch(params.tenantId, open.map((o) => o.entry.asked));
           await this.tenancy.withTenant(params.tenantId, (tx) => search(tx, open, meanings), { timeoutMs: 60_000 });
         }),
       ),

@@ -15,13 +15,14 @@ export const READ_MEANINGS = 'catalog.meanings';
 const MODEL = 'embeddinggemma-2-q8';
 /** Asked in one call. A text takes about a twentieth of a second. */
 const LINES_AT_ONCE = 32;
-const ITEMS_AT_ONCE = 64;
+/** Few, since the service lets lines go first and must still answer in time. */
+const ITEMS_AT_ONCE = 16;
 /** Items read before other work of the same queue gets its turn. */
 const ITEMS_A_TURN = 512;
 /** How many of the items nearest in meaning a search looks at. */
 const NEAREST = 200;
 
-/** A batch takes a second or two. A service that hangs must not hold up the rest of the queue. */
+/** A batch takes a second or two, and longer while quotes go first. A service that hangs must not hold up the rest of the queue. */
 const READ_TIMEOUT = 20_000;
 /** Until so many items were read, those that were would be preferred to those that were not. */
 const ENOUGH_READ = 0.95;
@@ -66,6 +67,12 @@ export class MeaningService {
       logJson('warn', 'Searched without the meaning', { lines: lines.length, err: (err as Error).message });
     }
     return lines.map((l) => known.get(l.slice(0, ITEM_TEXT).trim()) ?? null);
+  }
+
+  /** For finding items. Nothing is asked while those are still being read, since nothing would come of it. */
+  async forSearch(tenantId: string, lines: readonly string[], timeoutMs?: number): Promise<Array<string | null>> {
+    const ready = await this.tenancy.withTenant(tenantId, (tx) => this.isReady(tx, tenantId));
+    return ready ? this.ofLines(lines, timeoutMs) : lines.map(() => null);
   }
 
   private async isReady(tx: TenantTx, tenantId: string): Promise<boolean> {

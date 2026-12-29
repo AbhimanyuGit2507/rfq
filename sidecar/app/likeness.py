@@ -15,6 +15,8 @@ from typing import Callable
 
 import numpy as np
 
+from .turns import somebody_waits
+
 MODEL_DIR = Path("/app/models/likeness")
 MAX_TOKENS = 128
 PAIRS_AT_ONCE = 64
@@ -63,6 +65,11 @@ def load() -> Callable[[list[Pair]], np.ndarray]:
 
 def likeness(lines: list[tuple[str, list[str]]]) -> list[list[float]]:
     """One score per item of every line, higher is a better fit. Only scores of the same line compare."""
+    with somebody_waits():
+        return _likeness(lines)
+
+
+def _likeness(lines: list[tuple[str, list[str]]]) -> list[list[float]]:
     pairs = [(text, item) for text, items in lines for item in items]
     scores = np.zeros(len(pairs))
     # Texts of about the same length go together, so that little time is spent on padding.
