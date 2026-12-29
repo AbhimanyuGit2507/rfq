@@ -29,6 +29,7 @@ import { PlanService } from './modules/billing/plan.service.js';
 import { CatalogController } from './modules/catalog/catalog.controller.js';
 import { CatalogService } from './modules/catalog/catalog.service.js';
 import { EmbeddingService } from './modules/catalog/embedding.service.js';
+import { MeaningService } from './modules/catalog/meaning.service.js';
 import { AssistantController } from './modules/assistant/assistant.controller.js';
 import { AssistantService } from './modules/assistant/assistant.service.js';
 import { AssistantChanges } from './modules/assistant/changes.js';
@@ -36,6 +37,8 @@ import { AssistantDocuments } from './modules/assistant/documents.service.js';
 import { AssistantTools } from './modules/assistant/tools.js';
 import { CustomersController } from './modules/customers/customers.controller.js';
 import { CustomersProcessor } from './modules/customers/customers.processor.js';
+import { KnowledgeController } from './modules/knowledge/knowledge.controller.js';
+import { KnowledgeService } from './modules/knowledge/knowledge.service.js';
 import { LearningController } from './modules/learning/learning.controller.js';
 import { LearningService } from './modules/learning/learning.service.js';
 import { ListsController } from './modules/lists/lists.controller.js';
@@ -168,6 +171,7 @@ BullModule.queueClass = AnsweringQueue;
     CatalogController,
     CustomersController,
     ListsController,
+    KnowledgeController,
     LearningController,
     AliasesController,
     CustomerMemoryController,
@@ -208,8 +212,10 @@ BullModule.queueClass = AnsweringQueue;
     UnderstandingService,
     CustomersService,
     ListsService,
+    KnowledgeService,
     LearningService,
     EmbeddingService,
+    MeaningService,
     CatalogService,
     MatchingService,
     CustomerMemoryService,

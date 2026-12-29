@@ -1,0 +1,620 @@
+# car and truck parts
+transmission = xmsn = tranny
+serpentine belt = serp belt
+serpentine belt tensioner = serp belt tensioner
+cv axle = cv half shaft = cv shaft = cv axle shaft
+constant velocity joint = cv joint
+shock absorber = shock absorbr
+loaded strut = complete strut assembly
+sway bar link = stabilizer link = stabilizer bar link = sway bar end link = anti-roll bar link
+sway bar = stabilizer bar = anti-roll bar
+wheel hub assembly = hub bearing assembly = wheel hub bearing assembly
+brake rotor = disc brake rotor = brake disc = brake disk = disc rotor
+brake pad = disc brake pad = disk brake pad
+brake shoe = drum brake shoe
+wheel cylinder = brake wheel cylinder = whl cyl
+master cylinder = master cyl = mstr cyl
+brake chamber = air brake chamber
+automatic slack adjuster = auto slack adjuster = auto slack
+gladhand seal = gladhand gasket = gladhand grommet = gladhand rubber
+clutch release bearing = throwout bearing = throw out bearing = clutch throwout bearing
+clutch disc = clutch disk = clutch friction disc
+engine mount = engine mnt
+transmission mount = trans mount = tranny mount
+driveshaft center support bearing = center support bearing = driveshaft carrier bearing
+differential cover = diff cover
+harmonic balancer = harmonic damper = crankshaft damper = crankshaft balancer
+cylinder head gasket = head gasket = cyl head gasket
+valve cover gasket = rocker cover gasket
+rear main seal = rear main oil seal = rear crankshaft seal = crankshaft rear seal
+crankshaft position sensor = crank position sensor = crank sensor = ckp sensor
+camshaft position sensor = cam position sensor = cam sensor = cmp sensor
+mass air flow sensor = mass airflow sensor = maf sensor
+manifold absolute pressure sensor = map sensor
+throttle position sensor = tps sensor
+oxygen sensor = o2 sensor
+wheel speed sensor = abs sensor = abs wheel speed sensor
+tire pressure monitoring sensor = tire pressure sensor = tpms sensor = tire pressure monitor sensor
+pcv valve = positive crankcase ventilation valve
+egr valve = exhaust gas recirculation valve
+catalytic converter = cat converter = catalytic conv = cat conv
+diesel particulate filter = dpf = dpf filter
+u-bolt muffler clamp = u-bolt exhaust clamp
+exhaust flex pipe = flexible exhaust pipe = flex exhaust pipe
+charge air cooler = intercooler = cac
+fuel water separator = fuel water sep = fws
+oil filter = lube filter = lube oil filter
+engine oil filter = engine lube filter
+cabin air filter = cabin filter = pollen filter
+inner air filter = safety air filter = secondary air filter
+outer air filter = primary air filter
+gas cap = fuel cap = fuel tank cap = gas tank cap = fuel filler cap
+radiator cap = rad cap
+radiator hose = rad hose
+oil drain plug = oil pan drain plug = oil pan plug
+oil drain plug gasket = oil drain plug washer
+spark plug wire = plug wire = spark plug cable = spark plug lead
+ignition wire set = spark plug wire set = plug wire set
+coil on plug = cop coil = coil on plug coil = coil on plug ignition coil
+distributor cap = dist cap = distrib cap
+starter motor = starting motor = cranking motor
+carburetor = carburettor
+wiper blade = windshield wiper = windshield wiper blade
+windshield = windscreen
+side view mirror = side mirror = wing mirror
+tail light = tail lamp = taillight = taillamp
+headlight assembly = headlamp assembly
+headlight bulb = headlamp bulb
+sealed beam headlight = sealed beam headlamp
+fog light = fog lamp
+backup light = reverse light = backup lamp = reverse lamp
+backup alarm = reverse alarm = backup beeper = reversing alarm
+turn signal flasher = turn signal flasher relay = blinker relay = turn signal relay
+stop turn tail light = stt light = s/t/t light = stop/tail/turn light
+clearance light = clearance marker light
+license plate light = license plate lamp = tag light = license light
+atc fuse = ato fuse = standard blade fuse = regular blade fuse
+mini fuse = mini blade fuse = apm fuse
+maxi fuse = maxi blade fuse
+air conditioning compressor = a/c compressor = air conditioner compressor
+power steering = pwr steering
+passenger side = pass side
+mud flap = mud guard
+bed liner = truck bed liner
+tonneau cover = truck bed cover = tonneau
+fuel hose = fuel line hose
+trailer ball = hitch ball = trailer hitch ball = tow ball = towing ball
+ball mount = hitch ball mount = trailer ball mount
+receiver hitch = trailer hitch receiver = hitch receiver = receiver trailer hitch
+tongue jack = trailer tongue jack
+fifth wheel = 5th wheel
+4 way flat = 4 pin flat = 4 pole flat
+7 way trailer plug = 7 pole trailer plug
+load binder = chain binder = load chain binder
+conspicuity tape = dot-c2 tape = dot c2 reflective tape = dot reflective tape
+warning triangle = roadside triangle = emergency triangle = highway triangle = emergency warning triangle
+slow moving vehicle sign = smv sign = smv emblem = slow moving vehicle emblem = smv triangle
+mechanics creeper = shop creeper
+wheel chock = tire chock
+windshield scraper = windshield ice scraper
+oil drain pan = oil catch pan = oil change pan
+oil filter wrench = oil filter removal tool = oil filter remover
+gas can = gasoline can
+
+# tires and wheels
+lug nut = wheel nut = wheel lug nut
+wheel stud = lug stud = wheel lug stud
+wheel balance weight = wheel balancing weight = tire weight = tire balance weight
+adhesive wheel weight = stick-on wheel weight = tape-on wheel weight
+clip-on wheel weight = hammer-on wheel weight = knock-on wheel weight
+tire valve stem = tire valve = tire stem
+tire valve cap = valve stem cap = tire stem cap
+tire plug = tire repair plug
+tire string plug = tire plug string = tire repair string
+tire patch = tire repair patch
+patch plug = tire patch plug = plug patch = patch plug combo
+tire vulcanizing cement = tire patch cement = tire patch glue
+inner tube = tire tube = tire inner tube
+tire lever = tire spoon
+four way lug wrench = 4-way lug wrench = cross lug wrench = lug cross wrench
+tire chain = snow chain
+tire gauge = tire pressure gauge = tire pressure gage = tire gage
+all terrain tire = a/t tire
+mud terrain tire = m/t tire
+load range b = lrb = lr b = 4pr = 4 ply rated = 4 ply rating
+load range c = lrc = lr c = 6pr = 6 ply rated = 6 ply rating
+load range d = lrd = lr d = 8pr = 8 ply rated = 8 ply rating
+load range e = lre = lr e = 10pr = 10 ply rated = 10 ply rating
+load range f = lrf = lr f = 12pr = 12 ply rated = 12 ply rating
+load range g = lr g = 14pr = 14 ply rated = 14 ply rating
+load range h = lrh = lr h = 16pr = 16 ply rated = 16 ply rating
+special trailer tire = st tire = st trailer tire
+light truck tire = lt tire
+flat free tire = airless tire = no flat tire
+retread tire = recap tire = retreaded tire = recapped tire
+tubeless = tbls = tubelss
+
+# batteries
+jumper cable = booster cable = battery jumper cable = battery booster cable = jump lead
+jump starter = jump pack = jump box = battery jump starter = portable jump starter
+battery cable terminal = battery cable end = battery terminal end
+battery disconnect switch = battery cut off switch = battery shutoff switch
+valve regulated lead acid = vrla
+absorbed glass mat = agm = absorbent glass mat
+lithium iron phosphate = lifepo4 = lfp
+cold cranking amps = cca
+marine cranking amps = mca
+battery acid = battery electrolyte
+
+# heavy equipment
+skid steer = skid loader = skid steer loader
+backhoe loader = tractor loader backhoe = loader backhoe = tlb
+crawler excavator = track hoe = tracked excavator = track excavator
+mini excavator = compact excavator = mini ex
+bulldozer = dozer = crawler dozer
+motor grader = road grader
+telehandler = telescopic handler
+front end loader = fel = front loader
+forklift = fork truck = forklift truck
+forklift propane tank = forklift propane cylinder = forklift lp tank
+bucket teeth = bucket tooth
+bolt-on cutting edge = boce = bolt-on edge
+plow = plough
+power take off = pto
+pto shaft = pto drive shaft = power take off shaft = pto driveline
+three point hitch = 3 point hitch = 3 pt hitch
+
+# lubricants and fluids
+synthetic = synth = synthtc
+full synthetic = fully synthetic = full syn = full synth
+synthetic blend = syn blend = semi-synthetic
+high mileage = hi mileage
+non-detergent = non-det
+motor oil = engine oil
+diesel engine oil = diesel motor oil
+sae 30 = 30 weight = 30wt = straight 30
+two cycle = 2 cycle = 2 stroke = two stroke = 2-cyc
+four cycle = 4 cycle = 4 stroke = four stroke = 4-cyc
+bar and chain oil = bar oil = chainsaw bar oil = chain and bar oil = bar and chain lube
+automatic transmission fluid = atf = auto trans fluid
+power steering fluid = psf = p/s fluid
+diesel exhaust fluid = def = def fluid = aus 32
+engine coolant = engine antifreeze = antifreeze coolant = radiator antifreeze = radiator coolant
+rv antifreeze = rv/marine antifreeze = winterizing antifreeze
+windshield washer fluid = windshield wash = windshield washer solvent = wiper fluid = windshield fluid
+windshield deicer = windshield de-icer spray = windshield deicer spray
+anti-wear hydraulic oil = aw hydraulic oil = aw hydraulic fluid = anti-wear hydraulic fluid
+tractor hydraulic fluid = universal tractor fluid = trans-hydraulic fluid = tractor fluid = tractor hydraulic oil
+gear oil = gear lube = gear lubricant
+rust and oxidation inhibited = r&o
+iso vg = iso viscosity grade
+nlgi 2 grease = #2 grease = nlgi no. 2 grease
+multi-purpose grease = mp grease = multipurpose grease = all purpose grease = general purpose grease
+ep grease = extreme pressure grease
+lithium complex grease = lith complex grease = lithium cplx grease
+moly grease = molybdenum disulfide grease = mos2 grease = molybdenum grease = moly disulfide grease
+white lithium grease = lithium white grease = white lith grease
+wheel bearing grease = whl brg grease
+dielectric grease = dielectric compound = dielectric silicone grease
+food grade h1 = nsf h1 = h1 food grade
+dry lube = dry lubricant
+silicone spray lubricant = silicone lubricant spray = silicone lube spray
+graphite powder = powdered graphite
+tapping fluid = tapping oil = tap fluid
+way oil = way lube = slideway oil = way lubricant
+spindle oil = spindle lube
+air tool oil = pneumatic tool oil = air tool lubricant = air tool lube
+air compressor oil = air compressor lubricant = air compressor lube
+vacuum pump oil = vacuum pump fluid = vac pump oil
+quenching oil = quench oil
+wire rope lubricant = wire rope lube = wire rope dressing
+chain lube = chain lubricant
+brake cleaner = brake parts cleaner = brake clean = brk clnr
+non-chlorinated = non-chlor
+carburetor cleaner = carb cleaner = carb & choke cleaner = carburetor and choke cleaner
+mass air flow sensor cleaner = maf sensor cleaner = maf cleaner
+engine degreaser = engine cleaner & degreaser
+fuel injector cleaner = injector cleaner
+starting fluid = starter fluid = engine starting fluid = ether starting fluid
+gas stabilizer = gasoline stabilizer
+diesel anti-gel = diesel fuel anti-gel = anti-gel diesel additive
+fuel line antifreeze = gas line antifreeze
+kerosene = kero
+propane = lp gas = lpg = liquid propane
+car wash soap = car shampoo = vehicle wash soap = auto wash soap
+tire shine = tire dressing = tire gloss
+chamois = shammy
+
+# drywall, ceilings, insulation
+drywall = sheetrock = gypsum board = gyp board = gypsum wallboard = gwb = wallboard = plasterboard = gyp bd
+moisture resistant drywall = greenboard = mr drywall = moisture resistant gypsum board = mr gyp board
+joint compound = drywall mud = drywall compound = sheetrock mud = drywall joint compound
+setting type joint compound = hot mud = setting type compound
+drywall tape = sheetrock tape = drywall joint tape
+paper joint tape = paper drywall tape = drywall paper tape
+mesh joint tape = mesh drywall tape = fiberglass mesh joint tape = fiberglass drywall tape = drywall mesh tape
+spackle = spackling = spackling compound = spackling paste
+drywall anchor = sheetrock anchor = wallboard anchor
+mud pan = drywall mud pan = drywall pan = taping pan
+taping knife = drywall taping knife
+metal stud = metal framing stud = steel framing stud
+stud track = metal stud track = steel stud track
+furring channel = hat channel = hat furring channel = drywall furring channel = hat track
+resilient channel = rc channel = rc-1 channel = res channel
+acoustical ceiling tile = acoustic ceiling tile = acoustical ceiling panel = acoustic ceiling panel
+drop ceiling tile = suspended ceiling tile = lay-in ceiling tile = drop ceiling panel = suspended ceiling panel = lay-in ceiling panel
+ceiling grid = drop ceiling grid = suspended ceiling grid = t-bar ceiling grid
+main tee = main runner
+insulation = insltn = insulatn
+batt insulation = insulation batt = insul batt
+kraft faced = kraft paper faced
+foil scrim kraft = fsk
+all service jacket = asj
+mineral wool = rock wool = stone wool = min wool
+extruded polystyrene = xps
+expanded polystyrene = eps
+polyisocyanurate = polyiso = iso board
+expanding foam = expanding foam sealant = spray foam sealant = insulating foam sealant
+vapor barrier = vapour barrier
+poly sheeting = plastic sheeting = visqueen = polyethylene sheeting = polyethylene film
+house wrap = building wrap
+
+# roofing
+roofing felt = tar paper = felt paper = roofing paper = asphalt felt = roof felt
+ice and water shield = ice and water barrier = ice & water underlayment
+synthetic underlayment = synthetic roofing underlayment = synthetic roof underlayment
+asphalt shingle = composition shingle = comp shingle = asphalt roofing shingle = asphalt roof shingle
+architectural shingle = dimensional shingle = laminated shingle = laminate shingle = arch shingle
+3 tab shingle = three tab shingle
+hip and ridge shingle = ridge cap shingle = cap shingle
+roll roofing = rolled roofing
+drip edge = drip edge flashing = roof drip edge
+valley flashing = valley metal = roof valley flashing
+downspout = leader pipe = gutter downspout
+gutter guard = gutter leaf guard
+roof cement = roofing cement = plastic roof cement = asphalt roof cement
+thermoplastic polyolefin = tpo
+epdm = ethylene propylene diene monomer = epdm rubber
+modified bitumen = mod bit = modified bit
+fascia = facia
+roofing nail = roof nail = roofers nail
+
+# lumber and millwork
+plywood = plywd = plwd
+cdx plywood = cdx = cdx ply
+marine plywood = marine grade plywood = marine ply
+oriented strand board = osb
+medium density fiberboard = mdf = medium density fibreboard
+high density fiberboard = hdf = high density fibreboard
+hardboard = masonite
+pressure treated = p/t = press treated = pres treated
+pressure treated lumber = pt lumber = pressure treated wood
+cca treated = chromated copper arsenate treated
+spruce pine fir = spf
+southern yellow pine = syp = southern pine
+douglas fir = doug fir = d-fir
+kiln dried lumber = kd lumber
+kiln dried heat treated = kdht = kd-ht
+tongue and groove = t&g = t/g
+surfaced four sides = s4s
+laminated veneer lumber = lvl
+glulam = glulam beam = glue laminated beam = glued laminated timber = glue lam
+furring strip = firring strip
+molding = moulding = mldg
+baseboard = base molding = base moulding = base trim = baseboard molding
+quarter round = qtr round = quarter rnd
+base shoe = shoe molding = shoe moulding
+brickmould = brick molding = brick mold = brick moulding
+wainscoting = wainscot = wainscotting
+survey stake = surveyor stake
+cement board = cement backer board = cementitious backer unit = cbu = concrete backer board
+fiber cement = fibre cement = cement fiber
+high pressure laminate = hpl = plastic laminate = p-lam
+
+# concrete and masonry
+concrete mix = bagged concrete = bag concrete = bagged concrete mix = sack concrete
+fast setting concrete = quick setting concrete = fast set concrete = quick set concrete = fast setting concrete mix
+thinset = thinset mortar = thinset tile mortar
+unsanded grout = non-sanded grout
+non-shrink grout = non shrinking grout
+self leveling underlayment = self leveler = self leveling compound = slu = self levelling underlayment = self leveling cement
+hydraulic cement = water stop cement = hydraulic water stop cement
+rebar = reinforcing bar = reinforcement bar = reinforcing steel bar = concrete reinforcing bar = rerod
+3/8 rebar = #3 rebar = no. 3 rebar
+1/2 rebar = #4 rebar = no. 4 rebar
+5/8 rebar = #5 rebar = no. 5 rebar
+3/4 rebar = #6 rebar = no. 6 rebar
+7/8 rebar = #7 rebar = no. 7 rebar
+rebar tie wire = rebar tying wire = rebar wire
+dobie block = dobie brick = concrete dobie
+welded wire fabric = wwf = welded wire reinforcement = wwr = concrete wire mesh = remesh = wire remesh = concrete reinforcing mesh
+concrete block = cinder block = cmu = concrete masonry unit = cement block
+paver = paving stone = paver stone
+fire brick = refractory brick
+expansion joint filler = expansion joint material = concrete expansion joint filler
+backer rod = backing rod = foam backer rod = caulk backer rod
+concrete form tube = sonotube = concrete tube form = cardboard concrete tube = concrete forming tube
+form release = form release agent = concrete form release
+concrete curing compound = cure compound = concrete cure
+concrete bonding adhesive = concrete bonding agent = concrete bonder
+cold patch = asphalt cold patch = cold patch asphalt
+blacktop sealer = asphalt sealer = asphalt driveway sealer = driveway sealcoat
+magnesium float = mag float
+brick trowel = bricklayer trowel = bricklaying trowel
+cement mixer = concrete mixer
+
+# metals
+hot rolled steel = hrs = hr steel
+pickled and oiled = p&o
+hot rolled pickled and oiled = hrpo = hrp&o
+electric resistance welded = erw
+galvannealed = galvanneal
+chrome moly = chromoly = cromoly = chrome molybdenum = cr-mo
+phosphor bronze = phos bronze = phos brz
+square tube = square tubing = sq tube = sq tubing = sq tbg
+hollow structural section = hollow structural steel = structural steel tubing = structural steel tube = hss tube = hss tubing
+angle iron = steel angle = angle steel = steel angle iron
+channel iron = steel c-channel = structural steel channel
+flat bar = flat bar stock
+round bar = round stock = round bar stock = round rod
+square bar = square stock = square bar stock = sq bar
+diamond plate = tread plate = checker plate = checkered plate = diamond tread plate
+expanded metal = expanded metal mesh = exp metal
+wide flange beam = wf beam
+
+# doors, windows, glazing
+hollow metal = hm = hollow mtl
+hollow metal door = hm door = hmd
+hollow metal frame = hm frame = hmf = hollow metal door frame
+knock down frame = kd frame = knocked down frame
+solid core door = sc door
+hollow core door = hc door
+right hand = rh
+left hand reverse = lhr = lh reverse
+right hand reverse = rhr = rh reverse
+rolling steel door = coiling steel door = overhead coiling steel door
+garage door opener = garage door operator = gdo = garage opener
+garage door bottom seal = garage door bottom gasket = garage door bottom rubber
+door jamb = door jam
+double hung window = dh window
+single hung window = sh window
+insulated glass unit = igu = insulating glass unit = ig unit
+insect screen = insect screening = window screening = window screen mesh
+
+# flooring
+vinyl composition tile = vct = vinyl comp tile
+luxury vinyl tile = lvt
+luxury vinyl plank = lvp = luxury vinyl plank flooring
+laminate flooring = laminate floor
+floor underlayment = flooring underlayment = floor underlay = flooring underlay
+carpet tile = modular carpet = modular carpet tile
+carpet pad = carpet padding = carpet cushion = carpet underlay
+carpet tack strip = tackless strip
+transition strip = floor transition strip = flooring transition strip
+cove base = cove wall base = coved base
+stair nosing = stair nose = step nosing
+
+# paint and coatings
+semi-gloss = s/g = semi-gls = semi gl
+high gloss = hi gloss = h/g
+eggshell = eggshl
+interior exterior = int/ext = indoor/outdoor
+interior paint = int paint
+exterior paint = ext paint
+water based = water base = waterborne
+oil based = oil base
+solvent based = solvent base = solventborne
+direct to metal = dtm
+primer = prmr
+enamel = enml = enaml
+lacquer = lacq = laq = lacqr
+epoxy = epxy
+two part = 2 part = two component = 2 component
+one part = 1 part = one component = 1 component = single component
+spray paint = aerosol paint = aerosol spray paint = rattle can paint
+high volume low pressure = hvlp
+airless sprayer = airless paint sprayer
+airless tip = airless spray tip
+cold galvanizing compound = cold galv = cold galv compound = galvanizing compound = cold galvanize
+rust preventive = rust preventative = rust preventer
+rust remover = rust dissolver
+paint stripper = paint remover = paint & varnish remover
+traffic paint = traffic marking paint = parking lot paint = parking lot striping paint = zone marking paint
+inverted marking paint = upside down marking paint = upside down paint = inverted tip marking paint
+porch and floor paint = floor and porch paint = porch and floor enamel
+safety yellow = osha yellow = saf yellow
+safety orange = osha orange = saf orange
+safety red = osha red = saf red
+polyurethane varnish = urethane varnish = poly varnish
+boiled linseed oil = blo
+tung oil = china wood oil
+paint roller cover = roller cover = roller sleeve = paint roller sleeve = roller nap = paint roller refill
+paint roller frame = roller frame = roller cage frame
+paint roller extension pole = roller extension pole = roller pole = paint pole = painters extension pole
+paint tray = roller tray = paint roller tray = paint pan = roller pan
+foam brush = foam paint brush
+chip brush = chip paint brush
+paint stir stick = paint stirrer = paint mixing stick = paint stirring stick
+drop cloth = drop sheet = painters drop cloth
+bottom paint = antifouling paint = boat bottom paint = antifouling bottom paint
+undercoating = automotive undercoating = vehicle undercoating = underbody coating
+body filler = auto body filler = automotive body filler
+spot putty = glazing & spot putty = body spot putty
+
+# adhesives and sealants
+adhesive = adhsv = adh = adhes
+sealant = slnt = sealnt
+caulk = caulking = calking = caulking compound
+silicone sealant = silicone caulk = silicone caulking = silicone rubber sealant
+rtv silicone = rtv = rtv sealant = rtv silicone sealant = room temperature vulcanizing silicone
+gasket maker = liquid gasket
+polyurethane sealant = urethane sealant = polyurethane caulk = urethane caulk = pu sealant
+acrylic latex caulk = latex caulk = painters caulk = painter's caulk
+firestop sealant = fire caulk = firestop caulk = fire stop sealant = fire barrier sealant = fire rated caulk
+butyl sealant = butyl caulk = butyl rubber sealant = butyl rubber caulk
+butyl tape = butyl rubber tape = butyl sealant tape = butyl seal tape
+glazing compound = window putty = window glazing compound
+construction adhesive = construction glue = const adhesive = constr adhesive
+super glue = cyanoacrylate = ca glue = cyanoacrylate adhesive = instant adhesive = instant glue = ca adhesive
+wood glue = carpenters glue = carpenter's glue = woodworking glue
+polyvinyl acetate glue = pva glue = pva adhesive
+retaining compound = retaining adhesive
+contact cement = contact adhesive = contact glue
+spray adhesive = aerosol adhesive = adhesive spray = spray glue
+epoxy adhesive = epoxy glue
+epoxy putty stick = epoxy stick
+
+# farm and fence
+fertilizer = fert = fertiliser = frtlzr
+agricultural = agri = agric
+urea fertilizer = urea 46-0-0
+ammonium sulfate = sulfate of ammonia = ammonium sulphate = amm sulfate
+sulfate of potash = potassium sulfate = potassium sulphate
+triple superphosphate = triple super phosphate
+calcium nitrate = cal nitrate
+urea ammonium nitrate = uan
+pelletized lime = pel lime = pelletized limestone = pelleted lime
+agricultural lime = ag lime = agricultural limestone
+hydrated lime = slaked lime = calcium hydroxide
+magnesium sulfate = magnesium sulphate
+diatomaceous earth = diatomite
+slow release fertilizer = time release fertilizer = timed release fertilizer
+herbicide = weed killer = weedkiller
+pre-emergent = pre-emerge = pre-emergent herbicide = pre-emerge herbicide = pre-emergent weed control
+post-emergent = post-emerge = post-emergent herbicide = post-emerge herbicide
+lawn seed = turf seed
+kentucky bluegrass = kbg = ky bluegrass
+perennial ryegrass = perennial rye = per ryegrass
+black oil sunflower seed = black oil sunflower
+scratch grain = chicken scratch = scratch feed = hen scratch = poultry scratch
+layer feed = laying hen feed = egg layer feed = layer ration
+layer pellets = laying pellets = egg layer pellets
+cracked corn = crkd corn
+soybean meal = soy meal = soya meal = sbm
+dried distillers grains with solubles = ddgs = distillers dried grains with solubles
+salt block = salt lick = salt lick block
+trace mineral block = trace mineral salt block = trace mineralized salt block = tm salt block
+wild bird seed = wild bird food
+alfalfa = lucerne
+dewormer = wormer = anthelmintic
+poultry waterer = chicken waterer = poultry drinker = poultry fount = chicken drinker
+poultry feeder = chicken feeder
+brooder lamp = brooder heat lamp = chick heat lamp
+stock tank = livestock tank = water trough = livestock water tank = watering trough
+cattle ear tag = cattle tag = cow tag
+stall mat = horse stall mat = rubber stall mat
+baler twine = baling twine = hay twine = baling string
+net wrap = bale net wrap = hay net wrap = round bale net wrap
+t-post = tee post = steel t-post = t fence post
+fence post driver = fence post pounder
+barbed wire = barb wire = bob wire
+hardware cloth = hdwe cloth = wire hardware cloth
+chicken wire = poultry netting = poultry wire = hex netting = hexagonal wire netting
+chain link fence = cyclone fence = chain link fencing
+chain link fabric = chain link mesh = chain link fence fabric
+electric fence charger = fence energizer = fence charger = electric fence energizer = fencer
+burlap = hessian
+tarp = tarpaulin
+
+# garden, irrigation, landscaping
+soaker hose = weeper hose = seeper hose
+hose mender = garden hose mender = garden hose repair fitting
+garden hose washer = garden hose gasket
+watering wand = water wand
+drip emitter = drip irrigation emitter
+dripline = emitter tubing = inline emitter tubing = drip emitter tubing
+drip tape = drip irrigation tape
+impact sprinkler = impulse sprinkler = impact sprinkler head = pulsating sprinkler
+rotor sprinkler = gear drive rotor = sprinkler rotor = gear driven sprinkler
+swing pipe = funny pipe = sprinkler swing pipe
+irrigation controller = sprinkler controller = irrigation clock
+irrigation valve box = sprinkler valve box
+poly pipe = polyethylene pipe = pe pipe
+landscape fabric = weed fabric = landscaping fabric = weed barrier fabric = weed block fabric
+landscape staple = sod staple = garden staple = landscape pin = sod pin
+landscape edging = lawn edging = garden edging = bed edging
+geotextile = geotextile fabric = geofabric
+silt fence = sediment fence = silt fencing
+erosion control blanket = erosion blanket = ecb
+orange safety fence = orange construction fence = orange barrier fence = orange snow fence
+marking flag = pin flag = survey flag = stake flag = utility flag = wire flag
+flagging tape = flagging ribbon = surveyors ribbon = survey ribbon
+shade cloth = shade fabric = shade netting
+peat moss = sphagnum peat moss = sphagnum peat
+potting soil = potting mix
+plant pot = flower pot
+string trimmer = weed eater = weed wacker = weed whacker = line trimmer = grass trimmer
+trimmer line = string trimmer line = trimmer string = weed eater line = weed eater string = weed whacker string = weed wacker line
+trimmer head = string trimmer head = weed eater head
+lawn mower = grass mower
+zero turn mower = ztr mower = zero turn radius mower = ztr
+riding mower = riding lawn mower = ride-on mower
+mower blade = lawn mower blade
+mower deck = mowing deck = cutting deck
+mower deck belt = deck belt
+brush hog = bush hog = rotary brush cutter = tractor rotary cutter
+saw chain = chainsaw chain
+chainsaw bar = chainsaw guide bar
+leaf blower = yard blower = lawn blower
+snow blower = snow thrower
+rototiller = rotary tiller
+hand pruner = pruning shears = secateurs = hand pruning shears
+lopper = lopping shears
+leaf rake = lawn rake = fan rake
+round point shovel = rd pt shovel = digging shovel = round nose shovel = round pointed shovel
+square point shovel = sq pt shovel = square nose shovel = square pointed shovel
+wheelbarrow = wheelbarrel
+garden trowel = planting trowel = garden hand trowel
+broadcast spreader = rotary spreader = broadcast fertilizer spreader = rotary broadcast spreader
+backpack sprayer = knapsack sprayer
+pump sprayer = pump up sprayer = compression sprayer
+weed burner = weed torch = flame weeder
+wood stove pellets = wood pellet fuel = wood heating pellets
+
+# boat and aircraft
+ring buoy = life ring = life ring buoy = throw ring
+boat fender = boat bumper = marine fender
+dock line = mooring line = dock rope
+anchor line = anchor rope
+dock cleat = mooring cleat
+boat drain plug = transom plug = bilge plug = transom drain plug
+outboard motor = outboard engine
+lower unit gear lube = lower unit oil = outboard gear lube = marine gear lube = lower unit gear oil
+zinc anode = sacrificial zinc anode
+propeller = propellor
+chopped strand mat = csm = chopped strand fiberglass mat
+aviation gasoline = avgas = aviation gas
+mil-prf-5606 = mil-h-5606 = 5606 hydraulic fluid
+mil-prf-83282 = mil-h-83282 = 83282 hydraulic fluid
+safety wire = lockwire = safety lock wire = aircraft safety wire
+safety wire pliers = lockwire pliers = safety wire twisting pliers = safety wire twister
+cleco = cleko = cleco fastener
+quarter turn fastener = 1/4 turn fastener
+
+# industrial chemicals
+denatured alcohol = denatured ethanol = denatured ethyl alcohol = methylated spirits
+acetone = dimethyl ketone = 2-propanone
+methyl isobutyl ketone = mibk
+vm&p naphtha = varnish makers and painters naphtha = vmp naphtha
+odorless mineral spirits = oms = odorless min spirits
+mineral spirits = min spirits
+trichloroethylene = tce
+propylene glycol = prop glycol
+calcium hypochlorite = cal hypo
+cyanuric acid = pool stabilizer = chlorine stabilizer = pool conditioner
+magnesium chloride = mag chloride = mgcl2
+sodium silicate = water glass
+potassium permanganate = kmno4 = pot perm
+
+# plastics and rubber
+polyvinyl chloride = pvc
+acrylonitrile butadiene styrene = abs
+polyvinylidene fluoride = pvdf = kynar
+polyether ether ketone = peek = polyetheretherketone
+high impact polystyrene = hips
+fiberglass reinforced plastic = frp = fiber reinforced plastic = fiberglass reinforced polymer
+acrylic sheet = plexiglass = plexiglas = plexi = pmma sheet
+polycarbonate sheet = lexan sheet = polycarb sheet
+polyester film = mylar film = pet film
+corrugated plastic sheet = coroplast = corrugated plastic = corrugated plastic board
+styrene butadiene rubber = sbr

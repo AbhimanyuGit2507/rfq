@@ -1,6 +1,7 @@
 import type { Evidence } from '@cd/contracts';
 import { compareAttributes } from './compare.js';
-import { singular } from './general.js';
+import { generalWords, singular, split } from './general.js';
+import { madeOne, usedTwice, type TermPair, type Terms } from './terms.js';
 import type { LoadedVerticalPack } from './rules.js';
 
 /** "1 COPPER TEE" in an item list is one inch, so it gets its mark. */
@@ -85,11 +86,27 @@ export function unreadWords(line: Line, pack: LoadedVerticalPack): string[] {
   return pack.unread(text);
 }
 
+const TWO_ENDS = /(\d[\d./-]*)\s*(?:"|in(?:ch)?\b)?\s*([a-z]+)\s*x\s*(\d[\d./-]*)\s*(?:"|in(?:ch)?\b)?\s*([a-z]+)/i;
+
+/** 1/2 male x 3/4 female has the same words and sizes as 3/4 male x 1/2 female, and is another fitting. */
+function crossedSizes(line: string, name: string, terms?: Terms): { requested: string; item: string } | null {
+  const [asked, has] = [line, name].map((t) => TWO_ENDS.exec(t.slice(0, 600).toLowerCase()));
+  if (!asked || !has) return null;
+  const same = (a: string, b: string) => singular(a) === singular(b) || terms?.same(a, b) === true;
+  const [, size1, end1, size2, end2] = asked;
+  if (size1 === size2 || same(end1!, end2!)) return null;
+  const ends = [[has[1]!, has[2]!], [has[3]!, has[4]!]] as const;
+  const isCrossed = ends.some(([size, end]) => (size === size2 && same(end, end1!)) || (size === size1 && same(end, end2!)));
+  return isCrossed ? { requested: asked[0].trim(), item: has[0].trim() } : null;
+}
+
 export function evidenceFor(
   requested: Record<string, unknown>,
   item: Parameters<typeof itemAttributes>[0],
   pack: LoadedVerticalPack,
   unread: readonly string[] = [],
+  /** The line itself, where a name may hold a word that `unread` leaves out, such as the bag of a trash bag. */
+  line: string = unread.join(' '),
 ): Evidence[] {
   const evidence: Evidence[] = compareAttributes(pack.spec, requested, itemAttributes(item, pack));
   // Read apart, or a size that stands in both would be read once and left over once. Where the name gives
@@ -102,10 +119,24 @@ export function evidenceFor(
     const known = new Set(others.map(singular));
     return [...new Set(words)].filter((w) => !known.has(singular(w)));
   };
-  const notOnItem = without(unread, onItem);
+  // "Bag" is mostly what goods come in, and left out above. In "garbage bag" it is the goods.
+  const goods = (pack.terms?.named(line) ?? []).filter((w) => w in pack.spec.uom_synonyms && !unread.includes(w));
+  let notOnItem = [...without(unread, onItem), ...without(goods, generalWords(`${item.name} ${item.description ?? ''}`))];
+  const meant: TermPair[] = [];
+  const pairs = notOnItem.length > 0 ? (pack.terms?.between(line, [item.name, item.description]) ?? []) : [];
+  // A word that stands in the line twice has to be found twice: a trash can and a can liner.
+  let left = pairs.length > 0 ? split(generalWords(line), generalWords(`${item.name} ${item.description ?? ''}`)).missing : [];
+  for (const pair of pairs) {
+    if (!pair.from.some((w) => notOnItem.includes(w))) continue;
+    const { missing, shared: covered } = split(left, pair.from);
+    if (covered.length === 0) continue;
+    meant.push(pair);
+    left = missing;
+    notOnItem = notOnItem.filter((w) => !pair.from.includes(singular(w)) || left.includes(singular(w)));
+  }
   // A word in the name that we do not know can make it a special version. Box counts and codes do not,
   // and a description says much that is true of every item, so there only the known words count.
-  const added = without(onItem, unread);
+  const added = without(onItem, [...unread, ...meant.flatMap((p) => p.to)]);
   const variants = added.filter((w) => pack.spec.variant_words.includes(w));
   const unknown = added.filter((w) => !variants.includes(w) && inName.includes(w) && (/^(?:\d?x-)?[a-z]{3,}$/.test(w) || (pack.spec.numbers_matter && isNumber(w))));
   // The item has every word the buyer wrote, and no size or count that the buyer left out. A number alone is on many.
@@ -113,6 +144,15 @@ export function evidenceFor(
   if (shared.some((w) => /^[a-z]{3,}$/.test(w)) && notOnItem.length === 0 && inName.filter(isNumber).every((w) => shared.includes(w))) {
     evidence.push({ attribute: 'wording', state: 'match', requested: shared.join(', '), item: shared.join(', '), reliability: 'high' });
   }
+  // "Low" is what only the shared list says: it takes the model or a person as well.
+  for (const { from, to, own } of meant) {
+    evidence.push({ attribute: 'wording', state: 'match', requested: from.join(' '), item: to.join(' '), reliability: own ? 'medium' : 'low' });
+  }
+  const crossed = crossedSizes(line, item.name, pack.terms);
+  if (crossed) evidence.push({ attribute: 'wording', state: 'conflict', ...crossed, reliability: 'high' });
+  if (meant.length > 0 && notOnItem.length === 0) notOnItem = usedTwice(generalWords(line), generalWords(`${item.name} ${item.description ?? ''}`), meant);
+  const twoThings = madeOne(line, [item.name, item.description], pack.terms);
+  if (twoThings && notOnItem.length === 0) notOnItem = [twoThings];
   if (notOnItem.length > 0) {
     evidence.push({ attribute: 'wording', state: 'buyer_adds', requested: notOnItem.join(', '), item: null, reliability: 'high' });
   }

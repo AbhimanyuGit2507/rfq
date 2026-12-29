@@ -240,6 +240,8 @@ export const MatchResultSchema = z.object({
   reason: z.string().optional(),
   confidence: z.number().min(0).max(1),
   relaxedTier: z.number().int().nullable(),
+  /** The item the model named, where nothing was open but whether these wordings mean the same. An approved quote answers it. */
+  unsure: z.object({ itemId: z.string().uuid(), pairs: z.array(z.object({ buyer: z.string(), item: z.string() })) }).optional(),
   /** What the company's own learner was sure of, and what was done with it. Compared with the approved quote later. */
   learned: z.object({ itemId: z.string().uuid(), use: z.enum(['filled', 'check', 'offered', 'watched']) }).optional(),
 });

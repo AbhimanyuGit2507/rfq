@@ -1078,6 +1078,8 @@ model TenantDocumentChunk {
   chunk_index Int
   content     String
   embedding   Unsupported("vector(1024)")?
+  meaning       Unsupported("halfvec(768)")?
+  meaning_model String?
 
   document TenantDocument @relation(fields: [tenant_id, document_id], references: [tenant_id, id], onDelete: Cascade)
 
@@ -1187,6 +1189,35 @@ model LearningExample {
   @@unique([tenant_id, id])
   @@unique([tenant_id, fingerprint])
   @@map("learning_examples")
+}
+
+model CatalogItemMeaning {
+  tenant_id       String                      @db.Uuid
+  catalog_item_id String                      @db.Uuid
+  model           String
+  text_hash       String
+  meaning         Unsupported("halfvec(768)")
+
+  @@id([tenant_id, catalog_item_id])
+  @@map("catalog_item_meanings")
+}
+
+model KnowledgeTerm {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  wordings    String[]
+  fingerprint String
+  status      String
+  source      String
+  quotes      String[] @default([]) @db.Uuid
+  example     Json?
+  decided_by  String?  @db.Uuid
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @default(now()) @db.Timestamptz
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, fingerprint])
+  @@map("knowledge_terms")
 }
 
 model LearningState {

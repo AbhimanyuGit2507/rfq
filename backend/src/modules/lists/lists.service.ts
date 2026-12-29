@@ -145,7 +145,8 @@ export class ListsService {
     return (await this.rowsOf(tenantId, name, Buffer.from(content, 'base64'))).map((r) => r.map((c) => cell(c ?? '')).join(',')).join('\n');
   }
 
-  private async rowsOf(tenantId: string, name: string, data: Buffer): Promise<string[][]> {
+  /** The cells of a CSV or Excel file. */
+  async rowsOf(tenantId: string, name: string, data: Buffer): Promise<string[][]> {
     const type = /\.([a-z]+)$/i.exec(name)?.[1]?.toLowerCase();
     if (type === 'csv' || type === 'txt') return parseCsvLines(decodeText(data));
     if (type !== 'xlsx' && type !== 'xls') {

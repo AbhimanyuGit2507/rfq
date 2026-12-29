@@ -1,0 +1,542 @@
+# cleaning and janitorial
+trash bag = garbage bag = can liner = trash can liner = refuse bag = trash liner = garbage can liner
+trash can = garbage can = trash receptacle = refuse can
+wastebasket = waste paper basket
+trash can dolly = garbage can dolly
+toilet bowl cleaner = bowl cleaner = toilet cleaner
+toilet brush = toilet bowl brush = bowl brush
+toilet bowl mop = bowl mop = toilet swab
+urinal block = urinal cake = urinal puck
+urinal screen = urinal scrn
+mop handle = mop stick
+mop bucket = mop pail
+mop bucket with wringer = mop bucket wringer combo = bucket and wringer combo
+down press wringer = downward pressure wringer = down pressure wringer
+dust mop = dry mop
+broom handle = broomstick
+angle broom = angled broom
+lobby dustpan = upright dustpan
+counter brush = bench brush = foxtail brush = counter duster
+scrub brush = scrubbing brush
+window squeegee = glass squeegee
+strip washer sleeve = window washer sleeve
+extension pole = telescoping pole = telescopic pole = extendable pole
+lambswool duster = lamb's wool duster
+janitor cart = janitorial cart = custodial cart
+litter picker = trash picker = trash grabber = litter pick up tool
+glass cleaner = window cleaner
+all purpose cleaner = multi purpose cleaner = general purpose cleaner = apc
+disinfectant wipe = disinfecting wipe
+disinfectant = disinf = disinfctnt
+quaternary ammonium = quat = qac
+sodium hypochlorite = naocl = sodium hypo
+descaler = delimer = lime scale remover = lime remover
+air freshener = air freshner = room freshener
+dish soap = dishwashing liquid = dish liquid = hand dish soap = liquid dish soap
+warewash detergent = warewashing detergent
+rinse aid = rinse agent = rinse additive
+laundry detergent = laundry det
+detergent = detrgnt = detergnt
+dryer sheet = fabric softener sheet
+hand sanitizer = hand sanitiser = instant hand sanitizer
+foaming hand soap = foam hand soap = foam soap = foaming soap
+lotion soap = lotion hand soap
+bar soap = soap bar
+soap dispenser = soap disp = soap dspnsr
+paper towel dispenser = paper towel disp
+dispenser = dspnsr = dispnsr
+scouring pad = scour pad = scourer pad
+scrub sponge = scrubber sponge = sponge scrubber = scrubbing sponge = scouring sponge
+stainless steel scrubber = stainless scrubber = ss scrubber = stainless steel scourer
+melamine sponge = melamine foam sponge = eraser sponge = melamine eraser
+microfiber = microfibre
+microfiber cloth = microfiber towel = microfiber cleaning cloth
+bar mop = bar mop towel
+dish cloth = dish rag
+floor stripper = floor finish stripper = wax stripper = floor wax stripper
+stripping pad = strip pad = floor stripping pad
+burnishing pad = burnish pad
+floor buffer = rotary floor machine = floor buffing machine
+automatic floor scrubber = auto scrubber = automatic scrubber
+wet dry vacuum = wet dry vac = shop vac
+vacuum cleaner = vac cleaner
+vacuum cleaner bag = vac cleaner bag
+trigger sprayer = spray trigger = trigger spray head
+ice melt = ice melter = snow melt = ice melting compound = snow & ice melt = ice & snow melt
+entrance mat = entry mat = entryway mat
+anti fatigue mat = fatigue mat = anti fatigue floor mat
+glue trap = glue board
+fly ribbon = fly paper
+wasp and hornet spray = wasp and hornet killer
+rodenticide = rodent poison
+insecticide = bug killer = insect killer
+bucket = pail = bkt
+ready to use = rtu
+concentrate = concentrated = concen
+antibacterial = antibac = antibact
+fragrance free = perfume free = frag free
+odor = odour
+touchless = touch free = no touch
+
+# paper goods and disposables
+toilet paper = toilet tissue = bath tissue = bathroom tissue = tp
+jumbo roll toilet paper = jrt = jumbo roll toilet tissue = jumbo roll bath tissue = jumbo toilet paper
+facial tissue = face tissue
+paper towel = ppr towel = paper twl
+c fold towel = c fold paper towel = c fold hand towel
+multifold towel = multifold paper towel = multifold hand towel
+hardwound roll towel = hard wound towel = hard roll towel = hardwound paper towel = hardwound towel
+center pull towel = center pull paper towel = center feed towel = centre pull towel
+kitchen roll towel = household roll towel = household paper towel
+beverage napkin = cocktail napkin = bev napkin = bev nap
+dinner napkin = dinner nap
+lunch napkin = luncheon napkin
+napkin = napkn = npkn
+moist towelette = wet nap = wet towelette
+sanitary napkin = sanitary pad = feminine napkin = menstrual pad
+sanitary napkin disposal bag = feminine hygiene disposal bag = sanitary disposal bag
+baby changing station = diaper changing station
+1 ply = one ply = single ply
+2 ply = two ply = double ply
+3 ply = three ply = triple ply
+aluminum foil = tin foil = alum foil = aluminium foil
+pop up foil sheet = interfolded foil sheet
+plastic wrap = cling wrap = cling film = saran wrap = plastic food wrap = food film
+parchment paper = baking paper = baking parchment
+wax paper = waxed paper
+deli paper = deli sheet
+sheet pan liner = bun pan liner = baking sheet liner
+foam cup = styrofoam cup = styro cup = polystyrene foam cup
+foam plate = styrofoam plate = styro plate
+foam hinged container = styrofoam hinged container = foam clamshell = styrofoam clamshell
+hinged container = hinged lid container = clamshell = clamshell container
+paper hot cup = hot paper cup
+cup sleeve = coffee sleeve = coffee cup sleeve = hot cup sleeve = cup jacket
+portion cup = souffle cup
+portion cup lid = souffle cup lid = condiment cup lid
+take out = to go = carry out = takeaway
+paper food tray = paper food boat
+flexible straw = flex straw = bendy straw = bendable straw
+coffee stirrer = coffee stir stick
+plastic cutlery = plasticware = plastic silverware = plastic flatware
+cutlery kit = cutlery packet
+bagasse = sugarcane fiber = sugar cane fiber
+biodegradable = biodeg = biodegr
+compostable = compstbl = cmpstbl
+vacuum sealer bag = vacuum pouch = vacuum seal bag = vacuum packaging bag
+t shirt bag = tee shirt bag
+paper bag = paper sack
+grocery bag = grocery sack
+cake circle = cake round = round cake board
+baking cup = cupcake liner = muffin liner = muffin cup
+frill pick = frill toothpick = frilled toothpick
+table skirt = table skirting
+heavy weight = hvy wt = heavy wt = hvy weight
+medium weight = med wt
+light weight = lt wt = lt weight = light wt
+polystyrene = ps
+linear low density polyethylene = lldpe
+polylactic acid = pla
+high density = hi density
+low density = lo density
+embossed = embsd
+unbleached = unblchd = unblched
+bleached = blchd
+3 compartment = three compartment = 3 comp = 3 cmpt = 3 compt
+refill = rfl = refil
+
+# kitchen equipment and tableware
+steam table pan = hotel pan = steam pan
+full size steam table pan = full size hotel pan
+half size steam table pan = half size hotel pan = 1/2 size steam table pan = 1/2 size hotel pan
+third size steam table pan = third size hotel pan = 1/3 size steam table pan = 1/3 size hotel pan = third pan
+quarter size steam table pan = quarter size hotel pan = 1/4 size steam table pan = 1/4 size hotel pan
+sixth size steam table pan = sixth size hotel pan = 1/6 size steam table pan = 1/6 size hotel pan = sixth pan
+ninth size steam table pan = ninth size hotel pan = 1/9 size steam table pan = 1/9 size hotel pan = ninth pan
+steam table pan cover = steam table pan lid = hotel pan cover = hotel pan lid
+sheet pan = bun pan = sheet tray
+full size sheet pan = full size bun pan = 18 x 26 sheet pan
+half size sheet pan = half size bun pan = 18 x 13 sheet pan = 1/2 size sheet pan
+quarter size sheet pan = quarter size bun pan = 1/4 size sheet pan
+sheet pan rack = bun pan rack = sheet tray rack
+cutting board = chopping board
+chef knife = french knife = cook's knife = cooks knife
+paring knife = pairing knife
+sharpening steel = honing steel = knife steel = butcher steel
+wire whip = wire whisk
+piano whip = piano whisk
+grill turner = grill spatula = hamburger turner
+disher = food disher = portion scoop = portion control scoop
+spider strainer = spider skimmer
+can opener = tin opener
+vegetable peeler = potato peeler = veg peeler
+bench scraper = bench knife
+pastry bag = piping bag = icing bag = decorating bag
+pastry tip = piping tip = icing tip = decorating tip
+melon baller = melon ball scoop = parisienne scoop
+fry pan = frying pan = skillet
+brazier = rondeau = braiser
+roasting pan = roast pan = roaster pan
+muffin pan = muffin tin = cupcake pan = cupcake tin
+loaf pan = bread pan = bread loaf pan
+cooling rack = wire cooling rack = cooling grate
+chafing dish = chafer
+chafing fuel = chafer fuel = chafing dish fuel = canned heat = sterno
+coffee maker = coffee brewer
+rocks glass = old fashioned glass = lowball glass
+highball glass = hiball glass
+pilsner glass = pilsener glass
+stemware = stemmed glassware
+flatware = silverware
+bread and butter plate = b&b plate = bread plate
+fruit dish = monkey dish
+squeeze bottle = squeeze bottle dispenser = squeeze dispenser
+bus tub = bus box = bussing tub = busser tub = bus bin
+dishwasher rack = dish machine rack = warewashing rack
+waiter tray = server tray = waitress tray
+tray stand = tray jack
+tip tray = bill tray = check tray
+check presenter = guest check presenter = bill presenter
+ticket rail = check rail = order rail
+booster seat = booster chair
+waiter corkscrew = wine key = waiter's friend = waiters friend
+cocktail shaker = martini shaker
+liquor pourer = bottle pourer = speed pourer = liquor pour spout
+speed rail = liquor rail = liquor speed rail
+bar spill mat = bar service mat
+oven mitt = oven glove
+portion scale = portion control scale
+immersion blender = stick blender = hand blender
+deep fryer = deep fat fryer
+fryer basket = fry basket = deep fryer basket
+griddle = flat top grill
+grill brick = griddle brick = grill cleaning brick
+grill screen = griddle screen
+ice machine = ice maker
+refrigerator = fridge
+walk in cooler = walk in refrigerator
+reach in cooler = reach in refrigerator
+hand sink = hand washing sink = hand wash sink
+three compartment sink = 3 compartment sink = 3 comp sink
+commercial = coml = comml
+polycarbonate = polycarb
+porcelain = porcln = porc
+
+# food and drink
+all purpose flour = ap flour
+confectioners sugar = powdered sugar = icing sugar
+granulated sugar = white granulated sugar = gran sugar = table sugar
+light brown sugar = lt brown sugar = light brn sugar = lt brn sugar
+dark brown sugar = dk brown sugar = dark brn sugar = dk brn sugar
+sugar packet = individual sugar packet
+artificial sweetener = sugar substitute
+baking soda = sodium bicarbonate = bicarbonate of soda = bicarb = sodium bicarb = nahco3
+vegetable oil = veg oil
+soybean oil = soy oil = soya oil
+extra virgin olive oil = evoo
+frying oil = fryer oil = fry oil
+mayonnaise = mayo
+ketchup = catsup = tomato ketchup
+soy sauce = soya sauce
+worcestershire sauce = worcester sauce
+garbanzo bean = chickpea = ceci bean
+green onion = scallion
+eggplant = aubergine
+zucchini = courgette
+romaine lettuce = romaine = cos lettuce
+iceberg lettuce = iceberg = head lettuce
+crushed red pepper = red pepper flakes = crushed red pepper flakes = chili flakes
+monosodium glutamate = msg
+ground beef = grnd beef = minced beef = beef mince
+hot dog = frankfurter = frank = wiener = weiner
+hot dog bun = hot dog roll = frankfurter bun = frank bun
+hamburger bun = burger bun = hamburger roll
+lunch meat = deli meat = cold cuts
+french fries = fries = french fried potatoes
+tater tot = tator tot = potato puff
+saltine = saltine cracker = soda cracker
+elbow macaroni = elbow pasta = elbow mac
+macaroni and cheese = mac and cheese = mac n cheese
+parmesan cheese = parmesan = parm = parm cheese
+mozzarella cheese = mozzarella = mozz = mozz cheese
+cheddar cheese = cheddar = ched
+monterey jack cheese = monterey jack = jack cheese
+skim milk = nonfat milk = fat free milk = skimmed milk
+2% milk = reduced fat milk = two percent milk
+1% milk = one percent milk
+half and half = half n half
+non dairy creamer = coffee whitener = non dairy coffee creamer
+hot chocolate = hot cocoa = hot cocoa mix = hot chocolate mix
+iced tea = ice tea
+orange juice = oj
+soft drink = soda pop = carbonated soft drink
+seltzer = seltzer water
+bag in box = bag n box
+decaffeinated = decaf
+gluten free = gf
+sugar free = sugarless
+fat free = nonfat = no fat
+low sodium = lo sodium = low sod
+low fat = lo fat
+individually wrapped = ind wrapped = indiv wrapped = i/w = ind wrap
+individually quick frozen = iqf
+boneless = bnls
+skinless = sknls
+frozen = frzn = fzn = frz
+shredded = shrd = shred
+sliced = slcd = slicd
+whole wheat = whl wheat
+no 10 can = #10 can = number 10 can
+chocolate = choc
+strawberry = strwbry = strawb
+flavor = flavour = flvr
+beverage = bev = bevg
+dressing = drsg = drssng
+
+# medical
+adhesive bandage = band aid = adh bandage = sticking plaster
+gauze roll = roll gauze = rolled gauze
+conforming bandage = conforming gauze = conforming gauze bandage = conforming gauze roll
+elastic bandage = ace bandage = ace wrap = elastic wrap
+cohesive bandage = cohesive wrap = self adherent wrap = self adherent bandage
+medical tape = surgical tape = first aid tape
+butterfly closure = butterfly bandage = butterfly strip
+wound closure strip = skin closure strip = steri strip
+abdominal pad = abd pad = combine pad = combine dressing
+non adherent pad = non stick pad
+triangular bandage = triangle bandage
+eyewash solution = eye irrigating solution = eye irrigation solution
+triple antibiotic ointment = triple antibiotic = tao = triple antibiotic oint
+ointment = oint
+petroleum jelly = petrolatum = vaseline
+povidone iodine = pvp iodine = betadine
+hydrogen peroxide = h2o2
+chlorhexidine gluconate = chg
+isopropyl alcohol = isopropanol = ipa = 2-propanol = iso alcohol
+alcohol prep pad = alcohol pad = alcohol swab = alcohol prep
+cotton swab = q tip = cotton bud
+tongue depressor = tongue blade
+instant cold pack = instant ice pack = instant cold compress
+acetaminophen = apap = paracetamol
+aspirin = acetylsalicylic acid
+ibuprofen = ibuprofin
+hydrocortisone cream = hydrocort cream
+lip balm = chapstick
+sunscreen = sunblock
+insect repellent = insect repellant = bug repellent
+cough drop = cough lozenge
+syringe = syrng
+needle = ndl
+hypodermic needle = hypo needle = hypodermic ndl
+luer lock = luer lok
+luer slip = slip tip = luer slip tip
+butterfly needle = winged needle
+sharps container = sharps box = sharps bin = sharps disposal container = needle disposal container
+intravenous = iv
+iv administration set = iv admin set = iv set
+iv pole = iv stand
+normal saline = 0.9% sodium chloride = 0.9% saline = 0.9% nacl
+sodium chloride = nacl
+scalpel blade = surgical blade
+hemostat = hemostatic forceps = artery forceps
+bandage scissors = lister scissors = lister bandage scissors
+trauma shears = emt shears = paramedic shears = emt scissors
+blood pressure = bp
+sphygmomanometer = sphyg
+stethoscope = stethescope
+pulse oximeter = pulse ox = oximeter
+blood glucose meter = glucometer = glucose meter = blood glucose monitor
+blood glucose test strip = glucose test strip = glucose strip = diabetic test strip
+exam glove = examination glove = medical exam glove = exam grade glove
+surgical glove = surgeon glove = surgeon's glove
+exam table paper = examination table paper
+patient gown = hospital gown
+isolation gown = iso gown
+disposable underpad = chux = chux pad = disp underpad
+adult brief = adult diaper = incontinence brief
+emesis bag = vomit bag = sick bag = barf bag
+emesis basin = kidney basin = kidney dish
+specimen cup = urine specimen cup = urine collection cup
+biohazard bag = biohazard waste bag = biohaz bag
+automated external defibrillator = aed = automatic external defibrillator
+cpr mask = cpr pocket mask
+bag valve mask = bvm = ambu bag = manual resuscitator
+nasal cannula = oxygen cannula = nasal oxygen cannula
+endotracheal tube = et tube = ett
+catheter = cath
+foley catheter = indwelling catheter = foley cath
+urinary drainage bag = urine drainage bag = foley bag
+leg bag = urinary leg bag = urine leg bag
+ecg = ekg = electrocardiogram
+ultrasound gel = ultrasound transmission gel
+lubricating jelly = surgical lubricant = surgical lube = lubricating gel
+autoclave tape = autoclave indicator tape = steam indicator tape
+sterilization pouch = sterilisation pouch = autoclave pouch = sterilizing pouch
+sterile = strl
+non sterile = non strl = unsterile
+disposable = dspsbl = dispos
+single use = one time use
+latex free = non latex
+powder free = pf = pwdr free = powderless = non powdered
+
+# dental and veterinary
+high volume evacuator tip = hve tip = high volume evacuation tip
+prophy paste = prophylaxis paste
+prophy angle = prophylaxis angle
+mouth mirror = dental mirror
+dental alginate = alginate impression material
+friction grip bur = fg bur
+articulating paper = articulation paper
+gutta percha point = gp point = gutta percha cone
+elizabethan collar = pet cone = recovery cone
+cat litter = kitty litter
+balling gun = bolus gun
+drench gun = drencher
+palpation sleeve = ob sleeve = obstetrical sleeve
+veterinary = vet = vetrnry
+
+# laboratory supplies and chemicals
+laboratory = lab
+erlenmeyer flask = conical flask
+graduated cylinder = grad cylinder = measuring cylinder = grad cyl
+petri dish = petri plate
+pipette = pipet
+pipettor = pipetter
+serological pipette = sero pipette = serological pipet
+microscope slide = micro slide
+cover slip = cover glass = microscope cover glass
+microcentrifuge tube = microfuge tube = eppendorf tube
+delicate task wiper = delicate task wipe = kimwipe
+weighing boat = weigh boat
+stir bar = stirring bar = magnetic stir bar = magnetic stirring bar
+magnetic stirrer = magnetic stir plate = stir plate
+stirring hot plate = hot plate stirrer = magnetic hotplate stirrer
+ph test strip = ph strip = ph indicator strip
+borosilicate glass = boro glass
+acs grade = acs reagent grade = acs reagent
+deionized water = di water = deionised water
+hydrochloric acid = hcl = hcl acid
+sulfuric acid = sulphuric acid = h2so4
+nitric acid = hno3
+sodium hydroxide = naoh = caustic soda = lye
+potassium hydroxide = koh = caustic potash
+ethanol = ethyl alcohol = etoh
+methanol = methyl alcohol = meoh = wood alcohol
+methyl ethyl ketone = mek = 2-butanone
+dichloromethane = methylene chloride = dcm
+toluene = toluol
+xylene = xylol
+glycerin = glycerine = glycerol
+ammonium hydroxide = nh4oh = aqueous ammonia = aqua ammonia = ammonia water
+calcium chloride = cacl2 = cal chloride
+soda ash = sodium carbonate = na2co3
+trisodium phosphate = tsp
+borax = sodium borate = sodium tetraborate
+epsom salt = magnesium sulfate heptahydrate
+copper sulfate = copper sulphate = cupric sulfate = cuso4
+silver nitrate = agno3
+dimethyl sulfoxide = dmso
+phosphate buffered saline = pbs
+neutral buffered formalin = nbf
+solution = soln
+powder = pwdr = pdr = powd
+liquid = liq = lqd
+
+# safety, protective gear, first aid
+safety glasses = safety spectacles = safety specs = safety eyeglasses
+over the glass = otg
+full brim hard hat = wide brim hard hat
+earplug = ear plg
+corded earplug = earplug with cord
+uncorded earplug = cordless earplug
+earmuff = ear defender
+personal protective equipment = ppe
+life jacket = life vest
+high visibility = hi vis = hi viz = high vis = hi visibility = high viz
+safety vest = traffic vest = traffic safety vest
+class 2 = class ii
+class 3 = class iii
+flame resistant = fr = flame res
+cut resistant = cut res = cut resist
+slip resistant = slip res = non slip = anti slip = non skid = anti skid
+waterproof = wtrprf = wtrproof
+water resistant = water res = wtr res
+scratch resistant = anti scratch = scratch res
+anti fog = a/f
+steel toe = steel toed = stl toe
+composite toe = comp toe = composite toed
+n95 respirator = n95 mask = n95 particulate respirator = n95 face mask
+nuisance dust mask = nuisance mask
+half mask respirator = half face respirator = half facepiece respirator
+full face respirator = full facepiece respirator
+organic vapor = ov = org vapor
+powered air purifying respirator = papr
+self contained breathing apparatus = scba
+full body harness = fall arrest harness = fall protection harness = full body safety harness
+self retracting lifeline = srl = self retracting lanyard = retractable lifeline
+shock absorbing lanyard = energy absorbing lanyard
+fire extinguisher = fire ext = fire exting
+traffic cone = safety cone = road cone
+first aid = 1st aid
+first aid kit = fak = 1st aid kit
+space blanket = mylar blanket = foil blanket
+granular absorbent = floor dry = oil dry = speedy dry = granular oil absorbent
+absorbent = sorbent = absrbnt
+absorbent sock = spill sock
+back support belt = back belt
+welding glove = welder glove = welder's glove
+palm coated = palm dipped = palm ctd
+knit wrist = knit cuff
+latex = ltx
+vinyl = vnyl = vnl
+leather = lthr
+bouffant cap = bouffant = bouffant hat
+beard cover = beard net = beard guard = beard restraint
+shoe cover = shoe bootie
+sleeve protector = oversleeve = sleeve cover
+
+# clothing, uniforms, linen
+medium = mdm
+x large = xlrg
+one size fits all = osfa
+t shirt = tee shirt
+polo shirt = golf shirt = polo
+hoodie = hooded sweatshirt
+long sleeve = l/s = long slv = lng slv
+short sleeve = short slv = shrt slv = sht slv
+pants = trousers
+jeans = denim jeans = denim pants
+long underwear = thermal underwear
+coverall = boiler suit
+scrub top = scrub shirt
+scrub pants = scrub bottoms = scrub trousers
+chef coat = chef jacket = chef's jacket
+chef pants = chef trousers = cook pants
+bib apron = bibbed apron
+waist apron = half apron
+baseball cap = ball cap = baseball hat
+beanie = knit cap = knit hat = watch cap
+bandana = bandanna
+balaclava = ski mask
+mens = mns
+womens = ladies = wmns
+unisex = unsx
+youth = yth
+polyester = polyest = plystr
+cotton = cttn = cotn
+poly cotton = polyester cotton = cotton poly = p/c
+embroidered = embr = embroid
+navy = navy blue = nvy
+flat sheet = top sheet
+fitted sheet = contour sheet
+pillowcase = pillow slip
+washcloth = face cloth
+duvet cover = comforter cover
+huck towel = huckaback towel
+cloth napkin = fabric napkin
+thread count = tc
+t180 = 180 thread count = 180 tc
+t200 = 200 thread count = 200 tc
+t250 = 250 thread count = 250 tc
+t300 = 300 thread count = 300 tc
+terry cloth = terry

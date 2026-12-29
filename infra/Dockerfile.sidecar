@@ -25,13 +25,19 @@ ADD --checksum=sha256:85e9596d9250a871deb159fb5db6979e910b4cf181d05c806733c49bc4
 ADD --checksum=sha256:de99fa351fb4badb74b56e85fa70b5bbd3fcf4d0e74de79eb749dba1e9e28b4a --chmod=644 ${LIKENESS_MODEL}/3_LayerNorm/model.safetensors ./models/likeness/norm.safetensors
 ADD --checksum=sha256:654827171b89c76d19d663162243f38d63d1ba812ac1ec9c1b36512f1a8e9ce8 --chmod=644 ${LIKENESS_MODEL}/4_Dense/model.safetensors ./models/likeness/out.safetensors
 
+# The model that finds items by what is meant: embeddinggemma-2, Apache 2.0, in its compact form, fixed in the same way.
+ARG MEANING_MODEL=https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/resolve/daa72c51243991dfcaf9f9137d2c573d8f7790c0
+ADD --checksum=sha256:d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953 --chmod=644 ${MEANING_MODEL}/onnx/model_quantized.onnx ./models/meaning/model_quantized.onnx
+ADD --checksum=sha256:278a7ff1248c3618e4bd11a607fc54f7bdc7778854230f3956d3f86bd9db4f3b --chmod=644 ${MEANING_MODEL}/onnx/model_quantized.onnx_data ./models/meaning/model_quantized.onnx_data
+ADD --checksum=sha256:4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4 --chmod=644 ${MEANING_MODEL}/tokenizer.json ./models/meaning/tokenizer.json
+
 COPY app ./app
 
 # It opens files from strangers, so it gets no rights beyond reading its own code.
 # The folders above got the files' rights, which do not let anybody but root into them.
-RUN chmod 755 models models/likeness && useradd --system --create-home reader
+RUN chmod 755 models models/likeness models/meaning && useradd --system --create-home reader
 USER reader
-RUN test -r models/likeness/model.onnx
+RUN test -r models/likeness/model.onnx && test -r models/meaning/model_quantized.onnx
 
 EXPOSE 8001
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "2"]

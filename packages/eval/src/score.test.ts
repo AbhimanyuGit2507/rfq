@@ -46,6 +46,12 @@ describe('scoring', () => {
     expect(r.failures.map((f) => f.outcome)).toEqual(['wrong_match', 'not_suggested']);
   });
 
+  it('tells how often the right item was the first suggestion', () => {
+    const lines = [{ text: 'a', expect: 'A' }, { text: 'b', expect: 'B' }, { text: 'c', expect: 'choose', offers: ['C'] }];
+    const r = scoreCases([{ case: { id: 'x', via: 'body', content: '', lines }, actual: [actual(null, ['A', 'B']), actual(null, ['A', 'B']), actual(null, ['C'])] }]);
+    expect(r).toMatchObject({ suggestionRecall: 1, firstSuggestion: 0.5 });
+  });
+
   it('counts a line the buyer never asked for', () => {
     const r = scoreCases([
       {

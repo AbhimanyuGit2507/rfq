@@ -3,6 +3,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
+import { MeaningService } from '../catalog/meaning.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 
 const PASSAGE = 800;
@@ -29,6 +30,7 @@ export class AssistantDocuments {
   constructor(
     private readonly tenancy: TenancyService,
     private readonly embeddings: EmbeddingService,
+    private readonly meanings: MeaningService,
     private readonly audit: AuditService,
   ) {}
 
@@ -48,6 +50,8 @@ export class AssistantDocuments {
       }
       await this.audit.log(tx, { tenantId: p.tenantId, actorType: 'user', actorId: p.userId, action: 'assistant.document_added', entity: 'tenant_document', entityId: id, after: { title: p.title } });
     });
+    // Without it the text is found by its words, and the hourly round makes up for it.
+    await this.meanings.readSoon(p.tenantId);
     return { id };
   }
 

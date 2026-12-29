@@ -5,7 +5,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import { unitCode } from '@cd/contracts';
-import { DEFAULT_PACK, PACK_IDS, loadDefaultPack, searchWords, type LoadedVerticalPack } from '@cd/vertical-packs';
+import { DEFAULT_PACK, PACK_IDS, loadDefaultPack, notOnItem, searchWords, type LoadedVerticalPack, type Terms } from '@cd/vertical-packs';
 import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { removeExample, SAMPLE } from '../workspace/example.js';
@@ -17,6 +17,8 @@ import { StorageService } from '../storage/storage.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { EmbeddingService, formatPgVector } from './embedding.service.js';
+import { KnowledgeService } from '../knowledge/knowledge.service.js';
+import { MeaningService } from './meaning.service.js';
 import { mergeSpecs, normId, sanitiseTsTokens } from './normalise.js';
 
 export interface CatalogSearchRow {
@@ -38,6 +40,8 @@ export interface CatalogSearchRow {
   is_active: boolean;
   rrf: number;
   tier?: number;
+  /** Its place among the items nearest in meaning to the line, from 1. */
+  meaning_place?: number;
 }
 
 interface UnitThere {
@@ -125,6 +129,8 @@ export class CatalogService {
     private readonly tenancy: TenancyService,
     private readonly storage: StorageService,
     private readonly embeddings: EmbeddingService,
+    private readonly meanings: MeaningService,
+    private readonly knowledge: KnowledgeService,
     private readonly audit: AuditService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {}
@@ -475,6 +481,7 @@ export class CatalogService {
       });
     }, { timeoutMs: IMPORT_MS });
     await this.readAgainIfChanged(params.tenantId, packId);
+    await this.meanings.readSoon(params.tenantId);
 
     return {
       importId: imp.id,
@@ -490,7 +497,7 @@ export class CatalogService {
   /** For a company that keeps its items here. Where an ERP keeps them, the next reading would undo the change. */
   async changeItem(params: { tenantId: string; userId: string; itemId: string; change: ItemChange }) {
     const { change } = params;
-    return this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const changed = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const before = await tx.catalogItem.findUnique({ where: { id: params.itemId } });
       if (!before) throw new AppError('NOT_FOUND', 'Catalog item not found', HttpStatus.NOT_FOUND);
       if (await tx.erpConnection.findFirst({ where: { status: { not: 'disconnected' } }, select: { id: true } })) {
@@ -531,6 +538,8 @@ export class CatalogService {
       });
       return after;
     });
+    await this.meanings.readSoon(params.tenantId);
+    return changed;
   }
 
   /** Tiered Retrieval SQL (ADR-011 & ADR-012 §14.2). Runs inside active withTenant tx. */
@@ -542,17 +551,27 @@ export class CatalogService {
       extractedAttrs: Record<string, unknown>;
       packId?: string;
       limit?: number;
+      /** What the line means, from MeaningService. Without it the words alone are searched. */
+      meaning?: string | null;
+      /** Wordings that mean the same, so that a line finds an item by its other names. */
+      terms?: Terms;
     },
   ): Promise<{ candidates: CatalogSearchRow[]; tierUsed: number }> {
     const pack = loadDefaultPack(params.packId ?? DEFAULT_PACK);
     const words = sanitiseTsTokens(params.cleanedQuery);
     // "with" and "in" stand in nearly every name, and would have nearly every item ranked.
     const telling = words.filter((w) => !pack.spec.filler_words.includes(w));
-    const tokens = [...new Set([...(telling.length > 0 ? telling : words), ...sanitiseTsTokens(searchWords(params.cleanedQuery).join(' '))])];
+    const tokensWith = (terms?: Terms) => [...new Set([...(telling.length > 0 ? telling : words), ...sanitiseTsTokens(searchWords(params.cleanedQuery, terms).join(' '))])];
+    const tokens = tokensWith(params.terms);
+    // For the step that ranks the whole catalog, where each further word is felt.
+    const said = tokensWith();
     const queryVec = this.embeddings.hashEmbed(
       `${params.cleanedQuery} ${Object.entries(params.extractedAttrs).map(([k, v]) => `${k}=${v}`).join(' ')}`,
     );
     const vecStr = formatPgVector(queryVec);
+    // Items of any filter below, so they are looked up once.
+    const nearest = params.meaning ? await this.meanings.nearest(tx, params.tenantId, params.meaning) : [];
+    const placeOf = new Map(nearest.map((id, i) => [id, i + 1]));
 
     const runTierQuery = async (
       categorical: Record<string, unknown>,
@@ -565,6 +584,7 @@ export class CatalogService {
         tokens.length > 0 ? tokens : ['_none_'],
         vecStr,
         JSON.stringify(categorical),
+        nearest,
       ];
       let rangeSql = '';
       for (const nr of numericRanges) {
@@ -622,9 +642,19 @@ export class CatalogService {
           FROM near WHERE likeness >= ${MIN_LIKENESS}
           ORDER BY likeness DESC, sku LIMIT 50
         ),
+        meant AS (
+          SELECT id, row_number() OVER (ORDER BY place) AS r
+          FROM unnest($6::uuid[]) WITH ORDINALITY AS n(id, place) JOIN filt USING (id)
+        ),
         fused AS (
-          SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
-          FROM (SELECT id, r FROM lex UNION ALL SELECT id, r FROM fts WHERE r <= 50 UNION ALL SELECT id, r FROM vec WHERE r <= 50) u
+          SELECT id, sum(weight / (60 + r))::float8 AS rrf
+          FROM (
+            SELECT id, r, 1.0 AS weight FROM lex
+            UNION ALL SELECT id, r, 1.0 FROM fts WHERE r <= 50
+            UNION ALL SELECT id, r, 1.0 FROM vec WHERE r <= 50
+            -- Measured on lines of real buyers: what is meant finds more than any of the others.
+            UNION ALL SELECT id, r, 2.0 FROM meant WHERE r <= 50
+          ) u
           GROUP BY id
         )
         SELECT c.id, c.erp_item_id, c.sku, c.mpn, c.name, c.description, c.category_code, c.brand,
@@ -686,7 +716,7 @@ export class CatalogService {
     }
     if (rows.length < 5) await widen(3, () => runTierQuery({}, [], []));
 
-    // Always union top-10 unfiltered lexical results (tier=0, §14.2), if there is room for any
+    // Always union top-10 unfiltered results by word and by meaning (tier=0, §14.2), if there is room for any
     const limit = params.limit ?? 25;
     const lexUnfiltered = rows.length >= limit ? [] : await tx.$queryRawUnsafe<CatalogSearchRow[]>(
       `
@@ -708,21 +738,26 @@ export class CatalogService {
         ORDER BY likeness DESC, sku LIMIT 10
       ),
       fused AS (
-        SELECT id, sum(1.0 / (60 + r))::float8 AS rrf
-        FROM (SELECT id, r FROM lex UNION ALL SELECT id, r FROM fts WHERE r <= 10) u
+        SELECT id, sum(weight / (60 + r))::float8 AS rrf
+        FROM (
+          SELECT id, r, 1.0 AS weight FROM lex
+          UNION ALL SELECT id, r, 1.0 FROM fts WHERE r <= 10
+          UNION ALL SELECT id, r, 2.0 FROM unnest($4::uuid[]) WITH ORDINALITY AS n(id, r) WHERE r <= 10
+        ) u
         GROUP BY id
       )
       SELECT c.id, c.erp_item_id, c.sku, c.mpn, c.name, c.description, c.category_code, c.brand,
              c.specs, c.specs_overrides, c.base_uom, c.uom_conversions,
              c.list_price::text, c.standard_cost::text, c.qty_available_cache::text, c.is_active,
              f.rrf
-      FROM fused f JOIN public.catalog_items c ON c.id = f.id
+      FROM fused f JOIN public.catalog_items c ON c.id = f.id AND c.is_active
       ORDER BY f.rrf DESC, c.sku
       LIMIT 10
       `,
       params.tenantId,
       params.cleanedQuery,
-      tokens.length > 0 ? tokens : ['_none_'],
+      said.length > 0 ? said : ['_none_'],
+      nearest,
     );
 
     const byId = new Map<string, CatalogSearchRow>();
@@ -733,15 +768,17 @@ export class CatalogService {
       }
     }
 
-    return { candidates: Array.from(byId.values()).slice(0, limit), tierUsed };
+    const candidates = Array.from(byId.values(), (c) => ({ ...c, meaning_place: placeOf.get(c.id) })).slice(0, limit);
+    return { candidates, tierUsed };
   }
 
   async searchManual(params: { tenantId: string; q: string; attrs?: Record<string, unknown> }) {
-    return this.tenancy.withTenant(params.tenantId, async (tx) => {
-      const trimmed = params.q.trim();
-      if (!trimmed) {
-        return tx.catalogItem.findMany({ where: { is_active: true }, take: 20, orderBy: { sku: 'asc' } });
-      }
+    const trimmed = params.q.trim();
+    if (!trimmed) {
+      return this.tenancy.withTenant(params.tenantId, (tx) => tx.catalogItem.findMany({ where: { is_active: true }, take: 20, orderBy: { sku: 'asc' } }));
+    }
+    const [meaning] = await this.meanings.forSearch(params.tenantId, [trimmed], 3_000);
+    const { exact, candidates, terms } = await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const idNorm = normId(trimmed);
       const exact = await tx.catalogItem.findMany({
         where: {
@@ -754,22 +791,24 @@ export class CatalogService {
       const packId = await tradeOf(tx);
       const pack = loadDefaultPack(packId);
       const cleaned = pack.cleanQueryText(trimmed);
-      const extractedAttrs = { ...pack.extract(trimmed), ...(params.attrs ?? {}) };
+      const terms = await this.knowledge.termsIn(tx, params.tenantId);
       const { candidates } = await this.tieredRetrievalInTx(tx, {
         tenantId: params.tenantId,
         cleanedQuery: cleaned || trimmed,
-        extractedAttrs,
+        extractedAttrs: { ...pack.extract(trimmed), ...(params.attrs ?? {}) },
         packId,
         limit: 20,
+        meaning,
+        terms,
       });
-
-      const merged = new Map<string, unknown>();
-      for (const e of exact) merged.set(e.id, e);
-      for (const c of candidates) {
-        if (!merged.has(c.id)) merged.set(c.id, c);
-      }
-      return Array.from(merged.values()).slice(0, 20);
+      return { exact, candidates, terms };
     });
+    const named = new Set(exact.map((e) => e.id));
+    // Whoever types a number wants that item, and the others matter little.
+    if (exact.length > 0) return [...exact, ...candidates.filter((c) => !named.has(c.id))].slice(0, 20);
+    const best = await this.meanings.bestFirst(trimmed, candidates);
+    // An item that has every word of it, or the same in other words, before the others.
+    const hasAll = new Set(best.filter((c) => notOnItem(trimmed, [c.name, c.description, c.sku, c.mpn, c.brand], terms).length === 0));
+    return [...best.filter((c) => hasAll.has(c)), ...best.filter((c) => !hasAll.has(c))].slice(0, 20);
   }
 }
-

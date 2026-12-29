@@ -5,6 +5,7 @@ import { isLimitedToOwn, visiblePage } from '../auth/request-visibility.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
+import { MeaningService } from '../catalog/meaning.service.js';
 import { MoneyService } from '../money/money.service.js';
 import { ResultsService } from '../reports/results.service.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
@@ -64,6 +65,7 @@ export class AssistantTools {
     private readonly money: MoneyService,
     private readonly catalog: CatalogService,
     private readonly embeddings: EmbeddingService,
+    private readonly meanings: MeaningService,
   ) {}
 
   private in<T>(who: AuthenticatedSession, fn: (tx: TenantTx) => Promise<T>): Promise<T> {
@@ -335,13 +337,11 @@ export class AssistantTools {
       name: 'search_documents', said: 'your documents',
       about: 'Passages from the company’s own documents given to the assistant, such as its freight or returns policy.',
       args: { text: 'what to look for' },
-      run: (who, a) => this.in(who, async (tx) => {
-        const vector = formatPgVector(this.embeddings.hashEmbed(a.text ?? ''));
-        const rows = await tx.$queryRaw<Array<{ title: string; content: string }>>`
-          SELECT d.title, c.content FROM public.tenant_document_chunks c JOIN public.tenant_documents d ON d.id = c.document_id
-          WHERE c.embedding IS NOT NULL ORDER BY c.embedding <=> ${vector}::vector LIMIT 4`;
-        return { data: { passages: rows }, sources: [] };
-      }),
+      run: async (who, a) => {
+        const text = a.text ?? '';
+        const passages = await this.meanings.passages(who.tenantId, text, formatPgVector(this.embeddings.hashEmbed(text)));
+        return { data: { passages }, sources: [] };
+      },
     },
   ];
 

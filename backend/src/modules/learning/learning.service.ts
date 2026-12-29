@@ -14,6 +14,7 @@ import { aliasKey, wordsOf } from '../matching/match-inputs.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { atLeast, type Example, type Guess, isTooOftenWrong, LATELY, Learner, MOST_EXAMPLES, type Proof, prove, TARGET } from './learner.js';
+import { forgetTermsFromQuotes } from '../knowledge/forget.js';
 
 /** Longer texts are left alone: a size that stands after this must not be overlooked, and few are written twice. */
 const LONGEST = 300;
@@ -357,6 +358,7 @@ export class LearningService {
       await this.stateOf(tx, actor.tenantId);
       const { count: lines } = await tx.learningExample.deleteMany({});
       await tx.learningImport.deleteMany({});
+      await forgetTermsFromQuotes(tx);
       await tx.learningState.update({ where: { tenant_id: actor.tenantId }, data: { proof: Prisma.DbNull, proved_at: null, test_asked_at: new Date(), may_fill: false, fill_since: null, paused_at: null } });
       await this.log(tx, actor, 'learning.wiped', { lines });
       return { lines };
