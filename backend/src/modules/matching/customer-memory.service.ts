@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '../../common/errors.js';
 import { AuditService } from '../audit/audit.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
+import { forgetTermsFromQuotes } from '../knowledge/forget.js';
 
 /** Wording two customers mean the same item by is used for everyone. It takes two that agree to being remembered. */
 export const CUSTOMERS_FOR_SHARED = 2;
@@ -87,6 +88,7 @@ export class CustomerMemoryService {
       const numbers = await tx.customerPartNumber.deleteMany({ where: { customer_id: customerId, source: 'LEARNED' } });
       await this.dropSharedWithoutSupport(tx, gone.map((g) => g.raw_text_norm));
       const examples = await tx.learningExample.deleteMany({ where: { customer_id: customerId } });
+      await forgetTermsFromQuotes(tx, { customerId });
       const removed = { wordings: gone.length, numbers: numbers.count, examples: examples.count };
       // What was forgotten is not written down again here.
       await this.log(tx, actor, customerId, 'customer.memory_wiped', removed);
@@ -105,6 +107,7 @@ export class CustomerMemoryService {
         await tx.skuAlias.delete({ where: { id } });
         await tx.learningExample.deleteMany({ where: { customer_id: customerId, wording: wording.raw_text_norm } });
         await this.dropSharedWithoutSupport(tx, [wording.raw_text_norm]);
+        await forgetTermsFromQuotes(tx, { customerId, wording: wording.raw_text_norm });
       }
       await this.log(tx, actor, customerId, 'customer.memory_removed', { [kind]: 1 });
     });

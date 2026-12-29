@@ -26,6 +26,7 @@ const ROWS_AT_ONCE = 1_000;
  * included unless someone decides otherwise here.
  */
 export const NOT_EXPORTED: Readonly<Record<string, string>> = {
+  catalog_item_meanings: 'what the search by meaning keeps for each item, made from the item itself',
   llm_calls: 'records of calls to the language model',
   stage_runs: 'steps of the automatic reading, repeated in the requests',
   message_fingerprints: 'marks for finding duplicate emails',
@@ -198,7 +199,7 @@ export class ExportsService {
       FROM information_schema.columns c
       JOIN information_schema.tables t USING (table_schema, table_name)
       WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
-        AND c.udt_name NOT IN ('bytea', 'vector', 'tsvector')
+        AND c.udt_name NOT IN ('bytea', 'vector', 'halfvec', 'tsvector')
         AND c.column_name !~ '(token|secret|password|text)_hash$|_enc$|_key$'
         AND EXISTS (
           SELECT 1 FROM information_schema.columns k

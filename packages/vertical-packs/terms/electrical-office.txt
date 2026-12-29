@@ -1,0 +1,384 @@
+# electrical: devices, plates, boxes
+circuit breaker = ckt breaker = ckt brkr = circuit brkr = cir bkr = ckt bkr
+gfci = gfi = ground fault circuit interrupter = ground fault interrupter
+afci = arc fault circuit interrupter = arc fault interrupter
+electrical receptacle = electrical outlet = elec receptacle = elec outlet
+gfci receptacle = gfci outlet = gfi outlet = gfi receptacle = ground fault receptacle = ground fault outlet = gfci recept
+duplex receptacle = duplex outlet = dplx recept = duplex recept = dplx receptacle
+tamper resistant receptacle = tr receptacle = tamper resistant outlet = tr outlet = tamper resistant recept
+weather resistant receptacle = wr receptacle = weather resistant outlet = wr outlet
+specification grade = spec grade = spec grd
+single pole = 1 pole = 1p = one pole = sgl pole
+double pole = 2 pole = 2p = two pole = dbl pole
+three pole = 3 pole = 3p
+single pole single throw = spst
+single pole double throw = spdt
+double pole double throw = dpdt
+decorator switch = decora switch
+decorator wall plate = decora wall plate = decorator plate = decora plate
+dimmer switch = dimmer = dimming switch = light dimmer
+wall plate = faceplate = wall plt
+switch plate = light switch plate = light switch cover = switch cover plate
+toggle switch plate = toggle wall plate = toggle plate = toggle switch wall plate
+duplex wall plate = duplex plate = duplex receptacle plate = duplex outlet plate = duplex outlet cover = duplex receptacle wall plate
+1 gang = single gang = one gang = 1 gng
+2 gang = double gang = two gang = dual gang = 2 gng
+3 gang = triple gang = three gang = 3 gng
+4 gang = quad gang = four gang = 4 gng
+while in use cover = in use cover = bubble cover = weatherproof in use cover = weatherproof while in use cover
+weatherproof = wthrprf = weather prf = wthrproof
+weatherproof box = wp box
+weatherproof cover = wp cover
+weatherproof outlet box = bell box = wp outlet box
+junction box = j box = jct box = junct box = junc box
+4 square box = 4 sq box = 1900 box = 4 in square box
+octagon box = octagonal box = oct box
+mud ring = plaster ring
+handy box = utility box = handi box
+old work box = remodel box = remodeling box = cut in box = old work electrical box
+new work box = new construction box = new work electrical box
+ceiling fan box = fan rated box = fan box = fan rated ceiling box = ceiling fan rated box
+knockout = ko
+knockout seal = ko seal = knockout plug = ko plug
+photocell = photocontrol = photoelectric control
+occupancy sensor = occ sensor = occup sensor
+motion sensor = motion detector
+carbon monoxide detector = co detector
+extension cord = ext cord = extn cord = extension lead
+power strip = outlet strip = plug strip
+surge protector = surge suppressor = surge prot = surge suppr
+locking plug = twist lock plug = twist locking plug
+locking receptacle = twist lock receptacle = twist lock outlet = locking recept = twist locking receptacle
+locking connector = twist lock connector = twist locking connector
+attachment plug = cord cap = male cord end
+cord connector body = female cord end
+
+# electrical: panels, controls, fuses, grounding
+load center = load ctr = ld ctr = load cntr
+breaker panel = breaker box = circuit breaker panel = circuit breaker box
+main breaker = main brkr = main bkr = main circuit breaker
+main lug = main lug only = mlo
+disconnect switch = disc switch = disconnect sw = safety disconnect switch
+fusible = fused = fusable
+non fusible = non fused = unfused = non fus
+time delay fuse = slow blow fuse = slo blo fuse = time lag fuse = td fuse
+fast acting fuse = fast blow fuse = quick blow fuse = quick acting fuse = fast act fuse
+transformer = xfmr = xfrmr = xformer = trnsfmr
+magnetic starter = mag starter = magnetic motor starter = mag motor starter
+overload relay = ol relay = overload rly
+push button switch = pb switch = push btn switch = push button sw
+terminal block = term block = trml block
+wireway = wiring trough = wire gutter = electrical gutter = wire trough
+surface raceway = surface mount raceway = surface mounted raceway
+meter socket = meter base = meter can = meter pan
+ground rod = grounding rod = earth rod = gnd rod = grd rod
+acorn clamp = acorn ground clamp = acorn ground rod clamp
+ground wire = grounding wire = gnd wire = earth wire
+explosion proof = xp = ex proof = expl proof = exp proof = exp prf
+normally open = n/o = n.o.
+normally closed = n/c = n.c.
+low voltage = low volt = lv = lo volt
+high voltage = high volt = hi volt
+clamp meter = clamp ammeter = amp clamp meter
+non contact voltage tester = ncvt = non contact voltage detector = non contact volt tester
+
+# electrical: connectors, wire and cable
+wire nut = twist on wire connector = marrette = twist on wire nut
+butt splice = butt connector = butt splice connector = butt splice terminal
+ring terminal = ring tongue terminal = ring term
+quick disconnect terminal = quick disconnect term = quick connect terminal = push on terminal = slip on terminal = qd terminal
+wire ferrule = bootlace ferrule = wire end ferrule = cord end ferrule = cord end terminal
+split bolt = split bolt connector = bug nut
+heat shrink tubing = heat shrink tube = shrink tubing = shrink tube
+electrical tape = electric tape = elec tape = electricians tape
+cable tie = zip tie = tie wrap = ty wrap = ty rap = cable zip tie = zip strap
+split loom = split loom tubing = split wire loom = split corrugated loom
+nm-b cable = nm cable = romex = romex cable = romex wire = nonmetallic sheathed cable = nmb wire
+uf-b cable = uf cable = underground feeder cable = uf wire = ufb wire
+mc cable = metal clad cable
+bx cable = type ac cable
+tray cable = type tc cable
+thermostat wire = thermostat cable = tstat wire = tstat cable
+landscape lighting wire = landscape lighting cable = landscape wire = landscape cable = low voltage landscape wire
+speaker wire = speaker cable = spkr wire = spkr cable
+coaxial cable = coax cable = coax
+copper clad aluminum = cca = copper clad alum
+stranded wire = strd wire = strnd wire = str wire
+solid wire = sld wire = sol wire
+non insulated = uninsulated = non insul = uninsul
+direct burial = direct bury = direct burial rated
+plenum cable = plenum rated cable = plen cable = plnm cable
+2 conductor = two conductor = 2 cond = 2/c
+3 conductor = three conductor = 3 cond = 3/c
+4 conductor = four conductor = 4 cond = 4/c
+with ground = w/gnd = w/g = w/grd
+kcmil = mcm
+romex staple = nm cable staple = nm staple
+fish tape = electricians fish tape = electrical fish tape = wire fish tape
+pull tape = mule tape
+wire pulling lubricant = wire lube = wire pulling lube = cable pulling lubricant = pulling lube = cable pulling lube
+duct seal compound = duct seal = duct seal putty
+
+# conduit and fittings
+emt = electrical metallic tubing = thinwall conduit = emt conduit = emt pipe = emt tubing
+rigid metal conduit = rmc = rigid metallic conduit
+galvanized rigid conduit = grc = rigid galvanized conduit = galvanized rigid steel conduit = rgs conduit = grs conduit = galv rigid conduit
+intermediate metal conduit = imc = imc conduit = intermediate metallic conduit
+flexible metal conduit = fmc = greenfield = flex metal conduit = flexible metallic conduit
+liquidtight flexible metal conduit = lfmc = liquidtight flexible metallic conduit = liquidtight flex metal conduit
+liquidtight flexible nonmetallic conduit = lfnc = nonmetallic liquidtight conduit = liquidtight nonmetallic conduit
+liquidtight = liq tight = lqd tight = liquid tite
+electrical nonmetallic tubing = ent conduit = smurf tube = smurf tubing = ent tubing = smurf pipe
+pvc conduit = pvc electrical conduit = pvc elec conduit
+compression connector = comp connector = compression conn = compr connector = comp conn
+compression coupling = comp coupling = compression cplg = compr coupling = comp cplg
+conduit body = condulet = conduit outlet body
+lb conduit body = lb fitting = lb condulet
+minerallac hanger = minerallac strap = minerallac clamp = minerallac
+strut channel = unistrut = unistrut channel = channel strut
+strut clamp = unistrut clamp = strut pipe clamp
+strut nut = channel nut = unistrut nut = strut channel nut
+cord grip = cable gland = cord grip connector
+weatherhead = service entrance cap = service entrance head = service head = entrance cap
+
+# lighting
+led = light emitting diode
+led bulb = led light bulb
+fluorescent = fluor = florescent = flourescent = fluorescnt
+fluorescent tube = fluorescent light tube = fluor tube = fluorescent tube lamp
+compact fluorescent = cfl = compact fluorescent lamp = compact fluor = cfl bulb = compact fluorescent bulb
+incandescent = incand = incan
+metal halide = mh = mtl halide
+high pressure sodium = hps = hi pressure sodium
+high intensity discharge = hid
+high output = ho
+ballast = blst = ballst
+programmed start = program start = prog start
+type b led tube = ballast bypass led tube = direct wire led tube
+plug and play led tube = ballast compatible led tube
+medium base = e26 = medium screw base
+candelabra base = e12 = cand base = candelabra screw base
+mogul base = e39 = mog base = mogul screw base
+medium bi pin = g13
+mini bi pin = g5 = miniature bi pin
+cool white = cool wht = cl wht
+warm white = warm wht = wm wht
+dimmable = dimm = dimable
+light fixture = lighting fixture = luminaire = ltg fixture = light fixt = lt fixture
+illuminated exit sign = lighted exit sign = exit light = lit exit sign
+emergency light = emergency lighting unit = emerg light = emer light = emergency lt
+exit emergency combo = exit sign emergency light combo = exit emergency light combo
+recessed light = pot light = recessed downlight = high hat light
+recessed housing = recessed can housing = can housing
+canless downlight = wafer light = canless recessed light = wafer downlight = canless recessed downlight
+wall pack = wall pak = wall pack light = wall pack fixture
+flood light = flood lt = fld light = fld lt
+high bay = hi bay = high bay light = high bay fixture = hi bay light
+vapor tight light = vapor tight fixture = vapor proof light = vapor proof fixture = vapor tight light fixture
+wraparound light = wrap light = wraparound fixture = wrap fixture
+led tape light = led tape = led ribbon light
+under cabinet light = under cabinet fixture = under counter light = under cabinet lighting
+trouble light = drop light = trouble lamp
+lampholder = light socket = lamp socket = bulb socket = light bulb socket
+tombstone socket = tombstone lampholder = fluorescent lampholder = fluorescent socket
+
+# batteries
+battery = batt = btry = batry
+lithium ion = li ion = lith ion
+nickel metal hydride = nimh
+nickel cadmium = nicad = nicd
+sealed lead acid = sla
+coin cell battery = coin cell = coin battery
+rechargeable = rechargable = rechg = rechrg
+
+# network and it
+ethernet cable = network cable = lan cable
+ethernet patch cable = ethernet patch cord = network patch cable = network patch cord = rj45 patch cable = rj45 patch cord = lan patch cable
+cat5e = category 5e
+cat6 = category 6
+cat6a = category 6a
+rj45 plug = rj45 modular plug = 8p8c plug = 8p8c modular plug
+shielded = shld = shldd
+unshielded twisted pair = utp
+shielded twisted pair = stp
+fiber optic = fibre optic = f/o = fbr optic
+fiber optic patch cable = fiber patch cable = fiber patch cord = fiber optic patch cord = fiber jumper = fiber optic jumper
+single mode = smf = single mode fiber
+multimode = mmf = multimode fiber
+network switch = ethernet switch = lan switch
+gigabit ethernet = gige = gbe = gigabit = gigabit enet
+power over ethernet = poe
+wireless access point = wap = wifi access point = wireless ap
+rack mount = rack mountable = rack mounted = rack mt = rack mnt
+rack blanking panel = rack filler panel = blank rack panel = rack blank panel
+uninterruptible power supply = ups = ups battery backup = uninterruptable power supply = battery backup ups
+power distribution unit = pdu
+usb flash drive = thumb drive = flash drive = usb stick = jump drive = pen drive = usb thumb drive
+solid state drive = ssd = solid state disk
+hard drive = hdd = hard disk drive = hard disk
+micro sd card = micro sd = microsd memory card
+laptop docking station = laptop dock = notebook docking station
+monitor arm = monitor mount arm = monitor arm mount
+mouse pad = mouse mat
+keyboard = kybd = keybd = kbd
+keyboard and mouse combo = keyboard mouse set
+monitor privacy screen = monitor privacy filter = screen privacy filter = computer privacy screen
+network video recorder = nvr
+compressed air duster = canned air = gas duster = compressed gas duster = aerosol duster
+barcode scanner = barcode reader
+two way radio = walkie talkie = 2 way radio
+printed circuit board = pcb = pc board
+desoldering braid = solder wick = desoldering wick = solder braid
+desoldering pump = solder sucker
+alligator clip = crocodile clip = gator clip = croc clip
+
+# printers and toner
+toner cartridge = laser toner cartridge = laser toner = toner cart = toner cartg
+ink cartridge = inkjet cartridge = ink cart = printer ink cartridge = ink cartg
+drum unit = imaging drum = drum cartridge = image drum
+waste toner container = waste toner bottle = waste toner box = waste toner cartridge = toner collection unit
+fuser unit = fuser assembly = fusing unit
+high yield = hi yield = high yld = hi yld
+remanufactured = reman = remanuf = remfg = remfd = remanufd
+multifunction printer = mfp = all in one printer = aio printer
+thermal transfer ribbon = ttr = thermal xfer ribbon
+label maker tape = label tape = labeler tape
+
+# paper
+copy paper = copier paper = printer paper = photocopy paper = copy machine paper
+letter size paper = 8.5 x 11 paper = 8 1/2 x 11 paper = ltr paper
+tabloid paper = 11 x 17 paper = ledger size paper
+3 hole punched paper = 3 hole drilled paper = pre punched 3 hole paper = three hole punched paper
+carbonless paper = ncr paper = carbonless copy paper = no carbon required paper
+cash register roll = register roll = register tape = cash register tape = receipt roll = receipt paper roll = pos roll = cash register paper = receipt paper
+thermal receipt paper = thermal receipt roll = thermal register roll = thermal cash register roll = thermal pos roll = thermal receipt paper roll
+adding machine roll = adding machine tape = adding machine paper = calculator roll = calculator tape = calculator paper roll
+easel pad = flip chart pad = flip chart paper pad = easel chart pad
+sticky note = post it note = self stick note = post it = adhesive note = self adhesive note
+filler paper = loose leaf paper = notebook paper = loose leaf filler paper = binder paper
+graph paper = quadrille paper = quad paper = grid paper = quad ruled paper = graph ruled paper
+composition book = composition notebook = comp book = comp notebook
+spiral notebook = wirebound notebook = spiral bound notebook = coil notebook
+college ruled = college rule = medium ruled = medium rule
+
+# writing and desk supplies
+ballpoint pen = ballpt pen = biro
+retractable pen = click pen = clicker pen
+felt tip pen = porous point pen = fiber tip pen = felt pen = porous tip pen
+marker = mkr = mrkr
+permanent marker = perm marker = perm mkr = permanent mkr
+dry erase marker = whiteboard marker = dry wipe marker = dry erase mkr
+dry erase board = whiteboard = marker board = dry wipe board = dry erase whiteboard
+highlighter = hi lighter = hiliter = highlighter marker = highlighter pen
+mechanical pencil = automatic pencil = mech pencil
+no 2 pencil = #2 pencil = number 2 pencil = hb pencil
+colored pencil = coloured pencil
+fine point = fine tip = fine pt = fn pt
+chisel tip = chisel point = chsl tip
+correction fluid = correction liquid = white out fluid
+correction tape = white out tape = wite out tape
+transparent tape = transp tape
+staple remover = staple puller
+paper clip = gem clip
+binder clip = foldback clip
+thumbtack = drawing pin
+rubber band = elastic band
+laminating pouch = lamination pouch = laminator pouch = laminate pouch
+desk pad calendar = blotter calendar = desk blotter calendar = desk calendar pad
+badge holder = id badge holder = name badge holder = id card holder = name tag holder
+badge reel = id badge reel = retractable badge reel = retractable badge holder = id reel
+self inking stamp = self inker = self ink stamp
+stamp pad = ink pad = stamp ink pad
+counterfeit detector pen = counterfeit pen = counterfeit money pen = counterfeit bill detector pen
+
+# filing and binders
+manila = manilla
+hanging file folder = hanging folder = hanging file
+file folder label = file label = filing label = folder label
+file cabinet = filing cabinet = file cab = filing cab
+lateral file cabinet = lateral file = lateral filing cabinet
+mobile pedestal = mobile pedestal file = mobile file pedestal = mobile ped
+bankers box = record storage box = file storage box = bankers storage box
+1/3 cut = 1/3 cut tab = one third cut = third cut
+3 ring binder = three ring binder
+view binder = clear view binder = clear overlay binder
+binder divider = index divider = tab divider = divider tab = index tab divider
+sheet protector = page protector = sht protector
+2 pocket folder = twin pocket folder = two pocket folder = double pocket folder
+
+# envelopes
+envelope = env = envl = envlp
+no 10 envelope = #10 envelope = number 10 envelope
+catalog envelope = open end envelope
+booklet envelope = open side envelope
+interoffice envelope = interdepartmental envelope = inter department envelope = inter dept envelope = interoffice mail envelope
+
+# school and craft
+foam core board = foamcore = foam centered board
+chenille stem = pipe cleaner = chenille stick
+craft stick = popsicle stick = wood craft stick = wooden craft stick
+wiggle eye = googly eye = google eye = wiggly eye
+tagboard = oaktag
+
+# furniture
+office chair = desk chair = computer chair
+guest chair = visitor chair
+stacking chair = stackable chair = stack chair
+folding table = fold up table = foldable table
+conference table = conf table = meeting table = boardroom table
+
+# signs and labels
+reflective = rflctv = reflctv = refl
+photoluminescent = glow in the dark = photolum
+double sided = dbl sided = 2 sided = two sided = double side
+single sided = sgl sided = 1 sided = one sided = single side
+sandwich board sign = sandwich board
+wet floor sign = caution wet floor sign = wet floor caution sign
+handicap parking sign = handicapped parking sign = accessible parking sign = disabled parking sign = ada parking sign
+lockout tagout = loto
+safety data sheet = sds = msds = material safety data sheet
+address label = mailing label = mailing address label
+price gun = pricing gun = price label gun = price labeler = pricing labeler
+tagging gun = tag gun = tag attacher gun
+tagging barb = tag barb = tagging gun barb = tagging gun fastener
+
+# packaging and shipping
+packing tape = packaging tape = carton sealing tape = box sealing tape = shipping tape = carton tape = box tape
+water activated tape = gummed tape = gummed paper tape = water activated paper tape
+filament tape = filament strapping tape
+double sided tape = double stick tape = double faced tape = dbl sided tape = double coated tape = 2 sided tape = two sided tape
+tape gun = packing tape gun = tape gun dispenser
+bubble wrap = bubble cushioning = air bubble wrap = air bubble cushioning = bubble cushion wrap
+packing peanut = packaging peanut = shipping peanut = loose fill peanut
+stretch wrap = stretch film = pallet wrap = pallet stretch wrap = stretch wrap film
+hand stretch wrap = hand stretch film = hand wrap film = hand grade stretch wrap
+corrugated box = cardboard box = shipping box = corrugated carton = cardboard carton = corr box = corrugated shipping box
+regular slotted carton = rsc = regular slotted container = rsc box
+gaylord box = gaylord = gaylord container
+kraft = krft
+bubble mailer = bubble envelope = bubble lined mailer = bubble padded mailer = bubble padded envelope
+padded mailer = padded envelope = cushioned mailer = cushioned envelope
+poly mailer = polyethylene mailer = poly mailing bag = poly shipping bag = poly mailer bag
+mailing tube = shipping tube = poster tube = mail tube
+polyethylene = polyeth
+poly bag = polyethylene bag = pe bag
+reclosable bag = zip lock bag = zip top bag = recloseable bag = zip seal bag = reclosable poly bag = zipper bag = ziploc bag
+static shielding bag = static shield bag = esd shielding bag = esd shield bag
+packing list envelope = packing slip envelope = packing list pouch = packing slip pouch
+steel strapping = steel banding = metal strapping = metal banding
+strapping seal = banding seal = strap seal
+strapping tensioner = banding tensioner = strap tensioner
+edge protector board = edge board = angle board = v board
+box cutter = carton cutter = case cutter = box knife = box opener
+
+# short forms on item lists
+assorted = asst = asstd = astd = asrtd = asst clrs = assorted clrs = assrtd
+black = blk = blck
+white = wht = whi
+yellow = yel = ylw = yllw
+gray = grey = gry
+flush mount = flush mounted = flush mt = flush mtd
+ceiling mount = ceiling mounted = clg mt = ceiling mtd = clg mount
+general purpose = gen purpose = gen purp
+commercial grade = comm grade = coml grade = comml grade
+reinforced = reinf = reinfd = rnfrcd

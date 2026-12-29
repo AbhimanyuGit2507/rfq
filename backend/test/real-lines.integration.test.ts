@@ -3,7 +3,8 @@ import path from 'node:path';
 import { type ActualLine, type EvalCase, type ExpectedLine, scoreCases } from '@cd/eval';
 import { describe, expect, it } from 'vitest';
 import { print } from './distributor-flow.js';
-import { startStack } from './harness.js';
+import { MeaningService } from '../src/modules/catalog/meaning.service.js';
+import { startStack, TENANT } from './harness.js';
 
 /**
  * Lines that real public buyers wrote, read by hand, against a catalog with near misses. The lines are other people's
@@ -36,6 +37,13 @@ describe.each(trades)('real lines: %s', (trade) => {
     try {
       await s.api('patch', '/v1/settings', { verticalPack: packFor(data) }).expect(200);
       await s.importCatalog(['Item Number,Description,U/M,Price', ...data.items.map((i) => [i.sku, quoted(i.name), 'EA', '1.00'].join(','))].join('\n'));
+      // As it is some minutes after a company has loaded its items.
+      const read = async () => {
+        const { items, read } = await s.get(MeaningService).progress(TENANT);
+        return items > 0 && items === read;
+      };
+      for (let i = 0; i < 600 && !(await read()); i++) await new Promise((r) => setTimeout(r, 1_000));
+      expect(await read()).toBe(true);
       await s.addCustomer({ erpId: 'R-1', name: 'Public Buyer', domain: 'buyer.test' });
 
       const results: Array<{ case: EvalCase; actual: ActualLine[] }> = [];
@@ -68,5 +76,5 @@ describe.each(trades)('real lines: %s', (trade) => {
     } finally {
       await s.close();
     }
-  }, provider ? 3_600_000 : 600_000);
+  }, provider ? 3_600_000 : 1_200_000);
 });

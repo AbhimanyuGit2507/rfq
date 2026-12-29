@@ -39,6 +39,7 @@ import { quoteWritten } from '../orders/acceptance.js';
 import { logJson } from '../../common/logger.js';
 import { AuditService } from '../audit/audit.service.js';
 import { EmbeddingService, formatPgVector } from '../catalog/embedding.service.js';
+import { MeaningService } from '../catalog/meaning.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { mergeSpecs, normId } from '../catalog/normalise.js';
 import { EventsGateway } from '../events/events.gateway.js';
@@ -112,6 +113,7 @@ export class ErpService {
     private readonly audit: AuditService,
     private readonly events: EventsGateway,
     private readonly embeddings: EmbeddingService,
+    private readonly meanings: MeaningService,
     private readonly catalog: CatalogService,
     @InjectQueue(QUEUES.ERP_SYNC) private readonly syncQueue: Queue,
   ) {}
@@ -695,6 +697,7 @@ export class ErpService {
       );
     }
     await this.catalog.readAgainIfChanged(tenantId, packId);
+    await this.meanings.readSoon(tenantId);
     return seenIds.length;
   }
 

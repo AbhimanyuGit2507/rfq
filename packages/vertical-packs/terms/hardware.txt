@@ -1,0 +1,757 @@
+# materials
+stainless steel = ss = stnls = sst = stainless = stainls stl
+304 stainless steel = 304 ss = ss304 = t304 stainless = 304 stainless
+316 stainless steel = 316 ss = ss316 = t316 stainless = 316 stainless
+aluminum = aluminium = alum = alumn = alumin
+brass = brs
+bronze = brz = brnz
+copper = cu = coppr = copr = cppr
+steel = stl
+nickel = nkl = nckl
+carbon steel = carbon stl = carb stl
+alloy steel = alloy stl = aly stl
+forged steel = forged stl = fgd stl
+cold rolled steel = cold rolled stl = crs
+high speed steel = hss = hi speed steel = high spd steel
+cast iron = cst iron
+ductile iron = duct iron
+malleable iron = malleable = mall iron = mall
+cobalt = cblt
+silicon carbide = sic = sil carbide
+aluminum oxide = alum oxide = alum ox = alox = aluminium oxide
+zirconia alumina = zirconia = alumina zirconia = zirc alumina
+nitrile rubber = nitrile = nbr = buna-n = buna n rubber = nitril
+fkm = viton = fpm = fluoroelastomer = fluorocarbon rubber
+ptfe = teflon = polytetrafluoroethylene
+neoprene = neop = polychloroprene = neopr
+acetal = pom = polyoxymethylene = polyacetal
+nylon = nyln = nyl = polyamide
+polypropylene = polypro = polyprop = pp
+polyurethane = urethane = pu
+high density polyethylene = hdpe
+low density polyethylene = ldpe
+uhmw = uhmwpe = uhmw polyethylene = ultra high molecular weight polyethylene = uhmw-pe
+pex = cross linked polyethylene
+cpvc = chlorinated pvc = chlorinated polyvinyl chloride
+fiberglass = fibreglass = fbrgls = fiberglas = fbgls
+rubber = rbr
+lead free = no lead = ld free
+bi-metal = bi-met
+
+# finishes
+galvanized = galv = galvd = galvanised
+hot dip galvanized = hot dipped galvanized = hdg = hot dip galv = hot dipped galv
+electro galvanized = electro galv
+zinc plated = zp = zinc pltd = zinc plt = zn plated
+yellow zinc = zinc yellow = yellow zinc plated = zinc yellow chromate = yz
+black oxide = blk oxide = blk ox = black ox
+black phosphate = blk phosphate = blk phos
+nickel plated = nickel pltd = nkl pltd
+chrome = chrm
+chrome plated = chrome pltd = chrome plt = chr pltd
+plated = pltd
+coated = ctd = coatd
+painted = pntd
+polished = plshd
+brushed = brshd
+satin = satn
+finish = fnsh
+anodized = anodised = anod
+powder coated = powder coat = powder ctd = pwdr ctd = pwdr coated
+plain finish = unplated
+polished chrome = bright chrome = us26
+satin chrome = dull chrome = us26d = 26d
+polished brass = bright brass = us3
+satin brass = us4
+satin bronze = us10
+oil rubbed bronze = us10b = orb
+satin nickel = us15
+polished nickel = bright nickel = us14
+polished stainless steel = bright stainless steel = us32
+satin stainless steel = us32d = 32d
+brushed nickel = brshd nickel = brushed nickle
+prime coated = primed = prime coat
+
+# shapes and general words
+round = rnd
+square = sq = sqr
+rectangular = rect = rectangle = rctnglr = rectang
+hex = hexagon = hexagonal
+straight = strght
+tapered = tprd
+corrugated = corrug = corrgtd = corrg
+perforated = perf = perfd
+diameter = dia = diam
+inside diameter = id = inside dia = inner diameter = inner dia
+outside diameter = od = o.d. = outside dia = outer diameter = outer dia
+thickness = thk = thick = thknss
+length = lgth = len
+heavy duty = hvy dty = hvy duty = heavy dty = hvy dy
+light duty = lt duty = lt dty = lite duty = light dty = lght duty
+medium duty = med dty
+extra heavy = extra hvy = xhvy
+right angle = rt angle
+left hand = lh
+double = dbl = dble
+single = sgl = sngl
+center = centre = ctr
+adjustable = adj = adjstbl
+replacement = repl = rplcmnt = rplcmt = replcmnt
+universal = univ = unvrsl
+standard = std = stnd
+pneumatic = pneu = pneum
+hydraulic = hyd = hydr = hydrlc
+mechanical = mech
+magnetic = mgntc
+insulated = insltd = insultd
+flexible = flex = flexbl
+seamless = smls = seamlss = smlss = seamls
+swivel = swvl = swiv
+high temperature = high temp = hi temp
+high pressure = hi press = high press = hi pressure
+high efficiency = hi eff = high eff = hi efficiency
+corrosion resistant = corr resistant = corr res
+tamper resistant = tamper proof = tmpr res
+vandal resistant = vandal proof
+wall mount = wall mounted = wall mnt = wall mtd = wall mt
+surface mount = surface mounted = surf mnt = surf mtd = surf mt = surf mount = surface mtd
+floor mount = floor mounted = flr mnt = flr mtd
+assembly = assy = asm = asmbly = assm
+adapter = adaptor = adpt = adptr = adapt
+connector = conn = connctr = cnctr
+fitting = ftg = fttg
+bracket = brkt = brckt
+cover = cvr
+handle = hndl = hdl
+housing = hsg = hsng
+sleeve = slv = sleev
+spring = sprg = sprng
+gasket = gskt = gsket
+wheel = whl
+clamp = clmp
+hanger = hngr = hgr
+cylinder = cyl = cylndr
+regulator = rgltr = regltr
+gauge = gage
+control = ctrl = cntrl = cntl
+switch = swtch
+heater = htr = heatr
+filter = fltr = filt = filtr
+valve = vlv = valv
+pump = pmp
+lubricant = lube = lubr
+cartridge = cartr = crtrdg
+diaphragm = diaph
+actuator = actr = actuatr
+
+# threads and ends
+thread = thd = thrd
+threaded end = screwed end = scrd end = thd end = thrd end
+unc = nc = unified national coarse = national coarse
+unf = nf = unified national fine = national fine
+coarse thread = coarse thd = crs thd = coarse thrd
+fine thread = fine thd = fine thrd
+right hand thread = rh thread = rh thd
+left hand thread = lh thread = lh thd = reverse thread
+fully threaded = full thread = full thd = fully thd
+partially threaded = partial thread = partial thd = part thd
+teeth per inch = tpi
+npt = national pipe thread = national pipe taper
+female npt = fnpt = fpt = fip = female pipe thread = female iron pipe
+male npt = mnpt = mpt = mip = male pipe thread = male iron pipe
+garden hose thread = ght = ght thread
+female garden hose thread = fght = fht = female hose thread = female ght
+male garden hose thread = mght = mht = male hose thread = male ght
+national standard thread = nst = national standard hose thread
+british standard pipe taper = bspt = british standard pipe tapered
+british standard pipe parallel = bspp
+compression = comp
+female = fem = fml
+sweat = swt = solder joint = solder end
+spigot = spgt
+no hub = hubless
+barbed = barb = brb
+socket weld = socket welded
+butt weld = butt welded = bw
+flange = flg = flng
+flanged = flgd = flngd
+grooved = grvd = groovd
+push to connect = ptc = push fit = push-to-conn
+threaded both ends = tbe = thd both ends
+threaded one end = thd one end
+plain both ends = pbe
+threaded and coupled = t&c = thd & cpld
+raised face = rf = r.f.
+
+# grades and classes
+grade 2 = gr 2
+grade 5 = gr 5
+grade 8 = gr 8
+class 8.8 = cl 8.8 = grade 8.8 = gr 8.8
+class 10.9 = cl 10.9 = grade 10.9 = gr 10.9
+class 12.9 = cl 12.9 = grade 12.9 = gr 12.9
+grade b7 = b7 = a193 b7 = gr b7 = astm a193 b7
+class 150 = cl 150 = cls 150
+class 300 = cl 300 = cls 300
+class 3000 = cl 3000 = cls 3000
+schedule = sch = sched = schd
+schedule 40 = sch 40 = sched 40 = s40
+schedule 80 = sch 80 = sched 80 = s80
+
+# fasteners
+screw = scr = scrw
+washer = wshr = washr
+hex cap screw = hex head cap screw = hhcs = hex hd cap screw = hx hd cap scr
+hex bolt = hex head bolt = hex hd bolt = hx hd bolt
+socket head cap screw = shcs = socket cap screw = allen cap screw = allen head cap screw = soc hd cap scr
+button head socket cap screw = bhcs = bhscs = button head cap screw = button socket cap screw
+flat head socket cap screw = fhcs = fhscs = flat socket cap screw = flat socket head cap screw
+socket set screw = allen set screw = hex socket set screw = allen head set screw
+set screw = grub screw = set scr
+shoulder bolt = shoulder screw = stripper bolt = shoulder cap screw
+lag screw = lag bolt
+carriage bolt = coach bolt = carr bolt = crg bolt
+machine screw = mach screw = mach scr = machine scr
+flat head machine screw = fhms = flat hd machine screw
+round head machine screw = rhms = round hd machine screw
+phillips pan head machine screw = pphms = pan head phillips machine screw
+phillips pan head sheet metal screw = pphsms = pan head phillips sheet metal screw
+sheet metal screw = sms = sheet metal scr = sht mtl screw
+wood screw = wd screw = wood scr = wd scr
+self drilling screw = tek screw = tek = self drill screw
+self tapping screw = tapping screw = self tapper
+drywall screw = sheetrock screw = drywall scr = wallboard screw
+concrete screw = tapcon = tapcon screw = masonry screw = concrete screw anchor
+thread cutting screw = thd cutting screw
+flat head = flat hd = flt hd
+countersunk = csk = c'sunk = countersnk
+pan head = pan hd = pn hd
+round head = round hd = rnd hd = rd hd
+oval head = oval hd = ovl hd
+truss head = truss hd = trs hd
+button head = button hd = btn hd = btn head
+hex head = hex hd = hx hd
+hex washer head = hex washer hd = hwh = hx wshr hd = hex wshr hd
+phillips = phil = phlps = phillips drive = phillips recess
+square drive = robertson = square recess = sq drive = robertson drive
+torx = star drive = 6 lobe = six lobe = hexalobular = torx drive
+security torx = tamper resistant torx = tamper proof torx = torx tr = torx with pin
+hex nut = hexagon nut = hx nut = finished hex nut = hex finish nut
+heavy hex nut = hvy hex nut = heavy hx nut
+nylon insert lock nut = nyloc = nylock = nyloc nut = nylock nut = nylon lock nut = nylon insert nut = elastic stop nut
+kep nut = k lock nut = kep lock nut = k-nut
+jam nut = hex jam nut = hx jam nut
+acorn nut = cap nut = dome nut = hex cap nut
+castle nut = castellated nut
+wing nut = butterfly nut
+rod coupling nut = coupling nut = hex coupling nut = threaded rod coupling
+rivet nut = rivnut = nutsert = blind rivet nut = threaded rivet nut
+flat washer = plain washer = flat wshr = flt wshr = flt washer
+split lock washer = spring lock washer = helical spring lock washer = split lk wshr
+external tooth lock washer = ext tooth lock washer = external tooth washer = ext tooth washer
+internal tooth lock washer = int tooth lock washer = internal tooth washer = int tooth washer
+fender washer = penny washer = fndr washer = fender wshr
+belleville washer = belleville spring washer = belleville spring
+threaded rod = all thread = all thread rod = thd rod = atr
+cotter pin = split pin = cotter key = split cotter pin
+hitch pin clip = hairpin cotter = r clip = hairpin cotter pin = hairpin clip
+slotted spring pin = roll pin = slotted roll pin
+coiled spring pin = coiled pin = spiral wrapped pin = coil spring pin
+linch pin = lynch pin
+ball lock pin = ball locking pin
+retaining ring = snap ring = circlip = ret ring
+e clip = e ring = e-type retaining ring
+blind rivet = pop rivet = blind pop rivet
+helical thread insert = helicoil = wire thread insert = helical insert = helicoil insert
+wedge anchor = wedge expansion anchor = expansion wedge anchor
+drop in anchor = internally threaded drop in anchor
+hammer drive anchor = nail in anchor = nail drive anchor = hammer drive pin anchor
+molly bolt = molly = molly anchor = molly screw
+lag shield = lag shield anchor = lag screw shield = lag bolt shield
+chicago screw = screw post = binding post screw
+woodruff key = half moon key
+key stock = machine key stock = key steel = keyway stock
+push nut = pushnut fastener
+common nail = common wire nail = comm nail
+finish nail = finishing nail = fin nail
+brad nail = brad
+duplex nail = double head nail = double headed nail = duplex head nail = scaffold nail
+ring shank = ring shk = annular ring shank
+4d = 4 penny = four penny
+6d = 6 penny = six penny
+8d = 8 penny = eight penny
+10d = 10 penny = ten penny
+16d = 16 penny = sixteen penny
+hurricane tie = hurricane clip
+wire rope = steel cable = steel wire rope
+wire rope clip = wire rope clamp
+swage sleeve = wire rope sleeve = swaging sleeve
+cable thimble = wire rope thimble
+quick link = chain quick link = threaded quick link
+carabiner = karabiner = caribiner
+screw pin anchor shackle = screw pin bow shackle = spa shackle
+corner brace = corner iron
+mending plate = mending brace = flat mending plate
+
+# hand tools
+hex key = allen wrench = allen key = hex key wrench = hex wrench
+adjustable wrench = crescent wrench = adj wrench = adjstbl wrench
+combination wrench = combo wrench = comb wrench = combination spanner
+open end wrench = open ended wrench = open end spanner = open-end wr
+box end wrench = box wrench = ring spanner = box-end wr
+flare nut wrench = line wrench = flare wrench
+pipe wrench = stillson wrench = stillson
+basin wrench = faucet basin wrench
+torque wrench = torq wrench = tq wrench
+tongue and groove pliers = channel locks = channel lock pliers = water pump pliers = groove joint pliers = t&g pliers
+locking pliers = vise grips = vise grip pliers = vice grips = lock grip pliers
+needle nose pliers = long nose pliers = needlenose
+diagonal cutting pliers = dikes = diagonal cutters = diagonal pliers
+lineman pliers = linesman pliers
+retaining ring pliers = snap ring pliers = circlip pliers
+slotted screwdriver = flat head screwdriver = flat blade screwdriver = flat tip screwdriver = flat screwdriver
+phillips screwdriver = phillips head screwdriver = phil screwdriver
+screwdriver = scrdrvr = screw drvr
+screwdriver bit = driver bit = screwdriving bit
+nut setter = nut driver bit = hex nut setter
+deep socket = deep well socket = dp socket = dp well socket
+hex bit socket = allen socket = allen bit socket
+6 point = 6pt = six point
+12 point = 12pt = twelve point
+socket extension = ratchet extension = socket extension bar
+breaker bar = breaker handle
+universal joint = u joint = u-jt = cardan joint
+claw hammer = nail hammer = carpenter hammer
+ball peen hammer = ball pein hammer = ballpeen
+dead blow hammer = dead blow mallet = deadblow
+sledge hammer = sledge = sldg hammer
+wrecking bar = gooseneck wrecking bar = ripping bar
+nail set = nail punch = nail setter
+utility knife = razor knife = utility razor knife
+utility knife blade = utility blade = razor knife blade
+snap off knife = breakaway knife = break off knife = snap blade knife
+aviation snips = aviation shears = aviation tin snips
+bolt cutter = bolt cropper
+hacksaw = hksaw
+drywall saw = jab saw = sheetrock saw = wallboard saw = drywall jab saw
+tape measure = measuring tape = tape rule = tape meas
+speed square = rafter square = rafter angle square
+framing square = carpenter square
+combination square = combo square = comb square
+chalk line = chalk reel = chalk line reel = chalk box
+spirit level = bubble level
+stud finder = stud sensor = stud detector
+c clamp = g clamp
+bench vise = bench vice
+caulking gun = caulk gun = caulk gun applicator
+pop rivet gun = pop riveter = blind rivet tool = pop rivet tool = blind riveter
+staple gun = staple gun tacker = gun tacker
+hammer tacker = hammer stapler = slap stapler
+chain fall = hand chain hoist = manual chain hoist = chain block
+come along = come along winch = come along cable puller
+ratchet strap = ratchet tie down = ratchet tie down strap = ratcheting tie down
+bungee cord = bungie cord
+floor jack = service jack = trolley jack = hydraulic floor jack
+jack stand = axle stand
+
+# power tools
+reciprocating saw = recip saw = sawzall
+jig saw = saber saw = sabre saw
+circular saw = circ saw = skilsaw = skill saw
+miter saw = mitre saw = power miter saw
+portable band saw = portaband = porta band saw
+rotary hammer = rotary hammer drill = roto hammer
+impact wrench = impact wr
+air impact wrench = pneumatic impact wrench = air impact gun
+angle grinder = disc grinder = ang grinder
+oscillating multi tool = oscillating tool
+heat gun = hot air gun
+nail gun = nailer
+brad nailer = brad nail gun = brad gun
+hot glue gun = glue gun = hot melt glue gun = hot melt gun
+hot glue stick = hot melt glue stick = hot melt stick = glue gun stick = hot melt adhesive stick
+
+# cutting tools
+drill = drl
+twist drill = twist drill bit = twist bit
+jobber drill bit = jobber drill = jobber length drill bit = jobber length drill = jobber bit
+screw machine drill = stub drill = stub length drill bit = screw machine length drill bit = screw machine drill bit = stub drill bit
+silver and deming drill bit = silver & deming drill
+step drill bit = step bit = step drill = unibit
+spade bit = paddle bit = spade drill bit = paddle drill bit
+masonry drill bit = masonry bit = masonry drill = concrete drill bit = concrete bit
+hole saw arbor = hole saw mandrel
+screw extractor = easy out = ez out = ezy out
+straight shank = str shank = strt shank = str shk
+taper shank = tpr shank
+sds plus = sds+
+carbide tipped = carbide tip = carb tip = carb tipped
+teeth = tth
+countersink = c'sink = csink
+counterbore = c'bore = cbore
+end mill = e/m
+ball end mill = ball nose end mill = ballnose em
+2 flute = 2 flt = two flute
+4 flute = 4 flt = four flute
+tin coated = titanium nitride coated = tin ctd
+tialn = titanium aluminum nitride = tialn coated
+ticn = titanium carbonitride = ticn coated
+spiral point tap = gun tap = spiral pointed tap = sp pt tap
+spiral flute tap = spiral fluted tap = sprl flute tap
+bottoming tap = bottom tap = btmg tap
+tap wrench = tap handle
+carbide burr = carbide bur = carbide rotary file
+reciprocating saw blade = recip saw blade = sawzall blade = recip blade
+jig saw blade = saber saw blade = sabre saw blade
+circular saw blade = circ saw blade = skilsaw blade
+hacksaw blade = hksaw blade
+band saw blade = bndsaw blade
+thread cutting oil = threading oil = pipe threading oil
+
+# abrasives
+sandpaper = abrasive paper = sanding paper = abr paper
+wet dry sandpaper = waterproof sandpaper
+grit = grt
+cut off wheel = cutting wheel = cut off disc = cutting disc = cutoff disk
+depressed center = depressed ctr = dep ctr = depr ctr = raised hub
+flap disc = flap disk = flapper disc
+sanding belt = sander belt = abrasive belt = sandpaper belt
+sanding disc = sander disc = sandpaper disc = sanding disk
+hook and loop = velcro
+psa = pressure sensitive adhesive = self adhesive = peel and stick = adhesive backed = sticky back = pressure sensitive = self stick = adh backed
+resin fiber disc = fiber disc = resin fibre disc = fibre disc
+quick change disc = quick change disk
+backing pad = backup pad = backer pad
+non woven = non wvn
+surface conditioning disc = surface conditioning disk = surf cond disc
+wire wheel = wire brush wheel = wire wheel brush
+wire cup brush = cup brush = wire cup = cup wire brush
+knotted wire = knot wire = twist knot = twisted knot
+sharpening stone = whetstone
+mounted point = mounted stone = mounted grinding stone
+0000 steel wool = 4/0 steel wool = super fine steel wool
+
+# welding
+stick electrode = stick welding rod = arc welding rod = smaw electrode = stick rod = stick welding electrode
+er70s-6 = 70s-6
+mig wire = mig welding wire = gmaw wire
+flux core wire = flux cored wire = fcaw wire = flux core welding wire = flux cored welding wire
+tig rod = tig filler rod = tig welding rod = gtaw rod = tig filler metal
+tungsten electrode = tig tungsten = tig electrode = tungsten tig electrode
+2% thoriated tungsten = ewth-2 = 2% thor tungsten
+welding helmet = welding hood = weld helmet = welders helmet = welding mask
+auto darkening = auto dark
+mig contact tip = contact tip = mig tip = contact tube
+mig nozzle = mig gun nozzle
+tig cup = tig nozzle
+electrode holder = welding stinger = stick electrode holder
+welding ground clamp = weld ground clamp
+welding cable = weld cable = welding cbl
+cutting torch tip = oxy fuel cutting tip
+flint striker = spark lighter = torch striker = friction lighter
+torch tip cleaner = welding tip cleaner
+acetylene = acet = acetylene gas
+oxygen = oxy = o2
+nitrogen = n2
+flashback arrestor = flashback arrester = flash arrestor = flash arrester
+anti spatter = anti splatter = antispat
+brazing rod = braze rod
+soldering flux = solder flux
+map gas = mapp gas = map pro gas = map/pro
+welding blanket = weld blanket = welders blanket
+welding curtain = weld curtain
+
+# door hardware
+door closer = dr closer = door clsr = dr clsr
+hinge = hng
+ball bearing hinge = ball brg hinge = bb hinge
+non removable pin = nrp
+exit device = panic bar = panic device = crash bar = panic hardware = exit bar = panic exit device
+deadbolt = deadbolt lock = ddblt
+single cylinder deadbolt = sgl cyl deadbolt = single cyl deadbolt
+double cylinder deadbolt = dbl cyl deadbolt = double cyl deadbolt
+cylindrical lock = cylindrical lockset = cyl lockset
+mortise lock = mortise lockset = mort lock = mort lockset
+passage set = passage lock = passage lockset = passage latch = passage function
+privacy set = privacy lock = privacy lockset = privacy function = bed and bath lock
+storeroom lock = storeroom lockset = storeroom function = storerm lock
+classroom lock = classroom lockset = classroom function = classrm lock
+strike plate = strike plt = door strike plate
+kick plate = door kick plate = kick plt
+push plate = door push plate = push plt
+door stop = dr stop
+wall stop = wall door stop = wall mount door stop = wall mounted door stop
+door sweep = dr sweep = door bottom sweep
+threshold = door threshold = door saddle = thrshld
+weatherstripping = weather strip = weatherstrip = wthrstrip
+door viewer = peephole = door peephole
+keyed alike = ka = keyed alke
+keyed different = keyed differently = keyed diff
+master keyed = mkd = mstr keyed
+interchangeable core = ic core = i/c
+small format interchangeable core = sfic = small format ic core
+backset = bkst
+combination padlock = combo padlock = comb padlock
+drawer slide = drawer glide = drawer runner
+cabinet pull = drawer pull = cabinet handle = drawer handle
+caster = castor = cstr
+swivel caster = swivel castor = swvl caster
+rigid caster = fixed caster = rigid castor = fixed castor
+
+# pipe and fittings
+elbow = ell = elb = elbw
+90 degree elbow = 90 elbow = 90 ell = 90 el = 90 deg ell = 90 elb
+45 degree elbow = 45 elbow = 45 ell = 45 el = 45 deg ell = 45 elb
+street elbow = street ell = st elbow = st ell = street el
+wye = y fitting = wye fitting
+coupling = cplg = cplng = coupl
+reducing coupling = reducer coupling = reducing cplg = rdcg cplg
+bell reducer = bell reducing coupling = reducing bell coupling
+reducing bushing = reducer bushing = rdcg bushing = reducing bush
+bushing = bshg = bushg
+reducer = rdcr = reducr
+reducing = rdcg = rducng
+nipple = nip = npl = nipl
+close nipple = close nip = cls nipple
+dielectric union = dielec union
+cleanout = clnout
+black pipe = black iron pipe = black steel pipe = blk pipe = blk iron pipe
+galvanized pipe = galv pipe = galvanized steel pipe = galv steel pipe
+copper tube = copper tubing = cu tubing = cu tube
+hard copper tube = hard drawn copper tube = rigid copper tube
+soft copper tube = annealed copper tube = soft copper tubing = soft annealed copper tube
+drain waste vent = dwv
+no hub coupling = no hub band = hubless coupling = no hub clamp = no-hub cplg
+flexible rubber coupling = fernco coupling = flexible rubber pipe coupling
+coupling without stop = coupling no stop = coupling less stop
+pex crimp ring = pex copper crimp ring = pex copper ring
+pex cinch clamp = pex pinch clamp = pex cinch ring = pex pinch ring = pex clamp ring
+compression ferrule = comp ferrule
+weld neck = wn = weld neck flange
+slip on flange = slip-on flg = so flange
+blind flange = blind flg = blnd flange
+closet flange = toilet flange = water closet flange = closet flg
+escutcheon = escutcheon plate = escutchen
+clevis hanger = clevis pipe hanger = adjustable clevis hanger = clevis hngr
+split ring hanger = split ring pipe hanger = split ring hngr
+two hole strap = 2 hole strap = double hole strap = 2h strap
+one hole strap = 1 hole strap = single hole strap = 1h strap
+hanger strap = perforated hanger strap = plumbers strap = perforated strap
+worm gear hose clamp = worm drive hose clamp = worm gear clamp = worm drive clamp = gear clamp = jubilee clip
+cam and groove fitting = camlock fitting = cam and groove coupling = camlock coupling
+vent pipe flashing = vent pipe boot = plumbing vent flashing = roof pipe boot = pipe flashing = roof pipe flashing
+o ring = o-rng
+
+# valves
+ball valve = ball vlv = ball valv
+gate valve = gate vlv = gt vlv
+globe valve = globe vlv = glb vlv
+butterfly valve = bfv = butterfly vlv = btrfly valve
+check valve = non return valve = chk valve = chk vlv = check vlv = one way valve
+shutoff valve = shut-off vlv
+full port = full bore = full prt
+non rising stem = nrs
+outside screw and yoke = os&y
+angle stop = angle stop valve = angle supply stop = angle shut off valve
+straight stop = straight stop valve = straight supply stop
+stop and waste valve = stop & waste
+water pressure reducing valve = water pressure regulator
+temperature and pressure relief valve = t&p valve = t&p relief valve = tpr valve = temp & pressure relief valve
+hose bibb = hose bib = hose bibcock
+frost free sillcock = frost proof sillcock = freezeless sillcock = freeze proof sillcock
+boiler drain = boiler drain valve = boiler drain cock
+backflow preventer = bfp = backflow prevention device
+reduced pressure zone backflow preventer = rpz = rpz backflow preventer = rpz assembly = reduced pressure backflow preventer
+double check backflow preventer = dcva = double check valve assembly = double check assembly
+pressure vacuum breaker = pvb
+vacuum breaker = vac breaker = vacuum brkr
+hose vacuum breaker = hose bibb vacuum breaker = hose connection vacuum breaker
+air admittance valve = aav = studor vent = studor valve
+wye strainer = y strainer
+solenoid valve = sol valve = solenoid vlv = sol vlv
+relief valve = relief vlv = rlf valve
+
+# plumbing
+faucet = fcet = faucit
+lavatory = lav
+lavatory faucet = lav faucet = bathroom sink faucet
+mop sink faucet = service sink faucet = mop basin faucet = janitor sink faucet
+mop sink = mop basin = mop service basin
+toilet = water closet
+wax ring = toilet wax ring = bowl wax = toilet bowl wax = wax gasket = toilet wax seal
+closet bolt = johnny bolt = closet flange bolt = toilet flange bolt = toilet floor bolt
+toilet flapper = flapper = tank flapper = toilet tank flapper
+toilet fill valve = toilet tank fill valve
+toilet tank lever = tank lever = toilet trip lever
+flushometer = flushometer valve = flushometer flush valve
+faucet supply line = faucet connector = faucet supply hose
+toilet supply line = toilet connector = toilet supply hose
+gas connector = gas appliance connector = flexible gas connector
+sink basket strainer = kitchen sink basket strainer = duo strainer = sink basket strainer assembly
+pop up drain = pop up drain assembly = popup drain assy
+tub spout = bathtub spout = bath spout
+garbage disposal = garbage disposer = food waste disposer = disposer = waste disposer
+water heater = hot water heater = water htr = hot water htr
+tankless water heater = on demand water heater = instantaneous water heater
+water heater element = hot water heater element = water htr element
+anode rod = water heater anode rod = sacrificial anode rod
+water hammer arrestor = water hammer arrester = shock arrestor = hammer arrestor
+trap primer = trap seal primer = trap primer valve
+ptfe tape = teflon tape = thread seal tape = thread sealing tape = pipe thread tape = thread sealant tape
+pipe joint compound = pipe dope = pipe thread compound
+pvc cement = pvc glue = pvc solvent cement = pvc pipe cement = pvc pipe glue
+cpvc cement = cpvc glue = cpvc solvent cement = cpvc pipe glue
+plumbers putty = plmbrs putty
+plunger = plumbers helper = force cup
+closet auger = toilet auger = toilet snake = closet snake
+drain snake = drain auger = plumbers snake
+drain opener = drain opnr = drain cleaner
+tubing cutter = tube cutter = tbg cutter
+flaring tool = flare tool = tube flaring tool
+circulator pump = circulating pump = circulator = circ pump
+
+# heating, cooling, refrigeration, air filters
+hvac = heating ventilation and air conditioning
+hvac filter = furnace filter = hvac air filter = furnace air filter = ac filter
+pleated filter = pleat filter = pleated fltr
+fiberglass air filter = fiberglass throwaway filter = spun glass filter = fiberglass fltr
+pocket filter = bag air filter
+filter media roll = roll filter media
+hepa = high efficiency particulate air
+filter drier = filter dryer = refrigerant filter drier = fltr drier
+liquid line filter drier = liquid line drier = liquid line dryer = liquid line filter dryer
+suction line filter drier = suction line drier = suction line dryer = suction line filter dryer
+air conditioner = ac unit = air cond = air conditioning unit
+window air conditioner = window ac = window ac unit
+ductless mini split = mini split = ductless split
+rooftop unit = rtu
+packaged terminal air conditioner = ptac = ptac unit
+air handler = air handling unit = ahu = air hndlr
+fan coil unit = fan coil = fcu
+condensing unit = cond unit
+evaporator coil = evap coil
+condenser fan motor = cond fan motor = condensor fan motor = outdoor fan motor = cond fan mtr
+blower motor = blwr motor = blower mtr = blwr mtr
+draft inducer motor = inducer motor = draft inducer mtr
+run capacitor = motor run capacitor = run cap = motor run cap
+start capacitor = motor start capacitor = start cap = motor start cap
+dual run capacitor = dual capacitor = dual run cap = dual cap
+mfd = uf = microfarad
+contactor = cntctr = contctr
+definite purpose contactor = def purpose contactor
+thermostat = tstat = thermstat
+programmable thermostat = programmable tstat = prog thermostat = prog tstat
+thermostatic expansion valve = txv = tev = thermal expansion valve = tx valve
+reversing valve = rev valve = 4 way reversing valve = heat pump reversing valve
+r-410a = 410a = refrigerant 410a = hfc-410a
+r-22 = freon 22 = refrigerant 22 = hcfc-22
+r-134a = 134a = refrigerant 134a = hfc-134a
+r-404a = 404a = refrigerant 404a = hfc-404a
+r-407c = 407c = refrigerant 407c = hfc-407c
+refrigerant = freon = refrigerant gas
+acr copper tubing = acr tubing = acr copper = acr tube = refrigeration tubing = refrigeration copper tubing
+line set = refrigerant line set = ac line set
+valve core = schrader core = schrader valve core
+flame sensor = flame rod = flame sensing rod = flame sensr
+hot surface ignitor = hot surface igniter = hsi
+thermocouple = thermocpl
+pressure switch = press switch = press sw = pressure swtch
+high limit switch = hi limit switch
+return air grille = return grille = return air grill = cold air return grille = return air grl
+flexible duct = flex duct = flexible air duct = flex air duct
+duct mastic = mastic duct sealant
+foil tape = aluminum foil tape = alum foil tape = hvac foil tape
+b vent = type b gas vent
+condensate pump = condensate removal pump = condensate pmp
+condensate drain pan = condensate pan = ac drain pan
+baseboard heater = baseboard htr = bsbd heater = bsbd htr
+heating element = heat element = heater element = htg element
+exhaust fan = exh fan = exhst fan = extractor fan
+bathroom exhaust fan = bath fan = bathroom fan = bath exhaust fan = bathroom vent fan
+evaporative cooler = swamp cooler = evap cooler
+evaporative cooler pad = swamp cooler pad = evap cooler pad
+humidifier pad = humidifier water panel = water panel = humidifier evaporator pad
+pipe insulation = pipe covering = pipe insul
+vacuum pump = vac pump = vac pmp
+refrigerant recovery machine = recovery machine = refrigerant recovery unit
+manifold gauge set = manifold gauges = refrigerant gauge set = hvac gauge set = refrigerant gauges
+pressure gauge = press gauge = pressure gage = press gage
+
+# bearings and power transmission
+bearing = brg = brng
+ball bearing = ball brg = ball brng
+tapered roller bearing = taper roller bearing = tapered roller brg = taper roller brg
+needle bearing = needle roller bearing = needle brg
+pillow block bearing = pillow block = pillow block brg = pillow blk bearing
+flange mount bearing = flange mounted bearing = flange block bearing = flange block brg
+2 bolt flange bearing = two bolt flange bearing = 2 bolt flange brg
+4 bolt flange bearing = four bolt flange bearing = 4 bolt flange brg
+take up bearing = takeup brg
+linear ball bearing = linear ball bushing
+oil impregnated bronze bushing = oilite bushing = oilite bearing = sintered bronze bushing = oil impregnated bronze bearing
+cam follower = cam follower bearing = cam follower brg
+rod end = heim joint = rod end bearing = rose joint = spherical rod end
+2rs = double sealed = dbl sealed = two rubber seals = 2 rubber seals
+zz = 2z = double shielded = dbl shielded = two metal shields = 2 metal shields
+c3 clearance = c3 = c3 fit = c3 internal clearance
+oil seal = rotary shaft seal = radial shaft seal = rotary lip seal
+mechanical seal = mech seal = mechanical shaft seal
+grease fitting = zerk = zerk fitting = grease zerk = grease nipple
+v belt = vee belt = v-blt
+cogged v belt = notched v belt = cog v belt
+timing belt = synchronous belt = toothed belt = timing blt
+poly v belt = multi rib belt = v-ribbed belt = poly-rib belt
+fhp v belt = fractional horsepower v belt = fractional hp v belt
+v belt pulley = v belt sheave = v pulley
+timing pulley = timing belt pulley = synchronous pulley = timing belt sprocket
+variable pitch sheave = adjustable pitch sheave = variable pitch pulley = vp sheave
+taper lock bushing = tl bushing = taper lock bshg
+qd bushing = quick detachable bushing = qd bshg
+roller chain = rlr chain = roller chn = roller drive chain
+35 roller chain = 35 chain = ansi 35 chain = 35-1 roller chain
+40 roller chain = ansi 40 chain = 40-1 roller chain
+50 roller chain = 50 chain = ansi 50 chain = 50-1 roller chain
+60 roller chain = 60 chain = ansi 60 chain = 60-1 roller chain
+80 roller chain = ansi 80 chain = 80-1 roller chain
+offset link = half link = chain half link = roller chain offset link
+sprocket = spkt = sprkt = sproket
+finished bore = fin bore = finish bore
+keyway = keyseat = kwy
+set collar = set screw collar = set screw shaft collar
+jaw coupling = lovejoy coupling = lovejoy jaw coupling
+jaw coupling spider = coupling spider = lovejoy spider = jaw coupling insert
+gear reducer = speed reducer = gear speed reducer = gear rdcr
+gearmotor = gear mtr
+totally enclosed fan cooled = tefc
+open drip proof = odp
+3 phase = 3ph = three phase
+single phase = 1ph = 1 phase = sgl phase = one phase
+variable frequency drive = vfd = adjustable frequency drive = afd = variable freq drive
+
+# hydraulics and pneumatics
+hydraulic hose = hyd hose = hydr hose
+hydraulic cylinder = hyd cylinder = hyd cyl = hydraulic cyl
+hydraulic oil = hyd oil = hydraulic fluid = hyd fluid
+iso 32 = iso vg 32 = vg 32
+iso 46 = iso vg 46 = vg 46
+iso 68 = iso vg 68 = vg 68
+jic = jic 37 = 37 degree flare = 37 flare = jic flare
+sae 45 degree flare = 45 degree flare = sae flare
+female jic = fjic = fem jic
+male jic = mjic
+sae orb = sae o ring boss
+o ring face seal = orfs
+quick disconnect coupling = quick coupling = quick connect coupling = quick disc coupling
+filter regulator lubricator = frl = f/r/l = frl unit
+air regulator = air pressure regulator = compressed air regulator
+air hose = pneumatic hose = compressed air hose
+blow gun = air blow gun = blow off gun
+air cylinder = pneumatic cylinder = air cyl = pneu cylinder
+directional control valve = dir control valve = directional valve
+pneumatic muffler = air silencer = pneumatic silencer = air muffler
+polyethylene tubing = pe tubing = polyethylene tube
+tubing = tbg = tubng
+threadlocker = threadlocking adhesive = threadlocking compound = thread locking compound = thread lock = threadlocker adhesive
+anti seize = anti seize compound = anti seize lubricant = antiseize lube = antiseize paste = never seize
+penetrating oil = penetrating lubricant = penetrating lube = penetrating fluid = rust penetrant
+grease cartridge = cartridge of grease

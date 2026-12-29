@@ -64,8 +64,8 @@ sh scripts/server.sh logs --tail 100 worker
 not lost: the mail provider delivers it again. The worker first finishes the request it is reading, two minutes at most. Do it outside
 the working hours of your customers.
 
-Building the images needs the internet, also `huggingface.co` for the 67 MB model that orders suggestions. Its checksum is
-fixed in `infra/Dockerfile.sidecar`. Running it needs no outside host: the model works on this server.
+Building the images needs the internet, also `huggingface.co` for the two models that find and order suggestions (346 and 67 MB). Their checksums are
+fixed in `infra/Dockerfile.sidecar`. Running it needs no outside host: the models work on this server.
 
 After the first start, empty `ADMIN_DATABASE_URL`, `CD_APP_PASSWORD`, `CD_MIGRATOR_PASSWORD` and `CD_BACKUP_PASSWORD`.
 

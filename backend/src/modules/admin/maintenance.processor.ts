@@ -1,11 +1,12 @@
 import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Injectable, OnModuleInit } from '@nestjs/common';
-import type { Job, Queue } from 'bullmq';
+import { DelayedError, type Job, type Queue } from 'bullmq';
 import { reportError } from '../../common/error-tracking.js';
 import { logJson } from '../../common/logger.js';
 import { AlertsService } from '../notifications/alerts.service.js';
 import { PlanNoticesService } from '../billing/plan-notices.service.js';
 import { PlanService } from '../billing/plan.service.js';
+import { MeaningService, READ_MEANINGS } from '../catalog/meaning.service.js';
 import { CatalogService, READ_CATALOG } from '../catalog/catalog.service.js';
 import { PlatformService } from '../platform/platform.service.js';
 import { WeeklyService } from '../reports/weekly.service.js';
@@ -38,6 +39,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     private readonly updates: UpdatesSender,
     private readonly catalog: CatalogService,
     private readonly learning: LearningService,
+    private readonly meanings: MeaningService,
     @InjectQueue(QUEUES.MAINTENANCE) private readonly queue: Queue,
   ) {
     super();
@@ -53,9 +55,17 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
     await this.queue.upsertJobScheduler('alerts-tick', { every: 5 * 60_000 }, { name: ALERTS, opts: { removeOnComplete: true, removeOnFail: 20 } });
   }
 
-  async process(job: Job<{ tenantId?: string }>): Promise<void> {
+  async process(job: Job<{ tenantId?: string }>, token?: string): Promise<void> {
     if (job.name === READ_CATALOG && job.data.tenantId) return this.catalog.readAgain(job.data.tenantId);
     if (job.name === PROVE && job.data.tenantId) return this.learning.prove(job.data.tenantId);
+    if (job.name === READ_MEANINGS && job.data.tenantId) {
+      if (await this.meanings.readSome(job.data.tenantId)) {
+        // A big catalog takes an hour. In between, everything else in this queue gets its turn.
+        await job.moveToDelayed(Date.now() + 100, token);
+        throw new DelayedError();
+      }
+      return this.meanings.readDocuments(job.data.tenantId);
+    }
     if (job.name === SEND_UPDATES) return this.updates.run();
     if (job.name === ALERTS) {
       // One that waited for the mail account, or was cut off by a restart.
@@ -69,6 +79,7 @@ export class MaintenanceProcessor extends WorkerHost implements OnModuleInit {
       await this.attempt('export clean-up', t.id, () => this.exportsSvc.cleanUp(t.id));
       await this.attempt('plan notices', t.id, () => this.planNotices.runFor(t.id));
       await this.attempt('kept mail', t.id, () => this.plans.readKeptMail(t.id));
+      await this.attempt('meaning of items', t.id, () => this.meanings.readLeftOver(t.id));
       await this.attempt('weekly results', t.id, () => this.weekly.runFor(t.id));
       await this.attempt('setup reminder', t.id, () => this.setupReminders.runFor(t.id));
     }

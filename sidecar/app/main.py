@@ -3,14 +3,14 @@ from __future__ import annotations
 import base64
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from . import likeness
+from . import likeness, meaning
 from .auth import verify_internal_key
 from .parsers.pdf_parser import (
     extract_ocr_layout_boxes,
@@ -59,6 +59,11 @@ class LikenessLine(BaseModel):
 
 class LikenessRequest(BaseModel):
     lines: list[LikenessLine] = Field(max_length=50)
+
+
+class MeaningRequest(BaseModel):
+    kind: meaning.Kind
+    texts: list[Annotated[str, Field(max_length=2000)]] = Field(max_length=128)
 
 
 @app.get("/healthz")
@@ -174,3 +179,10 @@ def score_likeness(req: LikenessRequest) -> dict[str, list[list[float]]]:
     if not likeness.available():
         raise HTTPException(status_code=503, detail="The model is not installed")
     return {"scores": likeness.likeness([(line.text, line.items) for line in req.lines])}
+
+
+@app.post("/v1/meaning", dependencies=[Depends(verify_internal_key)])
+def read_meaning(req: MeaningRequest) -> dict[str, Any]:
+    if not meaning.available():
+        raise HTTPException(status_code=503, detail="The model is not installed")
+    return {"model": meaning.MODEL, "vectors": meaning.meaning(req.kind, req.texts)}

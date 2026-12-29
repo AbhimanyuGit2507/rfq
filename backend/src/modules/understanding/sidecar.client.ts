@@ -87,4 +87,11 @@ export class SidecarClient {
     if (!res.ok) throw new Error(`Sidecar /v1/likeness failed: HTTP ${res.status}`);
     return ((await res.json()) as { scores: number[][] }).scores;
   }
+
+  /** What each text means, as numbers that lie close together for texts about the same thing. */
+  async meaning(kind: 'line' | 'item', texts: string[], timeoutMs: number): Promise<{ model: string; vectors: number[][] }> {
+    const res = await this.call('/v1/meaning', { kind, texts }, timeoutMs);
+    if (!res.ok) throw new Error(`Sidecar /v1/meaning failed: HTTP ${res.status}`);
+    return (await res.json()) as { model: string; vectors: number[][] };
+  }
 }

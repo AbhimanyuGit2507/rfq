@@ -48,6 +48,8 @@ export interface EvalReport {
   matchCoverage: number;
   /** Of the lines left to the rep where a right answer exists, how often it was among the suggestions. */
   suggestionRecall: number;
+  /** Of the lines that name one item and were left to the rep, how often that item was the first suggestion. */
+  firstSuggestion: number;
   /** Lines whose quantity is not the one asked for. */
   wrongQty: number;
   failures: Array<{ caseId: string; outcome: Outcome | 'not_suggested' | 'wrong_qty'; text: string; expect: string; got: string | null; reason: string | null }>;
@@ -69,6 +71,7 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
   let lines = 0;
   let answerable = 0;
   let suggested = 0;
+  let first = 0;
   let wrongQty = 0;
   let clear = 0;
   let clearRight = 0;
@@ -93,6 +96,7 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
       const wanted = outcome === 'missed_match' ? [expected.expect] : outcome === 'right_abstain' ? (expected.offers ?? []) : [];
       if (wanted.length > 0) {
         answerable++;
+        if (outcome === 'missed_match' && got!.suggestedSkus[0] === expected.expect) first++;
         if (wanted.every((sku) => got!.suggestedSkus.includes(sku))) suggested++;
         else failures.push({ ...failure, outcome: 'not_suggested' });
       }
@@ -109,6 +113,7 @@ export function scoreCases(results: Array<{ case: EvalCase; actual: ActualLine[]
     matchPrecision: ratio(outcomes.right_match, outcomes.right_match + outcomes.wrong_match),
     matchCoverage: ratio(clearRight, clear),
     suggestionRecall: ratio(suggested, answerable),
+    firstSuggestion: ratio(first, outcomes.missed_match),
     wrongQty,
     failures,
   };

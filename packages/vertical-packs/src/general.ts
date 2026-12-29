@@ -4,6 +4,8 @@
  * answer is checked against these words.
  */
 
+import { madeOne, usedTwice, type Terms } from './terms.js';
+
 /** Characters looked at. An item is named in fewer, and a stranger can send any text. */
 const READ = 600;
 
@@ -18,6 +20,8 @@ const UNITS: ReadonlyArray<[string, string]> = [
 ];
 const UNIT = UNITS.map(([from, to]) => [new RegExp(`(?<=\\d) ?-?(?:${from})\\b(?!-[a-z])\\.?`, 'g'), ` ${to} `] as const);
 
+export const isUnit = (w: string) => UNITS.some(([, to]) => to === w);
+
 const SIZES: Record<string, string> = { s: 'small', sm: 'small', sml: 'small', m: 'medium', med: 'medium', l: 'large', lg: 'large', lge: 'large', lrg: 'large', '1xl': 'x-large', '1xs': 'x-small' };
 const EXTRA = /\b(?:(\d)[\s-]?x|(x+)|(extra|double|triple))[\s-]?(large|lg|small|sm|l|s)\b(?!\/)/g;
 
@@ -25,6 +29,9 @@ const EXTRA = /\b(?:(\d)[\s-]?x|(x+)|(extra|double|triple))[\s-]?(large|lg|small
 const FILLER = new Set(
   'a an the of for with and or to at by per in on as w each ea x size color colour style type brand item please need want quote us we i our some your'.split(' '),
 );
+
+/** What some short forms with a slash would turn into. */
+const OTHER_WORDS = new Set('no pc on or to of in as at is by do pr ea cs ct'.split(' '));
 
 const plain = (n: string) => String(Number(n));
 
@@ -46,6 +53,12 @@ export function generalWords(text: string): string[] {
     .replace(/(?<=\d) ?['′’](?!s\b)/g, ' ft ')
     .replace(/(?<=\d) ?%/g, ' percent ')
     .replace(/\bt[- ]shirt/g, 'tshirt')
+    .replace(/\bw\/o\b/g, 'without')
+    // S/S and W/P are one short form, S/M is two sizes.
+    // N/O would be "no", and P/C a piece.
+    .replace(/(?<![\w/])([a-z])\/([a-z])(?![\w/])/g, (all, a: string, c: string) => ((a !== c && 'sml'.includes(a) && 'sml'.includes(c)) || OTHER_WORDS.has(a + c) ? all : `${a}${c}`))
+    // Men's gloves are not small.
+    .replace(/(?<=[a-z]{2})['’]s\b/g, 's')
     .replace(EXTRA, (_, n: string | undefined, xs: string | undefined, word: string | undefined, size: string) => {
       const times = n ? Number(n) : xs ? xs.length : { extra: 1, double: 2, triple: 3 }[word!]!;
       return ` ${times}x${size[0]!} `;
@@ -104,7 +117,7 @@ export interface GeneralReading<T extends GeneralItem> {
 }
 
 /** Each word of `some` that is in `all`, a repeated one as often as it is repeated, and those that are not. */
-function split(some: readonly string[], all: readonly string[]): { shared: string[]; missing: string[] } {
+export function split(some: readonly string[], all: readonly string[]): { shared: string[]; missing: string[] } {
   const left = [...all];
   const shared: string[] = [];
   const missing: string[] = [];
@@ -139,8 +152,9 @@ const SPELLED: Record<string, string[]> = {
 };
 
 /** The words of a line in the spellings an item list may have them in, to search it with. */
-export function searchWords(text: string): string[] {
-  const words = generalWords(text);
+export function searchWords(text: string, terms?: Terms): string[] {
+  const said = generalWords(text);
+  const words = [...said, ...(terms?.alsoCalled(text) ?? [])];
   const out = new Set<string>();
   for (const w of words) {
     if (/^\p{L}{3,}$/u.test(w) && !SPELLED[w]) out.add(w).add(/(?:ch|sh|x|ss)$/.test(w) ? `${w}es` : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`);
@@ -190,7 +204,7 @@ const ABBREVIATED: Record<string, string> = {
 };
 const full = (w: string) => ABBREVIATED[w] ?? w;
 
-function contradict(buyer: readonly string[], item: readonly string[]): boolean {
+export function contradict(buyer: readonly string[], item: readonly string[]): boolean {
   return APART.some((group) => {
     const [a, b] = [buyer, item].map((words) => words.map(full).filter((w) => group.includes(w)));
     return a!.length > 0 && b!.length > 0 && !a!.every((w) => b!.includes(w));
@@ -249,9 +263,9 @@ function asWritten(asked: readonly string[], words: readonly string[]): string {
  * Whether the item the model picked is proven. The model may only say that two wordings mean the same. Every
  * word and figure of the buyer has to be on the item or in such a pair, a figure is never another figure, and
  * no other item may fit when it is read with the same pairs. Pairs that only the model can know to mean the
- * same are `unsure`: a person confirms them.
+ * same are `unsure`: a person confirms them. What `terms` has for the same is confirmed by the model naming the item.
  */
-export function checkPick(line: string, items: readonly GeneralItem[], said: ModelPick): { problem: string | null; explained: Pair[]; unsure: Pair[]; unexplained: string[] } {
+export function checkPick(line: string, items: readonly GeneralItem[], said: ModelPick, terms?: Terms): { problem: string | null; explained: Pair[]; unsure: Pair[]; unexplained: string[] } {
   const asked = generalWords(line).filter((w) => !TALK.has(w));
   const chosen = items.find((i) => i.id === said.pick);
   const nothing = { explained: [], unsure: [], unexplained: asked };
@@ -262,29 +276,36 @@ export function checkPick(line: string, items: readonly GeneralItem[], said: Mod
     .filter((p) => p.from.length > 0 && p.to.length > 0 && holds(asked, p.from) && holds(onChosen, p.to) && !contradict(p.from, p.to))
     // A figure may only stand for the same figure: "pack of 60" for "60PK".
     .filter((p) => figures(p.buyer) === '' || figures(p.buyer) === figures(p.item));
-  const unexplainedOn = (words: readonly string[]) => {
+  const unexplainedOn = (item: GeneralItem) => {
+    const words = wordsOfItem(item);
     let { missing } = split(asked, words);
     // Many lists give a size without its unit. Then it is taken for inches, as a person would.
     if (missing.includes('inch')) {
       const bare = (n: string | undefined) => n !== undefined && isNumber(n) && words.some((w, i) => w === n && !LENGTHS.has(words[i + 1] ?? ''));
       if (asked.every((w, i) => w !== 'inch' || words.includes('inch') || bare(asked[i - 1]))) missing = missing.filter((w) => w !== 'inch');
     }
-    const used: typeof pairs = [];
-    for (const p of pairs) {
+    const used: Array<(typeof pairs)[number] & { sure?: boolean }> = [];
+    const known = missing.length > 0 ? (terms?.between(line, [item.name, item.description]) ?? []) : [];
+    const sure = known.map(({ from, to }) => ({ buyer: from.join(' '), item: to.join(' '), from, to, sure: true }));
+    for (const p of [...sure, ...pairs]) {
       if (!holds(words, p.to) || !p.from.some((w) => missing.includes(w))) continue;
       used.push(p);
       missing = split(missing, p.from).missing;
     }
     return { missing, used };
   };
-  const { missing, used } = unexplainedOn(onChosen);
+  const { missing, used } = unexplainedOn(chosen);
   const explained = used.map(({ buyer, item }) => ({ buyer, item }));
-  const unsure = used.filter((p) => !provenByLetters(p.from, p.to)).map(({ buyer, item }) => ({ buyer, item }));
+  const unsure = used.filter((p) => !p.sure && !provenByLetters(p.from, p.to)).map(({ buyer, item }) => ({ buyer, item }));
   const answer = (problem: string | null) => ({ problem, explained, unsure, unexplained: missing });
   if (missing.length > 0) return answer(`the item does not say “${asWritten(asked, missing)}”`);
+  const twice = usedTwice(asked, onChosen, used.filter((p) => p.sure));
+  if (twice.length > 0) return answer(`the item says “${twice.join(' ')}” only once`);
+  const twoThings = madeOne(line, [chosen.name, chosen.description], terms);
+  if (twoThings) return answer(`the item does not say “${twoThings}”`);
   if (contradict(asked, generalWords(chosen.name))) return answer('the item has another color, size or side');
   if (new Set(asked).size < 2 || asked.every(isNumber)) return answer('the line says too little');
-  if (said.alsoFits.some((id) => id !== chosen.id) || items.some((i) => i.id !== chosen.id && unexplainedOn(wordsOfItem(i)).missing.length === 0)) {
+  if (said.alsoFits.some((id) => id !== chosen.id) || items.some((i) => i.id !== chosen.id && unexplainedOn(i).missing.length === 0)) {
     return answer('another item fits as well');
   }
   if (said.ask.length > 0) return answer(`the item says “${said.ask.join(', ')}”, the buyer did not`);

@@ -17,6 +17,7 @@ import {
   isRetired,
   loadDefaultPack,
   type LoadedVerticalPack,
+  offerFullest,
   offerRemembered,
   type ModelPick,
   openQuestions,
@@ -24,10 +25,13 @@ import {
   withoutQuantity,
 } from '@cd/vertical-packs';
 import { CatalogSearchRow, CatalogService } from '../catalog/catalog.service.js';
+import { MeaningService } from '../catalog/meaning.service.js';
+import { ITEM_TEXT, inOrder, itemText } from '../catalog/order.js';
 import { normId } from '../catalog/normalise.js';
 import { RerankOutput } from '../llm/llm.types.js';
 import { LlmService } from '../llm/llm.service.js';
 import { type Guess, isSpotCheck, isSure } from '../learning/learner.js';
+import { KnowledgeService } from '../knowledge/knowledge.service.js';
 import { LearningService } from '../learning/learning.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { AtMost } from '../../common/turns.js';
@@ -54,9 +58,9 @@ function toCandidate(
   stage: MatchCandidate['stage'],
   score = 1,
   tier?: number,
-  unread: readonly string[] = [],
+  said: { unread: readonly string[]; line: string } = { unread: [], line: '' },
 ): DecisionCandidate {
-  const evidence = evidenceFor(requested, item, pack, unread);
+  const evidence = evidenceFor(requested, item, pack, said.unread, said.line);
   return {
     catalogItemId: item.id,
     score,
@@ -72,6 +76,9 @@ function toCandidate(
   };
 }
 
+/** What of a line is compared with an item: the words no rule reads, and the line itself, since a term may hold both kinds. */
+const wordsOf = (p: { unread: readonly string[]; line: string }) => ({ unread: p.unread, line: p.line });
+
 /** Lines searched in one transaction, and how many of those one worker runs side by side: each keeps a database processor busy. */
 const SEARCH_LINES = 10;
 const SEARCHES_AT_ONCE = 4;
@@ -82,11 +89,12 @@ const REVIEW_LINES = 4;
 const REVIEWS_AT_ONCE = 16;
 const REVIEW_CANDIDATES = 10;
 
+/** The items nearest in meaning that are suggested whatever they are called. */
+const NEAR = 3;
+
 /** Lines whose suggestions are put in order in one call, and how many such calls one worker has out. */
 const ORDER_LINES = 10;
 const ORDERS_AT_ONCE = 2;
-/** The model reads about a hundred words. What tells items apart stands at the front. */
-const ITEM_TEXT = 400;
 /** From here on what the learner finds is worth suggesting, though not to be relied on. */
 const WORTH_OFFERING = 0.5;
 /** The most wordings of one customer that are looked through, the latest first. */
@@ -114,9 +122,6 @@ function offerLearned(decision: Decision, candidate: DecisionCandidate, like: st
   };
 }
 
-const itemText = (i: { name: string; description: string | null }) =>
-  (!i.description ? i.name : i.description.includes(i.name) ? i.description : `${i.name} ${i.description}`).slice(0, ITEM_TEXT);
-
 /** An item's facts without the note of where each came from. */
 function withoutSource(specs: unknown): Record<string, unknown> {
   const { _src, ...facts } = (specs ?? {}) as Record<string, unknown>;
@@ -139,6 +144,8 @@ export class MatchingService {
   constructor(
     private readonly tenancy: TenancyService,
     private readonly catalog: CatalogService,
+    private readonly meanings: MeaningService,
+    private readonly knowledge: KnowledgeService,
     private readonly llm: LlmService,
     private readonly sidecar: SidecarClient,
     private readonly learning: LearningService,
@@ -247,7 +254,8 @@ export class MatchingService {
     useLearner?: boolean;
   }): Promise<MatchResult[]> {
     const { rfq, packId } = params;
-    const pack = loadDefaultPack(packId);
+    const terms = await this.knowledge.termsOf(params.tenantId);
+    const pack: LoadedVerticalPack = { ...loadDefaultPack(packId), terms };
 
     type Pending = {
       lineNo: number;
@@ -307,7 +315,10 @@ export class MatchingService {
 
     const memory = await this.memoryOf(params.tenantId, rfq.customer_id);
 
-    const findItems = async (tx: TenantTx, from: number) => {
+    /** What no part number and no confirmed wording settled. */
+    type Open = { entry: Pending; line: (typeof rfq.lines)[number]; key: string; partNumber: string };
+    const findKnown = async (tx: TenantTx, from: number): Promise<Open[]> => {
+      const open: Open[] = [];
       const asRead = rfq.lines.slice(from, from + SEARCH_LINES);
       const isMarked = asRead.map((l) => !!l.part_number_raw?.trim() && !isOfAnother(l.part_number_raw.trim(), l.raw_text));
       const typed = await this.typedPartNumbers(tx, asRead.map((l, k) => (isMarked[k] ? [] : typedNumbers(l, pack))), rfq.customer_id, memory.on);
@@ -317,6 +328,7 @@ export class MatchingService {
         const attrs = entry.attrs;
         const unread = unreadWords(line, pack);
         entry.unread = unread;
+        const words = wordsOf(entry);
         entry.words = attrs.product === undefined ? new Set(unread).size : 0;
         const pnRaw = line.part_number_raw?.trim() ?? '';
 
@@ -347,7 +359,7 @@ export class MatchingService {
             if (items.length > 0) facts = factsOutside(pnRaw, line, attrs, pack);
           }
           const live = items.filter((i) => !isRetired(i));
-          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, facts, pack, 'EXACT', 1, undefined, unread)));
+          exact.push(...(live.length > 0 ? live : items).map((i) => toCandidate(i, facts, pack, 'EXACT', 1, undefined, words)));
           const changes = exact.length === 1 ? changesTheItem(exact[0]!.evidence, pack) : [];
           if (changes.length > 0) {
             entry.decided = {
@@ -394,7 +406,7 @@ export class MatchingService {
         entry.disputed = disputed.map((d) => d.catalog_item_id);
         const alias = own ?? (general && general.catalog_item_id === known?.catalog_item_id ? null : general);
         if (params.useWording && alias?.catalog_item.is_active) {
-          const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT', 1, undefined, unread);
+          const candidate = toCandidate(alias.catalog_item, attrs, pack, own ? 'ALIAS_CUSTOMER' : 'ALIAS_TENANT', 1, undefined, words);
           const neverConfirmed = alias.source === 'HISTORICAL_PDF' && alias.confirmations === 0;
           if (neverConfirmed) {
             entry.decided = {
@@ -429,14 +441,25 @@ export class MatchingService {
           }
         }
 
-        // Stage 3: search
+        open.push({ entry, line, key, partNumber: pnRaw });
+      }
+      return open;
+    };
+
+    // Stage 3: search
+    const search = async (tx: TenantTx, open: Open[], meanings: Array<string | null>) => {
+      for (const [k, { entry, line, key, partNumber }] of open.entries()) {
+        const { attrs } = entry;
+        const words = wordsOf(entry);
         const cleaned = pack.cleanQueryText(line.description_raw || line.raw_text);
         const { candidates, tierUsed } = await this.catalog.tieredRetrievalInTx(tx, {
           tenantId: params.tenantId,
           cleanedQuery: cleaned || line.raw_text,
+          terms,
           extractedAttrs: attrs,
           packId,
           limit: 25,
+          meaning: meanings[k],
         });
         entry.rows = candidates;
         entry.tierUsed = tierUsed;
@@ -445,10 +468,10 @@ export class MatchingService {
         entry.sameWording = entry.unknownPartNumber ? null : named;
         const wordsProveNothing = entry.unknownPartNumber !== null;
         entry.candidates = candidates
-          .map((c) => toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, unread))
+          .map((c) => ({ ...toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, words), ...((c.meaning_place ?? NEAR + 1) <= NEAR ? { meant: true } : {}) }))
           .map((c) => (wordsProveNothing ? { ...c, evidence: c.evidence.filter((e) => e.attribute !== 'wording' || e.state !== 'match') } : c))
           // Nor does a size and a material, where not even the product was read.
-          .map((c) => (wordsProveNothing && attrs.product === undefined ? { ...c, evidence: [...c.evidence, { attribute: 'wording', state: 'buyer_adds' as const, requested: pnRaw, item: null, reliability: 'high' as const }] } : c))
+          .map((c) => (wordsProveNothing && attrs.product === undefined ? { ...c, evidence: [...c.evidence, { attribute: 'wording', state: 'buyer_adds' as const, requested: partNumber, item: null, reliability: 'high' as const }] } : c))
           .sort((a, b) => a.conflicts.length - b.conflicts.length || Number(b.catalogItemId === named) - Number(a.catalogItemId === named) || b.score - a.score);
 
         // Nearly the wording this customer confirmed before. Two items for it settle nothing.
@@ -456,7 +479,7 @@ export class MatchingService {
         if (new Set(alike.map((a) => a.catalog_item_id)).size === 1) {
           const { catalog_item_id: id, raw_text_norm: wording } = alike[0]!;
           const item = await tx.catalogItem.findFirst({ where: { id, is_active: true } });
-          if (item) entry.remembered = { candidate: toCandidate(item, attrs, pack, 'ALIAS_CUSTOMER', 1, undefined, unread), wording };
+          if (item) entry.remembered = { candidate: toCandidate(item, attrs, pack, 'ALIAS_CUSTOMER', 1, undefined, words), wording };
         }
       }
     };
@@ -464,7 +487,12 @@ export class MatchingService {
     const starts = Array.from({ length: Math.ceil(rfq.lines.length / SEARCH_LINES) }, (_, i) => i * SEARCH_LINES);
     await Promise.all(
       starts.map((from) =>
-        this.searches.run(() => this.tenancy.withTenant(params.tenantId, (tx) => findItems(tx, from), { timeoutMs: 60_000 })),
+        this.searches.run(async () => {
+          const open = await this.tenancy.withTenant(params.tenantId, (tx) => findKnown(tx, from), { timeoutMs: 60_000 });
+          if (open.length === 0) return;
+          const meanings = await this.meanings.ofLines(open.map((o) => o.entry.asked));
+          await this.tenancy.withTenant(params.tenantId, (tx) => search(tx, open, meanings), { timeoutMs: 60_000 });
+        }),
       ),
     );
 
@@ -474,6 +502,9 @@ export class MatchingService {
     // first, so an item that could be chosen is always among them. It also names the item it thinks is meant,
     // which counts only if code finds every word of the buyer proven (decidePicked, ADR-047).
     const toReview = pending.filter((p) => !p.decided && p.candidates.length > 0);
+    const shown = toReview.flatMap((p) => p.candidates.slice(0, REVIEW_CANDIDATES).map((c) => c.catalogItemId));
+    // Off when old requests are tried again, whose own answers would be among them.
+    const askedAs = params.useWording && shown.length > 0 ? await this.tenancy.withTenant(params.tenantId, (tx) => this.knowledge.askedAs(tx, rfq.customer_id, shown)) : new Map<string, string[]>();
     const review = async (batch: Pending[]) => {
       try {
         const { output } = await this.llm.run<RerankOutput>(
@@ -483,11 +514,13 @@ export class MatchingService {
               lineNo: p.lineNo,
               rawText: p.rawText,
               attributes: p.attrs,
+              terms: terms.about(p.line),
               candidates: p.candidates.slice(0, REVIEW_CANDIDATES).map((c, idx) => ({
                 idShort: `c${idx + 1}`,
                 sku: c.sku ?? '',
                 name: c.name ?? '',
                 specs: withoutSource(p.rows.find((r) => r.id === c.catalogItemId)?.specs),
+                ...(askedAs.has(c.catalogItemId) ? { askedAs: askedAs.get(c.catalogItemId) } : {}),
               })),
             })),
           },
@@ -518,10 +551,10 @@ export class MatchingService {
 
     const finalResults: MatchResult[] = pending.map((p) => {
       const best = p.ordered ?? p.reviewed ?? p.candidates;
-      const bySearch = p.decided ?? decideFromSearch(best, p.doubted, p.sameWording, p.words);
+      const bySearch = p.decided ?? offerFullest(decideFromSearch(best, p.doubted, p.sameWording, p.words), p.line, best, p.rows, terms);
       // What the rules of a trade read in the line, they also decide. Everything else the model may name, with proof.
       const byModel = !p.decided && p.said && p.attrs.product === undefined && !p.unknownPartNumber;
-      const found = byModel ? decidePicked(bySearch, p.line, best, p.rows, p.said!) : bySearch;
+      const found = byModel ? decidePicked(bySearch, p.line, best, p.rows, p.said!, terms) : bySearch;
       const byWords = p.remembered ? offerRemembered(found, p.remembered) : found;
       const byOnce = p.once && byWords.chosen?.catalogItemId !== p.once.alternatives[0]!.catalogItemId ? p.once : byWords;
       const isOffered = p.learned?.use === 'offered' && !p.decided && !p.once && !p.remembered;
@@ -534,6 +567,7 @@ export class MatchingService {
         relaxedTier: p.tierUsed !== null && p.tierUsed > 1 ? p.tierUsed : null,
         decision: d.decision,
         reason: p.unknownPartNumber ? `Part number ${p.unknownPartNumber} is not in the catalog. ${d.reason}` : d.reason,
+        ...(found.unsure ? { unsure: found.unsure } : {}),
         ...(p.learned?.use && (p.learned.use !== 'offered' || p.learned.guess.isSure) ? { learned: { itemId: p.learned.guess.itemId, use: p.learned.use } } : {}),
       };
     });
@@ -550,7 +584,7 @@ export class MatchingService {
     tenantId: string,
     rfq: RequestToMatch,
     pack: LoadedVerticalPack,
-    pending: Array<{ lineNo: number; attrs: Record<string, unknown>; words: number; unread: string[]; disputed: string[]; decided: Decision | null; once: Decision | null; candidates: DecisionCandidate[]; sameWording: string | null; unknownPartNumber: string | null; learned: Learned | null }>,
+    pending: Array<{ lineNo: number; line: string; attrs: Record<string, unknown>; words: number; unread: string[]; disputed: string[]; decided: Decision | null; once: Decision | null; candidates: DecisionCandidate[]; sameWording: string | null; unknownPartNumber: string | null; learned: Learned | null }>,
   ): Promise<void> {
     const open = pending.filter((p) => !p.decided);
     if (open.length === 0) return;
@@ -572,7 +606,7 @@ export class MatchingService {
     for (const { p, guess } of guesses) {
       const item = items.find((i) => i.id === guess.itemId);
       if (!item || isRetired(item)) continue;
-      const candidate = toCandidate(item, p.attrs, pack, 'LEARNED', guess.sureness, undefined, p.unread);
+      const candidate = toCandidate(item, p.attrs, pack, 'LEARNED', guess.sureness, undefined, wordsOf(p));
       if (hasConflict(candidate.evidence)) continue;
       // A part number nobody knows may be for something else. What a customer said once is asked about once more. And
       // what others leave out, such as a finish, this customer may mean differently.
@@ -642,8 +676,7 @@ export class MatchingService {
               }),
             );
             part.forEach((l, i) => {
-              const of = new Map(l.candidates.map((c, k) => [c, scores[i]![k]!]));
-              l.ordered = [...l.candidates].sort((a, b) => of.get(b)! - of.get(a)!);
+              l.ordered = inOrder(l.candidates, scores[i]!, new Map(l.rows.map((r) => [r.id, r.meaning_place])));
             });
           } catch (err) {
             away = true;
@@ -704,6 +737,13 @@ export class MatchingService {
       rfqId: params.rfqId,
       proposed,
       lines: learned.map((l) => ({ lineId: l.asked.id, lineNo: l.asked.line_no, wording: l.rawNorm, itemId: l.itemId, byItself: l.byItself })),
+    });
+
+    await this.knowledge.record(tx, {
+      tenantId: params.tenantId,
+      rfqId: params.rfqId,
+      proposed,
+      approved: learned.map((l) => ({ lineNo: l.asked.line_no, itemId: l.itemId })),
     });
 
     // Two approvals at the same moment may be about the same items. Both save in the same order, so

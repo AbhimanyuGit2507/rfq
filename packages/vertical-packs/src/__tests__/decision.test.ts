@@ -1,4 +1,4 @@
-import { compareAttributes, decideFromSearch, decideKnown, decidePicked, evidenceFor, type DecisionCandidate, loadDefaultPack, offerRemembered, sayValue } from '../index.js';
+import { compareAttributes, decideFromSearch, decideKnown, decidePicked, evidenceFor, type DecisionCandidate, loadDefaultPack, offerFullest, offerRemembered, readTerms, sayValue, sharedTerms } from '../index.js';
 import { describe, expect, it } from 'vitest';
 
 const pack = loadDefaultPack('fasteners');
@@ -185,5 +185,33 @@ describe('decidePicked', () => {
   it('never picks against a fact that was read as different', () => {
     const against = candidates.map((c) => ({ ...c, evidence: [{ attribute: 'material', state: 'conflict' as const, requested: 'brass', item: 'steel', reliability: 'high' as const }] }));
     expect(decidePicked(decideFromSearch(against), line, against, items, said('black')).chosen).toBeNull();
+  });
+});
+
+describe('offerFullest', () => {
+  const terms = readTerms(sharedTerms());
+  const any = { ...loadDefaultPack('general'), terms };
+  const offer = (line: string, items: Array<{ id: string; name: string; retired?: boolean }>) => {
+    const candidates = items.map((i): DecisionCandidate => ({
+      catalogItemId: i.id, sku: i.id, name: i.name, score: 1, stage: 'RETRIEVAL', conflicts: [], evidence: evidenceFor({}, i, any, any.unread(line), line), ...(i.retired ? { retired: true } : {}),
+    }));
+    return offerFullest(decideFromSearch(candidates), line, candidates, items, terms);
+  };
+  const [blades, knife] = [{ id: 'BLADE', name: 'Utility Knife Blades, 100 Pack' }, { id: 'KNIFE', name: 'Retractable Utility Knife, 6 in, Gray' }];
+
+  it('puts the one item with every word first, and still asks', () => {
+    const d = offer('retractable knife', [blades, knife]);
+    expect(d).toMatchObject({ decision: 'needs_choice', chosen: null });
+    expect(d.alternatives[0]!.catalogItemId).toBe('KNIFE');
+    expect(d.reason).toMatch(/^Only KNIFE has every word of the line, but item says “/);
+  });
+
+  it('knows a word by its other names', () =>
+    expect(offer('zerk 1/8 npt', [{ id: 'OIL', name: 'Oil Cup 1/8 NPT' }, { id: 'GF', name: 'Grease Fitting, 1/8 NPT, Straight, Steel' }]).reason).toMatch(/^Only GF has/));
+
+  it('says nothing of it when two have every word, the item is no longer sold, or the line is one word', () => {
+    expect(offer('retractable knife', [knife, { id: 'K2', name: 'Retractable Safety Knife, Orange' }]).reason).not.toMatch(/^Only/);
+    expect(offer('retractable knife', [blades, { ...knife, retired: true }]).reason).not.toMatch(/^Only/);
+    expect(offer('retractable', [blades, knife]).reason).not.toMatch(/^Only/);
   });
 });

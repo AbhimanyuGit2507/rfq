@@ -2,6 +2,7 @@
 import Decimal from 'decimal.js';
 import type { VerticalPackSpec } from './schema.js';
 import { generalWords } from './general.js';
+import type { Terms } from './terms.js';
 import { foldSizeText, readFastenerSize } from './fastener-size.js';
 
 export type { VerticalPackSpec };
@@ -9,6 +10,7 @@ export * from './compare.js';
 export * from './decision.js';
 export * from './evidence.js';
 export * from './general.js';
+export * from './terms.js';
 
 export interface LoadedVerticalPack {
   spec: VerticalPackSpec;
@@ -16,6 +18,8 @@ export interface LoadedVerticalPack {
   /** The words `extract` could make nothing of, in the order written. */
   unread(text: string): string[];
   cleanQueryText(text: string): string;
+  /** Wordings that mean the same, where a company's are loaded with it. */
+  terms?: Terms;
 }
 
 function parseFractionOrDecimal(raw: string): Decimal | null {
