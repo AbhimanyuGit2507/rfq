@@ -70,12 +70,13 @@ it('scores quotes sent before the platform was there, and saves nothing', async 
     'Quote,Customer,Customer Description,Qty,UOM,Item Quoted,Price',
     'Q-1,C-1,Hex Bolt 1/2-13 x 2 304 SS,50,EA,HB-1,1.40',
     'Q-1,C-1,Hex Bolt 3/8-16 x 1 316 SS,5,EA,HB-2,3.00',
+    'Q-1,C-1,Hex Bolt 3/8-16,1,EA,HB-2,',
     'Q-1,C-1,flange gasket,1,EA,HB-2,',
     'Q-2,,Hex Bolt 1/2-13 x 2 304 SS,50,EA,GONE-1,1.40',
   );
   const { records } = (await send('past_quotes', file)).body;
   const { lines } = (await s.api('post', '/v1/reports/past-quotes', { lines: records }).expect(201)).body;
-  expect(lines.map((l: any) => [l.result, l.priceDiffers])).toEqual([['same', false], ['same', true], ['offered', false], ['not_in_catalog', false]]);
+  expect(lines.map((l: any) => [l.result, l.priceDiffers])).toEqual([['same', false], ['same', true], ['offered', false], ['blank', false], ['not_in_catalog', false]]);
   expect(lines[1]).toMatchObject({ quote: 'Q-1', sentSku: 'HB-2', replaySku: 'HB-2', sentPrice: '3.00' });
   const inbox = (await s.api('get', '/v1/rfqs').expect(200)).body.items;
   expect(inbox).toHaveLength(1);

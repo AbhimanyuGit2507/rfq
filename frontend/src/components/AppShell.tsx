@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { Boxes, Building2, ChartColumn, Inbox, ListChecks, ListTodo, LogOut, Menu, MessageCircleQuestion, PackageCheck, Search, Settings2, X } from 'lucide-react';
@@ -56,9 +56,15 @@ function Nav({ places, here, counts, onNavigate }: { places: Place[]; here: Plac
 
 /** The pages of a place, side by side. On a phone the row slides sideways. */
 function PageTabs({ place, path }: { place: Place; path: string }) {
+  const list = useRef<HTMLUListElement>(null);
+  // On a phone the tabs are wider than the screen.
+  useEffect(() => {
+    const tab = list.current?.querySelector<HTMLElement>('[aria-current]')?.parentElement;
+    if (tab) list.current!.scrollLeft = tab.offsetLeft - list.current!.offsetLeft - 48;
+  }, [path]);
   return (
     <nav aria-label={place.label} className="border-b border-slate-200 bg-white px-4 sm:px-8">
-      <ul className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none]">
+      <ul ref={list} className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none]">
         {place.pages.map((p) => (
           <li key={p.to} className="shrink-0">
             <Link
