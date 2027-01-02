@@ -19,6 +19,7 @@ import { StorageService } from '../storage/storage.service.js';
 import { assertUploadKey } from '../storage/tenant-keys.js';
 import { assertCustomer } from '../tenancy/belongs.js';
 import { TenancyService, type TenantTx } from '../tenancy/tenancy.service.js';
+import { HELD_BACK } from '../understanding/final-error.js';
 import { DEFAULT_JOB_OPTS, ON_ITS_WAY, QUEUES } from '../understanding/pipeline.constants.js';
 import { inTurn } from '../understanding/turns.js';
 import { senderCheck } from './sender-check.js';
@@ -444,12 +445,37 @@ export class IntakeService {
     return (await tx.quotation.findFirst({ where: { quote_number: mentioned } }))?.id ?? null;
   }
 
-  /** Each email costs money to read. A customer's purchasing system may send many; a stranger has no reason to. */
-  private async isFlood(tx: TenantTx, sender: string): Promise<boolean> {
-    const count = await tx.message.count({ where: { sender_address: sender, created_at: { gt: new Date(Date.now() - 3_600_000) } } });
-    if (count <= getConfig().SENDER_HOURLY_LIMIT) return false;
+  /**
+   * Why this email is not read, if it is not. Each one costs money to read. A customer's purchasing system may send
+   * many; a stranger has no reason to, and many addresses that nobody knows may well be one stranger.
+   */
+  private async heldBack(tx: TenantTx, sender: string, hasQuote: boolean, forged: boolean): Promise<string | null> {
+    const { SENDER_HOURLY_LIMIT, STRANGERS_HOURLY_LIMIT } = getConfig();
+    const since = new Date(Date.now() - 3_600_000);
+    const own = await tx.message.count({ where: { sender_address: sender, created_at: { gt: since } } });
+    const all = await tx.message.count({ where: { created_at: { gt: since } } });
+    if (own <= SENDER_HOURLY_LIMIT && all <= STRANGERS_HOURLY_LIMIT) return null;
+    // Anybody can write a colleague's address into an email, so that is no reason to read without end.
+    const mayHave = !forged && (await this.isColleague(tx, sender)) ? 10 * SENDER_HOURLY_LIMIT : null;
+    if (mayHave && own <= mayHave) return null;
     const known = await tx.customer.count({ where: { OR: [{ email_domains: { has: sender.split('@')[1] ?? '' } }, { contacts: { some: { email_norm: sender.toLowerCase() } } }] } });
-    return known === 0;
+    if (known > 0) return null;
+    if (own > SENDER_HOURLY_LIMIT) {
+      return `This sender is not one of your customers and sent more than ${mayHave ?? SENDER_HOURLY_LIMIT} emails within an hour, so this one was not read.`;
+    }
+    if (hasQuote) return null;
+    // Only what was read counts, so that an hour later there is room again.
+    const [strangers] = await tx.$queryRaw<Array<{ read: number }>>`
+      SELECT count(*)::int AS read FROM public.messages m
+      WHERE m.created_at > ${since} AND m.channel = 'REDIRECT'
+        AND NOT EXISTS (SELECT 1 FROM public.rfqs r WHERE r.tenant_id = m.tenant_id AND r.message_id = m.id AND r.failure_code IN (${HELD_BACK}, 'duplicate', 'auto_reply'))
+        AND NOT EXISTS (SELECT 1 FROM public.customers c WHERE c.tenant_id = m.tenant_id AND split_part(m.sender_address, '@', 2) = ANY (c.email_domains))
+        AND NOT EXISTS (SELECT 1 FROM public.customer_contacts cc WHERE cc.tenant_id = m.tenant_id AND cc.email_norm = lower(m.sender_address))
+        AND (m.sender_check = 'fail' OR NOT EXISTS (
+          SELECT 1 FROM public.users u WHERE u.tenant_id = m.tenant_id AND lower(u.email) = lower(m.sender_address)
+          UNION ALL SELECT 1 FROM public.mailboxes b WHERE b.tenant_id = m.tenant_id AND lower(b.display_address) = lower(m.sender_address)))`;
+    if (strangers!.read <= STRANGERS_HOURLY_LIMIT) return null;
+    return `More than ${STRANGERS_HOURLY_LIMIT} emails came within an hour from senders who are not your customers, so this one was not read.`;
   }
 
   /** A rep who copies the intake address on their own reply is not the buyer answering. */
@@ -569,7 +595,7 @@ export class IntakeService {
 
     let duplicateOfMessageId: string | null = null;
     let relatedQuoteId: string | null = null;
-    let flood = false;
+    let held: string | null = null;
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
       const mailbox = await tx.mailbox.findUnique({ where: { id: params.mailboxId } });
@@ -651,7 +677,8 @@ export class IntakeService {
       // Any answer from the buyer stops the reminders (§19), whatever the message turns out to say.
       // Only from them: a stranger who writes a quote number must not be able to stop anything.
       const from = { sender_address: senderAddress, in_reply_to: inReplyTo, references_ids: references };
-      if (relatedQuoteId && !duplicateOfMessageId && !isAutoReply && !(await this.isColleague(tx, senderAddress)) && (await knownToQuote(tx, relatedQuoteId, from))) {
+      const hasQuote = relatedQuoteId !== null && (await knownToQuote(tx, relatedQuoteId, from));
+      if (relatedQuoteId && hasQuote && !duplicateOfMessageId && !isAutoReply && !(await this.isColleague(tx, senderAddress))) {
         await this.followups.cancelAllForQuotation(tx, relatedQuoteId, BUYER_REPLIED);
       }
 
@@ -681,8 +708,7 @@ export class IntakeService {
             received_at: receivedAt,
           },
         });
-      } else if (await this.isFlood(tx, senderAddress)) {
-        flood = true;
+      } else if ((held = await this.heldBack(tx, senderAddress, hasQuote, senderCheck(parsed.headerLines) === 'fail'))) {
         const rfq = await tx.rfq.create({
           data: {
             tenant_id: params.tenantId,
@@ -690,7 +716,7 @@ export class IntakeService {
             intent: 'NEW_RFQ',
             status: 'failed',
             stage: 'intake.receive',
-            failure_code: 'sender.limit',
+            failure_code: HELD_BACK,
             header: { summary: subject ?? 'Unread message' },
             received_at: receivedAt,
           },
@@ -702,7 +728,7 @@ export class IntakeService {
             stage: 'understand.classify',
             attempt: 1,
             status: 'failed',
-            error: { reason: `This sender is not one of your customers and sent more than ${getConfig().SENDER_HOURLY_LIMIT} emails within an hour, so this one was not read.` },
+            error: { reason: held },
             started_at: now,
             finished_at: now,
           },
@@ -712,7 +738,7 @@ export class IntakeService {
 
     if (duplicateOfMessageId) {
       await this.resumeOriginal(params.tenantId, duplicateOfMessageId, params.requestId);
-    } else if (!isAutoReply && !flood) {
+    } else if (!isAutoReply && !held) {
       await this.enqueueClassify({ tenantId: params.tenantId, messageId: msgId, requestId: params.requestId, relatedQuoteId });
     }
 

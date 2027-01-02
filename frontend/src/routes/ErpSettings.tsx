@@ -218,7 +218,7 @@ export function ErpSettingsSection() {
           {(
             [
               ['freightItemId', 'Item to use for freight'],
-              ['miscItemId', 'Item to use for lines that are not in the catalog'],
+              ['miscItemId', 'Item to use for lines that are not in your items'],
             ] as const
           ).map(([key, label]) => (
             <div key={key}>

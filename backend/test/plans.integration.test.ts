@@ -110,10 +110,10 @@ describe('a plan', () => {
     const kept = async () => inTenant((tx) => tx.rfq.findFirst({ where: { message: { subject: held.subject } } }));
     for (let i = 0; i < 100 && (await kept())?.status !== 'failed'; i++) await new Promise((r) => setTimeout(r, 100));
     expect((await kept())?.status).toBe('failed');
-    // It waits with the work to do. Nobody looks for it under what could not be read.
+    // It waits with the work to do, like every request that could not be read.
     const subjects = async (tab: string) => (await s.api('get', `/v1/rfqs?tab=${tab}`).expect(200)).body.items.map((r: { subject: string }) => r.subject);
     expect(await subjects('to_review')).toContain(held.subject);
-    expect(await subjects('failed')).not.toContain(held.subject);
+    expect(await subjects('closed')).not.toContain(held.subject);
     // One notice about the plan is enough. Not one for each email.
     expect(await inTenant((tx) => tx.notification.count({ where: { kind: 'rfq.failed' } }))).toBe(0);
   });

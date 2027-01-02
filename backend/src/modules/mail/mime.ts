@@ -6,8 +6,6 @@ export interface Email {
   subject: string;
   text: string;
   attachment?: { filename: string; contentType: string; content: Buffer };
-  /** Marks a downloaded file as a draft the mail program should open for editing. */
-  draft?: boolean;
 }
 
 /** A header value on one line: anything after a line break would become another header. */
@@ -39,7 +37,6 @@ export function buildMime(mail: Email): string {
     ...(mail.from ? [`From: ${oneLine(mail.from)}`] : []),
     `To: ${oneLine(mail.to)}`,
     `Subject: ${encodedWord(mail.subject)}`,
-    ...(mail.draft ? ['X-Unsent: 1'] : []),
     'MIME-Version: 1.0',
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     '',

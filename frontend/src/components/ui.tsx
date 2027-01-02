@@ -201,6 +201,16 @@ export function SectionCard({
   );
 }
 
+/** Settings most companies never touch, one click away. */
+export function More({ label = 'More options', children }: { label?: string; children: React.ReactNode }) {
+  return (
+    <details className="group">
+      <summary className="link w-fit cursor-pointer">{label}</summary>
+      <div className="mt-3 space-y-3">{children}</div>
+    </details>
+  );
+}
+
 export function EmptyState({
   icon: Icon,
   title,

@@ -15,7 +15,7 @@ interface Compared {
   priceDiffers: boolean;
 }
 
-interface ReplayQuote {
+interface PastQuote {
   quotationId: string;
   quoteNumber: string;
   lines: Compared[];
@@ -54,7 +54,7 @@ function Comparison({ lines, pricesOnlyIn }: { lines: Array<Compared & { source:
       {pricesOnlyIn && <p className="mt-3 text-sm text-slate-600">Prices are not compared: {pricesOnlyIn} gives a customer’s prices only while a quote is made.</p>}
       {missing > 0 && (
         <p className="mt-3 text-sm text-slate-600">
-          {missing === 1 ? 'One more line is' : `${missing} more lines are`} not counted: the item you quoted is not in the catalog here.
+          {missing === 1 ? 'One more line is' : `${missing} more lines are`} not counted: the item you quoted is not in your items here.
         </p>
       )}
       {toCheck.length > 0 && (
@@ -94,10 +94,21 @@ function Comparison({ lines, pricesOnlyIn }: { lines: Array<Compared & { source:
   );
 }
 
-/** Quotes past requests again and sets the answer beside what was sent. */
-export function ReplayCard() {
+/** Sets what Counterdesk would quote today beside what was quoted, to look at before trusting it. */
+export function Compare() {
+  return (
+    <SectionCard title="Compare it with your own quotes" subtitle="Each line is matched again and set beside what you quoted. Nothing is saved or changed.">
+      <div className="space-y-5">
+        <SentQuotes />
+        <FileOfQuotes />
+      </div>
+    </SectionCard>
+  );
+}
+
+function SentQuotes() {
   const { notify } = useToast();
-  const [quotes, setQuotes] = useState<ReplayQuote[] | null>(null);
+  const [quotes, setQuotes] = useState<PastQuote[] | null>(null);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState('');
   const [useWording, setUseWording] = useState(false);
@@ -107,9 +118,9 @@ export function ReplayCard() {
     setRunning(true);
     setQuotes([]);
     try {
-      let found: ReplayQuote[] = [];
+      let found: PastQuote[] = [];
       for (let offset = 0; offset < MOST; offset += 5) {
-        const page = await apiFetch<{ total: number; quotes: ReplayQuote[]; pricesOnlyIn: string | null }>('/v1/reports/replay', {
+        const page = await apiFetch<{ total: number; quotes: PastQuote[]; pricesOnlyIn: string | null }>('/v1/reports/replay', {
           method: 'POST',
           body: JSON.stringify({ offset, limit: 5, useWording }),
         });
@@ -120,7 +131,7 @@ export function ReplayCard() {
         if (offset + 5 >= page.total) break;
       }
     } catch (err) {
-      notify('error', err instanceof ApiError ? err.message : 'The replay stopped. Try again.');
+      notify('error', err instanceof ApiError ? err.message : 'The comparison stopped. Try again.');
     } finally {
       setRunning(false);
     }
@@ -139,27 +150,27 @@ export function ReplayCard() {
     ) ?? [];
 
   return (
-    <SectionCard title="Replay" subtitle="Re-quotes your last 50 sent requests with today’s items and prices and compares the results. Nothing is changed.">
+    <div>
       <div className="flex flex-wrap items-center gap-4 text-sm">
-        <button type="button" className="btn btn-primary" disabled={running} onClick={() => void run()}>
-          {running ? 'Replaying…' : 'Run the replay'}
+        <button type="button" className="btn" disabled={running} onClick={() => void run()}>
+          {running ? 'Comparing…' : 'Compare your last 50 sent quotes'}
         </button>
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={useWording} disabled={running} onChange={(e) => setUseWording(e.target.checked)} />
-          Include cross-references learned since then
+          Use the wording learned since then
         </label>
         <span className="text-slate-600" aria-live="polite">
           {progress}
         </span>
       </div>
-      {quotes && !running && lines.length === 0 && <p className="mt-3 text-sm text-slate-600">No sent quotes to replay yet.</p>}
+      {quotes && !running && lines.length === 0 && <p className="mt-3 text-sm text-slate-600">No sent quotes to compare yet.</p>}
       {lines.length > 0 && <Comparison lines={lines} pricesOnlyIn={pricesOnlyIn} />}
-    </SectionCard>
+    </div>
   );
 }
 
 /** Scores Counterdesk on quotes sent before it was here, from a spreadsheet of them. */
-export function PastQuotesCard() {
+function FileOfQuotes() {
   const { notify } = useToast();
   const [lines, setLines] = useState<Array<Compared & { quote: string | null }>>([]);
   const [pricesOnlyIn, setPricesOnlyIn] = useState<string | null>(null);
@@ -186,10 +197,8 @@ export function PastQuotesCard() {
   };
 
   return (
-    <SectionCard
-      title="Test on past quotes"
-      subtitle="Upload a spreadsheet with the buyer’s text and the item you quoted, one per row. Each row is matched again and compared. Nothing is saved."
-    >
+    <div>
+      <p className="mb-2">Or from a spreadsheet of old quotes, with the buyer’s text and the item you quoted in each row:</p>
       {!running && <ListImport<unknown> kind="past_quotes" what={['line', 'lines']} action="Check" onDone={(r) => void score(r.records ?? [])} />}
       {progress && (
         <p className="mt-3 text-sm text-slate-600" aria-live="polite">
@@ -199,6 +208,6 @@ export function PastQuotesCard() {
       {lines.length > 0 && (
         <Comparison pricesOnlyIn={pricesOnlyIn} lines={lines.map((l) => ({ ...l, source: l.quote ? <span className="block text-xs text-slate-500">{l.quote}</span> : null }))} />
       )}
-    </SectionCard>
+    </div>
   );
 }

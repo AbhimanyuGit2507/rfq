@@ -31,7 +31,7 @@ const NewWorkspaceSchema = z.object({
   name: text(150),
   adminName: text(150),
   adminEmail: email,
-  buyerAddress: email,
+  buyerAddress: email.optional(),
   plan: z.enum(PLAN_IDS),
   pack: z.enum(PACK_IDS).optional(),
   timezone: z.string().max(60).optional(),

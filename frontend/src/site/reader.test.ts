@@ -19,7 +19,7 @@ describe('the line checker on the home page', () => {
 
   it('says so when nothing on the shelf fits, and never fills in the nearest', () => {
     const { answer } = one('50 pcs M8-1.25 x 35 socket head cap screw');
-    expect(answer).toMatchObject({ state: 'open', title: 'Not in the catalog' });
+    expect(answer).toMatchObject({ state: 'open', title: 'Not among your items' });
   });
 
   it('does not take a size for a quantity', () => {
@@ -67,7 +67,7 @@ describe.each(TRADES)('what the page for $name says', (trade) => {
     const answers = readEmail(trade.sample, trade).map((l) => l.answer);
     expect(answers[0]!.state).toBe('words');
     expect(answers.filter((a) => a.state === 'settled')).toHaveLength(2);
-    expect(answers.flatMap((a) => (a.state === 'open' ? a.title : [])).sort()).toEqual([expect.stringMatching(/^Not in/), expect.stringMatching(/^Which .* or /)]);
+    expect(answers.flatMap((a) => (a.state === 'open' ? a.title : [])).sort()).toEqual([expect.stringMatching(/^Not among/), expect.stringMatching(/^Which .* or /)]);
   });
 });
 
@@ -110,5 +110,5 @@ describe('the examples on the home page', () => {
 
 it('names the nearest item of the same kind when one is not carried', () => {
   const { answer } = readEmail('5 ea 3" 300# weld neck flange RF a105', pipe)[0]!;
-  expect(answer).toMatchObject({ state: 'open', title: 'Not in the catalog' });
+  expect(answer).toMatchObject({ state: 'open', title: 'Not among your items' });
 });

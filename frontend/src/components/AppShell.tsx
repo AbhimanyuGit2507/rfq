@@ -1,34 +1,11 @@
-import React, { Suspense, useCallback, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { NavLink, Outlet } from 'react-router-dom';
-import {
-  Activity,
-  BookA,
-  Boxes,
-  Building2,
-  CalendarClock,
-  ChartColumn,
-  FileWarning,
-  GraduationCap,
-  Library,
-  CreditCard,
-  Inbox,
-  ListChecks,
-  ListTodo,
-  LogOut,
-  Menu,
-  MessageCircleQuestion,
-  PackageCheck,
-  Search,
-  Settings2,
-  ShieldCheck,
-  Tags,
-  Truck,
-  Users,
-  X,
-} from 'lucide-react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Boxes, Building2, ChartColumn, Inbox, ListChecks, ListTodo, LogOut, Menu, MessageCircleQuestion, PackageCheck, Search, Settings2, X } from 'lucide-react';
 import { apiFetch, setCsrfToken } from '../api/client';
 import { useAuth } from '../lib/auth';
+import { type Place, placeAt, type PlaceId, placesFor } from '../lib/places';
+import { useSetup } from '../lib/setup';
 import { DeletionNotice } from '../routes/WorkspaceData';
 import { PlanNotice } from './PlanNotice';
 import { AssistantPanel } from './AssistantPanel';
@@ -37,51 +14,69 @@ import { NotificationBell } from './Notifications';
 import { SearchPalette } from './SearchPalette';
 import { SetupBar } from './SetupBar';
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  show: boolean;
-  count?: number;
-}
+const ICONS: Record<PlaceId, React.ComponentType<{ className?: string }>> = {
+  setup: ListChecks,
+  today: ListTodo,
+  requests: Inbox,
+  orders: PackageCheck,
+  customers: Building2,
+  items: Boxes,
+  reports: ChartColumn,
+  settings: Settings2,
+};
 
-interface NavGroup {
-  /** The first group, the day's work, needs no name. */
-  title?: string;
-  items: NavItem[];
-}
-
-function Nav({ groups, onNavigate }: { groups: NavGroup[]; onNavigate: () => void }) {
+function Nav({ places, here, counts, onNavigate }: { places: Place[]; here: Place | undefined; counts: Partial<Record<PlaceId, number>>; onNavigate: () => void }) {
   return (
-    <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-3" aria-label="Main">
-      {groups.map(({ title, items }) => (
-        <div key={title ?? 'work'}>
-          {title && <h2 className="px-2.5 pb-1 text-xs text-blue-300">{title}</h2>}
-          <ul className="space-y-0.5">
-            {items.map(({ to, label, icon: Icon, count }) => (
-              <li key={to}>
-                <NavLink
-                  to={to}
-                  onClick={onNavigate}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 ${
-                      isActive ? 'bg-blue-700 font-semibold text-white' : 'text-blue-100 hover:bg-blue-800 hover:text-white'
-                    }`
-                  }
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{label}</span>
-                  {Boolean(count) && (
-                    <span className="ml-auto min-w-6 rounded-md bg-amber-300 px-1.5 text-center text-xs font-semibold text-slate-900 tabular-nums">
-                      {count}
-                    </span>
-                  )}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+    <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Main">
+      <ul className="space-y-1">
+        {places.map(({ id, to, label }) => {
+          const Icon = ICONS[id];
+          const isHere = id === here?.id;
+          return (
+            <li key={id}>
+              <Link
+                to={to}
+                onClick={onNavigate}
+                aria-current={isHere ? 'page' : undefined}
+                className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 ${isHere ? 'bg-blue-700 font-semibold text-white' : 'text-blue-100 hover:bg-blue-800 hover:text-white'}`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="truncate">{label}</span>
+                {Boolean(counts[id]) && (
+                  <span className="ml-auto min-w-6 rounded-md bg-amber-300 px-1.5 text-center text-xs font-semibold text-slate-900 tabular-nums">{counts[id]}</span>
+                )}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+/** The pages of a place, side by side. On a phone the row slides sideways. */
+function PageTabs({ place, path }: { place: Place; path: string }) {
+  const list = useRef<HTMLUListElement>(null);
+  // On a phone the tabs are wider than the screen.
+  useEffect(() => {
+    const tab = list.current?.querySelector<HTMLElement>('[aria-current]')?.parentElement;
+    if (tab) list.current!.scrollLeft = tab.offsetLeft - list.current!.offsetLeft - 48;
+  }, [path]);
+  return (
+    <nav aria-label={place.label} className="border-b border-slate-200 bg-white px-4 sm:px-8">
+      <ul ref={list} className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none]">
+        {place.pages.map((p) => (
+          <li key={p.to} className="shrink-0">
+            <Link
+              to={p.to}
+              aria-current={p.to === path ? 'page' : undefined}
+              className={`block border-b-2 px-0.5 pb-2.5 pt-3.5 -outline-offset-2 ${p.to === path ? 'border-blue-600 font-semibold text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}
+            >
+              {p.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
     </nav>
   );
 }
@@ -125,56 +120,12 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
   // Somebody who sees only their own has no use for the page before the first one.
   const hasOwn = exceptions?.checks.some((c) => c.mine.count + c.done.count + c.dismissed.count > 0) ?? false;
 
-  const groups: NavGroup[] = [
-    {
-      items: [
-        { to: '/today', label: 'Today', icon: ListTodo, show: true },
-        { to: '/inbox', label: 'Requests', icon: Inbox, show: true },
-        {
-          to: '/approvals',
-          label: 'Approvals',
-          icon: ShieldCheck,
-          show: can('quote:approve_exceptions'),
-          count: approvalQueue?.items.length,
-        },
-        {
-          to: '/orders',
-          label: 'Orders',
-          icon: PackageCheck,
-          show: true,
-          count: orderQueue?.items.length,
-        },
-        { to: '/followups', label: 'Follow-ups', icon: CalendarClock, show: true },
-      ],
-    },
-    {
-      title: 'Customers and catalog',
-      items: [
-        { to: '/customers', label: 'Customers', icon: Building2, show: true },
-        { to: '/catalog', label: 'Catalog', icon: Boxes, show: true },
-        { to: '/price-rules', label: 'Price rules', icon: Tags, show: can('rules:manage') },
-        { to: '/sourcing', label: 'Supplier quotes', icon: Truck, show: true },
-        { to: '/aliases', label: 'Cross-references', icon: BookA, show: can('aliases:manage') || can('aliases:suggest') },
-        { to: '/knowledge', label: 'Parts knowledge', icon: Library, show: can('aliases:manage') },
-        { to: '/learning', label: 'Learning', icon: GraduationCap, show: can('aliases:manage') },
-      ],
-    },
-    {
-      title: 'Company',
-      items: [
-        { to: '/exceptions', label: 'Exceptions', icon: FileWarning, show: can('money:view') || hasOwn, count: mine },
-        { to: '/reports', label: 'Reports', icon: ChartColumn, show: can('audit:view') },
-        { to: '/onboarding', label: 'Setup', icon: ListChecks, show: can('admin:users') },
-        { to: '/team', label: 'Team', icon: Users, show: can('admin:users') },
-        { to: '/settings', label: 'Settings', icon: Settings2, show: can('thresholds:manage') || can('admin:users') },
-        { to: '/plan', label: 'Plan', icon: CreditCard, show: can('admin:billing') },
-        { to: '/admin', label: 'System', icon: Activity, show: can('audit:view') || can('admin:replay') },
-      ],
-    },
-  ]
-    .map((g) => ({ ...g, items: g.items.filter((i) => i.show) }))
-    .filter((g) => g.items.length > 0);
-  const screens = [...groups.flatMap((g) => g.items.map(({ to, label }) => ({ to, label }))), { to: '/email', label: 'Your account' }];
+  const { pathname } = useLocation();
+  const settingUp = Boolean(useSetup().next);
+  const places = placesFor(can, { settingUp, hasOwnExceptions: hasOwn });
+  const here = placeAt(places, pathname);
+  const counts = { requests: approvalQueue?.items.length, orders: orderQueue?.items.length, reports: mine };
+  const screens = [...places.flatMap((p) => p.pages), { to: '/email', label: 'Your account' }];
 
   const switchTenant = async (tenantId: string) => {
     if (!tenantId || tenantId === session?.user.tenantId) return;
@@ -257,7 +208,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         </button>
       </div>
 
-      <Nav groups={groups} onNavigate={() => setMobileOpen(false)} />
+      <Nav places={places} here={here} counts={counts} onNavigate={() => setMobileOpen(false)} />
 
       <div className="flex items-center gap-1 border-t border-blue-800 p-3">
         <NavLink
@@ -320,6 +271,7 @@ export function AppShell({ children }: { children?: React.ReactNode }) {
         <PlanNotice />
         {can('admin:users') && <SetupBar />}
         <main tabIndex={0} className="relative flex-1 overflow-auto bg-slate-50 -outline-offset-2">
+          {here && here.pages.length > 1 && here.pages.some((p) => p.to === pathname) && <PageTabs place={here} path={pathname} />}
           <Suspense fallback={null}>
             {children ?? <Outlet />}
           </Suspense>

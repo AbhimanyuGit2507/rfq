@@ -410,7 +410,7 @@ export class LearningService {
           const key = JSON.stringify([r.quote, r.date, r.customer, r.asked.toLowerCase(), item?.id, nth]);
           const fingerprint = `row:${crypto.createHash('sha256').update(key).digest('hex')}`;
           const wrong = () => {
-            if (!item) return `${r.item} is not in the catalog`;
+            if (!item) return `${r.item} is not in your items`;
             if (!wording) return 'There is nothing left but a quantity';
             if (wording.length > LONGEST) return `The text is longer than ${LONGEST} characters`;
             if (same(item.name) || same(item.description) || same(item.sku)) return 'This is the text of your item, not what the buyer wrote';

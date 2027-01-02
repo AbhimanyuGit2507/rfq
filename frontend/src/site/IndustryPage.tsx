@@ -39,7 +39,7 @@ export function IndustryPage({ trade }: { trade: Trade }) {
           <div>
             <h2 className="site-h2">Their words, your item list</h2>
             <p className="mt-4 max-w-prose text-lg leading-relaxed text-slate-700">
-              Buyers abbreviate, and so do item lists, rarely in the same way. These pairs are matched without a cross-reference.
+              Buyers abbreviate, and so do item lists, rarely in the same way. These pairs are matched without teaching it first.
             </p>
             <table className="mt-8 w-full border-y border-slate-300 text-left max-sm:block">
               <thead className="text-sm text-slate-600 max-sm:sr-only">

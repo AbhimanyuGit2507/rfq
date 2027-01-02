@@ -1,14 +1,11 @@
 import crypto from 'node:crypto';
 import { ErpConnectorError, type ErpConnector, type QbdBenchState } from '@cd/connectors';
-import request from 'supertest';
+import type request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ErpService } from '../src/modules/erp/erp.service.js';
 import { RedisService } from '../src/modules/redis/redis.service.js';
-import { PlatformService } from '../src/modules/platform/platform.service.js';
 import { TenancyService, TenantTx } from '../src/modules/tenancy/tenancy.service.js';
 import { startStack, Stack, TENANT } from './harness.js';
-
-const GRAPH_STATE = 'graph-test-state';
 
 describe('ERP write-back and purchase orders', () => {
   let stack: Stack;
@@ -92,10 +89,7 @@ describe('ERP write-back and purchase orders', () => {
   /** Sends a purchase order email and waits until it has been compared. */
   const receivePo = async (po: string, from: string, body: string) => {
     const known = new Set((await api('get', '/v1/orders').expect(200)).body.items.map((o: { id: string }) => o.id));
-    await request(stack.app.getHttpServer())
-      .post('/v1/webhooks/graph')
-      .send({ value: [{ subscriptionId: 'sub-1', clientState: GRAPH_STATE, resourceData: { id: `msg-${po}`, from, subject: `Purchase Order ${po}`, body } }] })
-      .expect(200);
+    await stack.deliver({ from, subject: `Purchase Order ${po}`, body });
     for (let i = 0; i < 100; i++) {
       await new Promise((r) => setTimeout(r, 200));
       const { items } = (await api('get', '/v1/orders').expect(200)).body;
@@ -109,19 +103,15 @@ describe('ERP write-back and purchase orders', () => {
     (await api('get', `/v1/orders/${orderId}`).expect(200)).body.differences.filter((d: Diff) => !d.resolved_at);
 
   beforeAll(async () => {
-    stack = await startStack({ GRAPH_WEBHOOK_CLIENT_STATE: GRAPH_STATE });
+    stack = await startStack();
     api = stack.api;
     erp = stack.get(ErpService);
     tenancy = stack.get(TenancyService);
-    await stack.get(PlatformService).registerExternalRoute('graph', 'sub-1', TENANT);
   });
   afterAll(() => stack?.close());
 
-  it('refuses to connect an ERP without a real client, or one that does not answer', async () => {
-    for (const provider of ['INTUIT', 'NETSUITE', 'ACUMATICA', 'BC_ONLINE']) {
-      const res = await api('post', `/v1/erp/connect/${provider}`, { credentials: { token: 'x' } }).expect(501);
-      expect(errorOf(res).message).toContain('not available yet');
-    }
+  it('refuses to connect an ERP it does not know, or one that does not answer', async () => {
+    expect(errorOf(await api('post', '/v1/erp/connect/NETSUITE', { credentials: { token: 'x' } }).expect(400)).message).toContain('Unsupported');
     await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: {} }).expect(400);
     // A customer's settings must not make the server open an address inside its own network.
     for (const url of ['https://127.0.0.1:5432', 'https://169.254.169.254', 'http://odoo.example', '']) {
@@ -135,13 +125,6 @@ describe('ERP write-back and purchase orders', () => {
     await api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials: {} }).expect(502);
     expect(await inTenant((tx) => tx.erpConnection.count())).toBe(0);
     qb.online = true;
-  });
-
-  it('refuses Intuit webhooks when no verifier token is configured', async () => {
-    await request(stack.app.getHttpServer())
-      .post('/v1/webhooks/intuit')
-      .send({ eventNotifications: [{ realmId: 'r' }] })
-      .expect(401);
   });
 
   it('syncs the catalog with attributes and takes over an item imported from a file', async () => {
@@ -197,10 +180,7 @@ describe('ERP write-back and purchase orders', () => {
   it('drafts a request that arrives during a long update when its turn comes, with the customer’s live prices', async () => {
     const redis = stack.get(RedisService).getClient();
     await redis.set(`cd:erp:${TENANT}`, 'a long update', 'PX', 9_000);
-    await request(stack.app.getHttpServer())
-      .post('/v1/webhooks/graph')
-      .send({ value: [{ subscriptionId: 'sub-1', clientState: GRAPH_STATE, resourceData: { id: 'msg-turn', from: 'pat@buyerco.test', subject: 'RFQ turn', body: 'Please quote:\n100 ea HB-050-13-200-304' } }] })
-      .expect(200);
+    await stack.deliver({ from: 'pat@buyerco.test', subject: 'RFQ turn', body: 'Please quote:\n100 ea HB-050-13-200-304' });
     let version: { prices_live: boolean } | null | undefined;
     for (let i = 0; i < 100 && !version; i++) {
       await new Promise((r) => setTimeout(r, 250));
@@ -367,6 +347,65 @@ describe('ERP write-back and purchase orders', () => {
     expect(qb.docs.slice(before).map((d) => d.doc.lines)).toEqual([
       [expect.objectContaining({ erpItemId: 'QBD-304', qty: '10', uom: 'EA', unitPrice: '1.75' })],
     ]);
+  });
+
+  it('holds an order as it is while it is written to the ERP', async () => {
+    const quote = await approvedQuote();
+    const order = await receivePo('PO-8001', 'buyer@buyerco.test', `Against ${quote.number}\n10 ea 1/2-13 x 2 304 SS hex bolt`);
+    const url = `/v1/orders/${order.id}`;
+    const stray = order.lines.find((l) => l.raw_text.startsWith('Against'))!;
+    const line = order.lines.find((l) => l.id !== stray.id)!;
+    const settle = async () => {
+      for (const d of await openDiffs(order.id)) {
+        await api('post', `${url}/resolve`, { diffId: d.id, resolution: d.order_line_id === stray.id ? 'remove_line' : 'accept_po' }).expect(201);
+      }
+      await api('post', `${url}/approve`).expect(201);
+    };
+    await settle();
+    const before = qb.docs.length;
+
+    const real = (erp as unknown as { getConnector(p: string, t?: string): ErpConnector }).getConnector.bind(erp);
+    let started!: () => void;
+    let go!: () => void;
+    const writing = new Promise<void>((r) => (started = r));
+    const gate = new Promise<void>((r) => (go = r));
+    let lost = true;
+    const spy = vi.spyOn(erp as unknown as { getConnector(p: string, t?: string): ErpConnector }, 'getConnector').mockImplementation((p, t) => {
+      const c = real(p, t);
+      const write = c.write.bind(c);
+      c.write = async (...args) => {
+        if (lost) throw new ErpConnectorError('USER_FIXABLE', 'REFUSED', 'The period is closed');
+        started();
+        await gate;
+        return write(...args);
+      };
+      return c;
+    });
+    try {
+      // One that the ERP refused can be changed, as it was never written.
+      await api('post', `${url}/write`).expect(400);
+      await api('patch', `${url}/lines/${line.id}`, { qty: '12' }).expect(200);
+      await settle();
+
+      lost = false;
+      const write = api('post', `${url}/write`).then((r) => r);
+      await writing;
+      for (const res of [
+        await api('patch', `${url}/lines/${line.id}`, { qty: '50' }),
+        await api('post', `${url}/link`, { quotationId: quote.id }),
+        await api('post', `${url}/cancel`),
+      ]) {
+        expect(res.status).toBe(409);
+      }
+      go();
+      expect((await write).body.status).toBe('SUCCESS');
+    } finally {
+      go();
+      spy.mockRestore();
+    }
+    expect(qb.docs.slice(before).map((d) => d.doc.lines[0]!.qty)).toEqual(['12']);
+    expect((await api('get', url).expect(200)).body.status).toBe('written');
+    expect(await inTenant((tx) => tx.erpWritebackLog.count({ where: { writing_until: { not: null } } }))).toBe(0);
   });
 
   it('exports instead of claiming a write when no ERP is connected', async () => {

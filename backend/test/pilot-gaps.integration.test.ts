@@ -226,3 +226,9 @@ describe('the lowest margin', () => {
     await save('0.2', 'margin_floor').expect(400);
   });
 });
+
+it('lets the company say which time zone it is in', async () => {
+  await s.api('patch', '/v1/settings', { timezone: 'America/Denver' }).expect(200);
+  expect((await s.api('get', '/v1/settings').expect(200)).body.timezone).toBe('America/Denver');
+  for (const timezone of ['Mars/Olympus', '+05:00', '']) await s.api('patch', '/v1/settings', { timezone }).expect(400);
+});

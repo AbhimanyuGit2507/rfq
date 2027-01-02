@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch, ApiError } from '../api/client';
-import { ColumnChoice, FileButton, LeftOut, problemText, readFile, Sample, SampleFile } from '../components/ListImport';
+import { FileButton, LeftOut, problemText, ReadAs, readFile, SampleFile } from '../components/ListImport';
 import { ConfirmDialog, Modal, Problem } from '../components/Modal';
-import { TradeChoice, useTrade } from '../components/Trade';
+import { useTrade } from '../components/Trade';
 import { SectionCard, useToast } from '../components/ui';
 import { usualSign } from '../lib/format';
 
@@ -103,7 +103,6 @@ export function CatalogImport({ onSaved, onDone }: { onSaved: () => void; onDone
   const missing = found ? FIELDS.some((f) => f.needed && found.chosen[f.key] === null) : false;
   return (
     <div className="space-y-4 text-sm">
-      {!saved && <TradeChoice disabled={busy} />}
       <div className="flex flex-wrap items-center gap-3">
         <FileButton label={found ? 'Choose another file' : 'Choose a CSV or Excel file'} busy={busy} onFile={(f) => void choose(f)} />
         {!found && <SampleFile name="sample-items.csv" rows={[SAMPLE_HEAD, ...(SAMPLE_ITEMS[trade ?? 'general'] ?? [])]} />}
@@ -127,15 +126,14 @@ export function CatalogImport({ onSaved, onDone }: { onSaved: () => void; onDone
       )}
       {found && (
         <>
-          <ColumnChoice
+          <ReadAs
+            rows={found.previewRows.slice(0, 5)}
             fields={FIELDS}
             headers={found.headers}
             chosen={found.chosen}
             disabled={busy}
             onChoose={(key, column) => setFound({ ...found, chosen: { ...found.chosen, [key]: column } })}
           />
-          <Sample headers={found.headers} rows={found.previewRows.slice(0, 5)} />
-          <p className="text-slate-600">For items that are already here, only the columns chosen above change.</p>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn btn-primary" disabled={busy || missing} onClick={() => void add()}>
               {missing ? 'Choose the missing columns' : 'Add these items'}
@@ -160,15 +158,17 @@ const CHECKS: Record<string, { one: string; many: string; why: string }> = {
 
 /** What in the item list makes quoting harder, so it can be put right where the items are kept. */
 export function CatalogCheck() {
+  const { trade } = useTrade();
   const { data } = useQuery({
     queryKey: ['catalog', 'check'],
     queryFn: () =>
       apiFetch<{ items: number; checks: Array<{ kind: string; count: number; examples: Array<{ text: string; skus: string[] }> }> }>('/v1/catalog/check'),
   });
   if (!data?.items) return null;
-  const found = data.checks.filter((c) => c.count > 0);
+  // Without the extra rules nothing is read from any name, and that is no fault of the list.
+  const found = data.checks.filter((c) => c.count > 0 && !(c.kind === 'nothing_read' && trade === 'general'));
   return (
-    <SectionCard title="Catalog data issues" subtitle={`Checked across ${data.items.toLocaleString()} active items.`}>
+    <SectionCard title="Worth fixing in your list" subtitle={`Checked across ${data.items.toLocaleString()} active items.`}>
       {found.length === 0 ? (
         <p className="text-sm text-slate-600">Nothing found. Every item has a price, a cost and its own part number and name.</p>
       ) : (

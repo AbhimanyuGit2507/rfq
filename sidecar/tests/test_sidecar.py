@@ -490,3 +490,31 @@ def test_a_merged_heading_above_the_table_is_said_once():
     buf = io.BytesIO()
     wb.save(buf)
     assert parse_xlsx(ID, buf.getvalue())["tables"][0]["above"] == "Ship to: 9 Mill St"
+
+def test_stops_reading_a_file_that_is_too_large(monkeypatch):
+    import asyncio
+
+    import httpx
+    import pytest
+    from fastapi import HTTPException
+
+    import app.main as main
+
+    read = 0
+
+    async def body():
+        nonlocal read
+        for _ in range(100):
+            read += 1
+            yield b"x" * 1000
+
+    client = httpx.AsyncClient
+    transport = httpx.MockTransport(lambda _req: httpx.Response(200, content=body()))
+    monkeypatch.setattr(main.httpx, "AsyncClient", lambda **kw: client(transport=transport, **kw))
+    monkeypatch.setattr(main, "MAX_FILE_BYTES", 5000)
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(main._fetch_bytes("http://files.test/a"))
+    assert err.value.status_code == 413
+    assert read < 10
+    monkeypatch.setattr(main, "MAX_FILE_BYTES", 200_000)
+    assert len(asyncio.run(main._fetch_bytes("http://files.test/a"))) == 100_000

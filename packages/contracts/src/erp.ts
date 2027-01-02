@@ -2,15 +2,7 @@ import { z } from 'zod';
 import { DecimalStringSchema } from './decimal.js';
 import { LiveCommercialSnapshotSchema } from './pricing.js';
 
-export const ErpProviderSchema = z.enum([
-  'CSV',
-  'QBD_CONDUCTOR',
-  'NETSUITE',
-  'INTUIT',
-  'ODOO',
-  'ACUMATICA',
-  'BC_ONLINE',
-]);
+export const ErpProviderSchema = z.enum(['CSV', 'QBD_CONDUCTOR', 'ODOO']);
 export type ErpProvider = z.infer<typeof ErpProviderSchema>;
 
 export const DocTypeSchema = z.enum(['ESTIMATE', 'SALES_ORDER']);

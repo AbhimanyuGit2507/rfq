@@ -102,7 +102,7 @@ export class WeeklyService {
           : []),
       ],
       button: { label: 'Open Counterdesk', url: `${getConfig().WEB_BASE_URL.replace(/\/$/, '')}/today` },
-      after: 'An admin can turn this email off in Settings.',
+      after: 'An admin can turn this email off in Settings, under Team.',
     });
   }
 }

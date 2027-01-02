@@ -21,6 +21,11 @@ const ITEMS_AT_ONCE = 16;
 const ITEMS_A_TURN = 512;
 /** How many of the items nearest in meaning a search looks at. */
 const NEAREST = 200;
+/**
+ * Something is always nearest. Measured on 240 real lines: 99 of 100 right items are within this distance, and for
+ * trash liners a flat washer (0.39) and paper towels (0.32) are not.
+ */
+export const ALIKE = 0.3;
 
 /** A batch takes a second or two, and longer while quotes go first. A service that hangs must not hold up the rest of the queue. */
 const READ_TIMEOUT = 20_000;
@@ -85,14 +90,13 @@ export class MeaningService {
   }
 
   /** The items nearest in meaning, the nearest first. None while the items are still being read. */
-  async nearest(tx: TenantTx, tenantId: string, meaning: string): Promise<string[]> {
+  async nearest(tx: TenantTx, tenantId: string, meaning: string): Promise<Array<{ id: string; distance: number }>> {
     if (!(await this.isReady(tx, tenantId))) return [];
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT m.catalog_item_id AS id FROM public.catalog_item_meanings m
+    return tx.$queryRaw<Array<{ id: string; distance: number }>>`
+      SELECT m.catalog_item_id AS id, m.meaning <=> ${meaning}::halfvec AS distance FROM public.catalog_item_meanings m
       JOIN public.catalog_items c ON c.tenant_id = m.tenant_id AND c.id = m.catalog_item_id AND c.is_active
       WHERE m.tenant_id = ${tenantId}::uuid AND m.model = ${MODEL}
-      ORDER BY m.meaning <=> ${meaning}::halfvec LIMIT ${NEAREST}`;
-    return rows.map((r) => r.id);
+      ORDER BY distance LIMIT ${NEAREST}`;
   }
 
   /** What a person searched for, best first. Without the service the order stays as it is. */

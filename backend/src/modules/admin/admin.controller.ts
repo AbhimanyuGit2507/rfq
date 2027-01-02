@@ -10,12 +10,10 @@ import { AuditService } from '../audit/audit.service.js';
 import { AfterPlanEnded, CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import { AuthService, type AuthenticatedSession } from '../auth/auth.service.js';
 import { PlatformService } from '../platform/platform.service.js';
-import { RedisService } from '../redis/redis.service.js';
 import { namesOf } from '../workspace/ownership.js';
 import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
-import { SidecarClient } from '../understanding/sidecar.client.js';
 import { ExportsService } from './exports.service.js';
 import { REPLAY_STAGES, RequeueService } from './requeue.service.js';
 
@@ -38,8 +36,6 @@ export class AdminController {
     private readonly auth: AuthService,
     private readonly tenancy: TenancyService,
     private readonly platform: PlatformService,
-    private readonly redis: RedisService,
-    private readonly sidecar: SidecarClient,
     private readonly audit: AuditService,
     private readonly exportsSvc: ExportsService,
     private readonly storage: StorageService,
@@ -56,30 +52,6 @@ export class AdminController {
     this.queues = new Map(
       [intake, understand, customers, match, price, rules, notify, orders].map((q) => [q.name, q]),
     );
-  }
-
-  @Get('admin/health')
-  @RequirePermission('audit:view')
-  async adminHealth(@CurrentSession() session: AuthenticatedSession) {
-    const [sidecarStatus, mailboxes] = await Promise.all([
-      this.sidecar.health(),
-      this.tenancy.withTenant(session.tenantId, (tx) =>
-        tx.mailbox.findMany({ select: { id: true, kind: true, status: true, last_message_at: true } }),
-      ),
-    ]);
-    const queues = Object.fromEntries(
-      await Promise.all([...this.queues].map(async ([name, q]) => [name, await q.getJobCounts()] as const)),
-    );
-    await this.platform.getPgPool().query('SELECT 1');
-    await this.redis.getClient().ping();
-
-    return {
-      db: 'ok',
-      redis: 'ok',
-      sidecar: sidecarStatus.ok ? 'ok' : 'down',
-      queues,
-      mailboxes,
-    };
   }
 
   @Get('admin/failed-jobs')
@@ -165,22 +137,6 @@ export class AdminController {
           who: names.get(i.actor_id ?? '') ?? (i.entity === 'user' && i.actor_type === 'system' ? 'Counterdesk support' : null),
           about: i.entity === 'user' && i.entity_id !== i.actor_id ? names.get(i.entity_id ?? '') ?? null : null,
         })),
-      };
-    });
-  }
-
-  @Get('admin/usage')
-  @RequirePermission('audit:view')
-  async usage(@CurrentSession() session: AuthenticatedSession) {
-    return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const meters = await tx.usageMeter.findMany({ orderBy: { period: 'desc' } });
-      const llmTotals = await tx.$queryRaw<Array<{ calls: string; cost: string | null }>>`
-        SELECT count(*)::text AS calls, sum(cost_usd)::text AS cost
-        FROM public.llm_calls
-      `;
-      return {
-        meters: meters.map((m) => ({ ...m, value: m.value.toString() })),
-        llm: llmTotals[0] ?? { calls: '0', cost: '0' },
       };
     });
   }

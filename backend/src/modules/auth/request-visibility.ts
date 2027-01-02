@@ -36,7 +36,6 @@ export const NOT_ABOUT_A_REQUEST = [
   // Operators have a sign-in of their own.
   '/v1/operator/',
   '/v1/money/',
-  '/v1/partners/',
   '/v1/price-rules/',
   '/v1/reports/',
   '/v1/rfqs/upload/',

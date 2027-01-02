@@ -11,7 +11,6 @@ import { MaintenanceProcessor } from './modules/admin/maintenance.processor.js';
 import { ExportsService } from './modules/admin/exports.service.js';
 import { RecoveryService } from './modules/admin/recovery.service.js';
 import { RequeueService } from './modules/admin/requeue.service.js';
-import { PartnersController } from './modules/admin/partners.controller.js';
 import { PeopleController } from './modules/admin/people.controller.js';
 import { PeopleService } from './modules/admin/people.service.js';
 import { AlertsService } from './modules/notifications/alerts.service.js';
@@ -59,7 +58,6 @@ import { HealthController } from './modules/health/health.controller.js';
 import { HealthService } from './modules/health/health.service.js';
 import { StopWorkers } from './modules/health/stop-workers.service.js';
 import { OperatorAlarms } from './modules/operator/alarms.service.js';
-import { ChannelsController } from './modules/intake/channels.controller.js';
 import { IntakeController } from './modules/intake/intake.controller.js';
 import { IntakeProcessor } from './modules/intake/intake.processor.js';
 import { IntakeService } from './modules/intake/intake.service.js';
@@ -167,7 +165,6 @@ BullModule.queueClass = AnsweringQueue;
     UpdatesController,
     SesEventsController,
     IntakeController,
-    ChannelsController,
     CatalogController,
     CustomersController,
     ListsController,
@@ -190,7 +187,6 @@ BullModule.queueClass = AnsweringQueue;
     BillingController,
     AssistantController,
     MoneyController,
-    PartnersController,
     SettingsController,
     PeopleController,
     AdminController,

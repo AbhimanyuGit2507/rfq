@@ -12,6 +12,32 @@ export const isAcceptance = (header: unknown) => (header as { source?: unknown }
 
 export const orderWriteKey = (tenantId: string, orderId: string) => sha256Hex(`${tenantId}|order|${orderId}|SALES_ORDER`);
 
+/**
+ * Keeps an order, and the quote it answers, to this transaction. The quote comes first, as when a buyer
+ * accepts it online: two that take them in different orders would wait for each other.
+ */
+export async function lockOrder(tx: TenantTx, orderId: string): Promise<void> {
+  const order = await tx.inboundOrder.findUnique({ where: { id: orderId }, select: { quote_id: true } });
+  if (order?.quote_id) await tx.$queryRaw`SELECT 1 FROM public.quotations WHERE id = ${order.quote_id}::uuid FOR UPDATE`;
+  await tx.$queryRaw`SELECT 1 FROM public.inbound_orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+}
+
+const beingWritten = (log: { writing_until: Date | null }) => log.writing_until !== null && log.writing_until > new Date();
+
+/** Refuses a change to an order that is on its way into the ERP or already there: the ERP would keep what it was before. */
+export async function assertNotInErp(tx: TenantTx, tenantId: string, orderId: string): Promise<void> {
+  const log = await tx.erpWritebackLog.findUnique({
+    where: { tenant_id_idempotency_key: { tenant_id: tenantId, idempotency_key: orderWriteKey(tenantId, orderId) } },
+  });
+  if (!log) return;
+  if (beingWritten(log)) {
+    throw new AppError('INVALID_TRANSITION', 'This order is being written to your ERP right now. Try again in a few minutes.', HttpStatus.CONFLICT);
+  }
+  if (log.status === 'SUCCESS') {
+    throw new AppError('INVALID_TRANSITION', `This order is already in your ERP${log.erp_reference ? ` as ${log.erp_reference}` : ''}. Change it there.`, HttpStatus.CONFLICT);
+  }
+}
+
 /** Writes that reached the ERP, may have, or were handed over as a file to import. */
 async function reachedErp(tx: TenantTx, keys: string[]): Promise<Set<string>> {
   const logs = await tx.erpWritebackLog.findMany({
@@ -19,7 +45,7 @@ async function reachedErp(tx: TenantTx, keys: string[]): Promise<Set<string>> {
   });
   // PENDING with this phase stopped before anything was sent.
   const stopped = (l: (typeof logs)[number]) =>
-    l.status === 'PENDING' && (l.response_payload as { phase?: string } | null)?.phase === 'before_write';
+    l.status === 'PENDING' && !beingWritten(l) && (l.response_payload as { phase?: string } | null)?.phase === 'before_write';
   return new Set(logs.filter((l) => !stopped(l)).map((l) => l.idempotency_key));
 }
 

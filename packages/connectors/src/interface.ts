@@ -35,11 +35,6 @@ export class ErpConnectorError extends Error {
   readonly maybeCommitted: boolean;
 }
 
-/** Thrown by connectors that have no real client yet. They work only with an injected test bench. */
-export function notImplemented(provider: ErpProvider): ErpConnectorError {
-  return new ErpConnectorError('FATAL', 'NOT_IMPLEMENTED', `The ${provider} connection is not available yet`);
-}
-
 export interface ConnCtx {
   tenantId: string;
   credentials: Record<string, unknown>;

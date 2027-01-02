@@ -12,7 +12,8 @@ import { PASSWORD, type Stack, startStack, TENANT } from './harness.js';
 let s: Stack;
 let root: pg.Client;
 const http = () => request(s.app.getHttpServer());
-const login = (email: string, password = PASSWORD) => http().post('/v1/auth/login').send({ email, password });
+const login = (email: string, password = PASSWORD, from = '198.51.100.1') =>
+  http().post('/v1/auth/login').set('X-Forwarded-For', from).send({ email, password });
 
 async function person(name: string): Promise<{ id: string; email: string }> {
   const id = crypto.randomUUID();
@@ -23,7 +24,7 @@ async function person(name: string): Promise<{ id: string; email: string }> {
 }
 
 beforeAll(async () => {
-  s = await startStack();
+  s = await startStack({ TRUST_PROXY_HOPS: '1', STRANGERS_HOURLY_LIMIT: '5' });
   const url = new URL(process.env.DATABASE_URL!);
   url.username = 'postgres';
   url.password = 'pg';
@@ -94,4 +95,55 @@ it('says when the mail server found that the sender is not who they say', async 
   expect(forged.rfq.rfq.message.sender_check).toBe('fail');
   const plain = await s.quoteFor({ from: 'buyer@stranger.test', subject: 'Plain', body: '55 EA HB-304' });
   expect(plain.rfq.rfq.message.sender_check).toBeNull();
+});
+
+it('makes only the address wait that guesses a password', async () => {
+  const { email } = await person('guessed');
+  for (let i = 0; i < 12; i++) await login(email, 'a-guess', '203.0.113.9').expect(401);
+  await login(email, PASSWORD, '203.0.113.9').expect(401);
+  await login(email, PASSWORD, '198.51.100.20').expect(200);
+});
+
+it('closes the sign-in to new addresses while many are guessing, not to the ones used before', async () => {
+  const { id, email } = await person('targeted');
+  await login(email, PASSWORD, '2001:db8:1:2::5').expect(200);
+  for (let i = 0; i < 10; i++) await login(email, 'a-guess', `203.0.113.${100 + i}`).expect(401);
+  await login(email, PASSWORD, '203.0.113.200').expect(401);
+  // The same house, another device.
+  const home = await login(email, PASSWORD, '2001:db8:1:2:aaaa::7').expect(200);
+
+  // Someone who is signed in can still confirm with their password, and guessing there has an end too.
+  const secretBase32 = new OTPAuth.Secret({ size: 20 }).base32;
+  const confirm = (password: string) =>
+    http()
+      .post('/v1/auth/mfa/confirm')
+      .set('Cookie', home.headers['set-cookie'] as unknown as string[])
+      .set('X-CSRF-Token', home.body.csrfToken)
+      .send({ secretBase32, code: new OTPAuth.TOTP({ algorithm: 'SHA1', digits: 6, period: 30, secret: OTPAuth.Secret.fromBase32(secretBase32) }).generate(), password });
+  for (let i = 0; i < 10; i++) await confirm('a-guess').expect(403);
+  await confirm(PASSWORD).expect(403);
+  expect((await s.get(TenancyService).withTenant(TENANT, (tx) => tx.user.findUnique({ where: { id } })))?.status).toBe('active');
+});
+
+it('reads only so much mail an hour from people nobody knows, and all of it from customers', async () => {
+  await s.addCustomer({ erpId: 'C-1', name: 'BuyerCo', domain: 'buyerco.test' });
+  await s.get(TenancyService).withTenant(TENANT, (tx) => tx.message.updateMany({ data: { created_at: new Date(Date.now() - 2 * 3_600_000) } }));
+  const send = (from: string, i: number) => s.sendMail({ from, subject: `Mail ${i} of ${from}`, body: `Please quote\n${i} EA HB-304\n` });
+  for (let i = 1; i <= 7; i++) await send(`robot${i}@bulk${i}.test`, i);
+  for (let i = 1; i <= 2; i++) await send('pat@buyerco.test', i);
+  const held = await s.get(TenancyService).withTenant(TENANT, (tx) =>
+    tx.rfq.findMany({ where: { failure_code: 'sender.limit' }, include: { message: true }, orderBy: { received_at: 'asc' } }),
+  );
+  expect(held.map((r) => r.message.sender_address).sort()).toEqual(['robot6@bulk6.test', 'robot7@bulk7.test']);
+  expect((await s.api('get', `/v1/rfqs/${held[0]!.id}`).expect(200)).body.failureReason).toMatch(/5 emails came within an hour/);
+});
+
+it('does not read without end what only claims to come from a colleague', async () => {
+  await s.get(TenancyService).withTenant(TENANT, (tx) => tx.message.updateMany({ data: { created_at: new Date(Date.now() - 2 * 3_600_000) } }));
+  const { email } = await person('copied');
+  const failed = ['Authentication-Results: mx.test; dmarc=fail action=none header.from=acme.test'];
+  for (let i = 1; i <= 7; i++) await s.sendMail({ from: email, subject: `Forged ${i}`, body: `Please quote\n${i} EA HB-304\n`, headers: failed });
+  for (let i = 1; i <= 2; i++) await s.sendMail({ from: email, subject: `Mine ${i}`, body: `Please quote\n${i} EA HB-304\n` });
+  const mails = await s.get(TenancyService).withTenant(TENANT, (tx) => tx.rfq.findMany({ where: { failure_code: 'sender.limit', message: { sender_address: email } }, include: { message: true } }));
+  expect(mails.map((r) => r.message.subject).sort()).toEqual(['Forged 6', 'Forged 7']);
 });

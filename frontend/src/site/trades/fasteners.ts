@@ -34,7 +34,7 @@ export const fasteners: Trade = {
   path: '/fasteners',
   name: 'fasteners',
   title: 'Quote fasteners without looking up every bolt',
-  lead: 'Counterdesk reads thread, length, grade, material and finish from the buyer’s email, finds the item in your catalog, and asks when two of your items fit.',
+  lead: 'Counterdesk reads thread, length, grade, material and finish from the buyer’s email, finds the item in your list, and asks when two of your items fit.',
   pack: compilePack(rules),
   shelf,
   sample,

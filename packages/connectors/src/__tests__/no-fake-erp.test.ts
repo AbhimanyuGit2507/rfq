@@ -1,12 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { DraftErpDocument } from '@cd/contracts';
-import {
-  AcumaticaConnector,
-  BcOnlineConnector,
-  CsvConnector,
-  IntuitConnector,
-  NetSuiteConnector,
-} from '../index.js';
+import { CsvConnector } from '../index.js';
 
 const ctx = { tenantId: 't1', credentials: { anything: 'x' } };
 const doc: DraftErpDocument = {
@@ -17,36 +11,6 @@ const doc: DraftErpDocument = {
   lines: [{ erpItemId: 'ERP-1', qty: '10', uom: 'EA', unitPrice: '1.50', description: 'Bolt, "hex"' }],
   freight: { erpItemId: 'FREIGHT', amount: '12.00' },
 };
-
-afterEach(() => vi.unstubAllGlobals());
-
-describe.each([
-  ['INTUIT', () => new IntuitConnector()],
-  ['NETSUITE', () => new NetSuiteConnector()],
-  ['ACUMATICA', () => new AcumaticaConnector()],
-  ['BC_ONLINE', () => new BcOnlineConnector()],
-] as const)('%s has no real client yet', (provider, make) => {
-  const drain = async (it: AsyncIterable<unknown>) => {
-    for await (const _ of it) void _;
-  };
-
-  it('refuses every operation instead of pretending', async () => {
-    const conn = make();
-    const calls: Array<[string, () => Promise<unknown>]> = [
-      ['health', () => conn.health(ctx)],
-      ['snapshot', () => conn.getLiveSnapshot(ctx, { erpCustomerId: 'C-1', erpItemIds: ['ERP-1'] })],
-      ['dryRun', () => conn.dryRun(ctx, doc)],
-      ['findByReference', () => conn.findByReference(ctx, 'ESTIMATE', doc.reference)],
-      ['write', () => conn.write(ctx, doc, 'k')],
-      ['syncCatalog', () => drain(conn.syncCatalog(ctx, null))],
-      ['syncCustomers', () => drain(conn.syncCustomers(ctx, null))],
-    ];
-    for (const [name, call] of calls) {
-      await expect(call(), name).rejects.toMatchObject({ code: 'NOT_IMPLEMENTED', errorClass: 'FATAL' });
-      await expect(call(), name).rejects.toThrow(provider);
-    }
-  });
-});
 
 describe('CSV mode', () => {
   it('returns an export, not an ERP document', async () => {

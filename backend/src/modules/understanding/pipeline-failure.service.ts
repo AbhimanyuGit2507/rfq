@@ -13,7 +13,7 @@ const RFQ_JOBS: Record<string, string> = {
   'understand.parse': 'An attachment could not be opened.',
   'understand.extract': 'The items could not be read from the request.',
   'customers.resolve': 'The customer could not be looked up.',
-  'match.lines': 'The items could not be matched to the catalog.',
+  'match.lines': 'The items could not be matched to your items.',
   'price.draft': 'The draft quote could not be priced.',
   'rules.check': 'The draft quote could not be checked.',
   'notify.draft': 'The draft is ready but its notification could not be sent.',

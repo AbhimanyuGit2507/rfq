@@ -31,7 +31,7 @@ export const electrical: Trade = {
   path: '/electrical',
   name: 'electrical supplies',
   title: 'Quote electrical supplies from the buyer’s email',
-  lead: 'Counterdesk reads gauge, insulation, trade size, amps, poles and voltage from the buyer’s email, finds the item in your catalog, and asks when two of your items fit.',
+  lead: 'Counterdesk reads gauge, insulation, trade size, amps, poles and voltage from the buyer’s email, finds the item in your list, and asks when two of your items fit.',
   pack: compilePack(rules),
   shelf,
   sample,

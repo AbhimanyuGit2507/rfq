@@ -3,6 +3,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { ExtractedHeader } from '@cd/contracts';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { lockRfqStage } from '../understanding/rfq-lock.js';
 import { inTurn } from '../understanding/turns.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { FREE_MAIL_DOMAINS } from './free-mail.js';
@@ -18,6 +19,7 @@ export class CustomersService {
     let shouldEnqueue = false;
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await lockRfqStage(tx, params.rfqId);
       const rfq = await tx.rfq.findUnique({
         where: { id: params.rfqId },
         include: { message: true },

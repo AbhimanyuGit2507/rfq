@@ -36,6 +36,7 @@ import { LearningService } from '../learning/learning.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { AtMost } from '../../common/turns.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
+import { lockRfqStage } from '../understanding/rfq-lock.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 import { inTurn } from '../understanding/turns.js';
 import { CUSTOMERS_FOR_SHARED, customersWhoMean } from './customer-memory.service.js';
@@ -89,7 +90,7 @@ const REVIEW_LINES = 4;
 const REVIEWS_AT_ONCE = 16;
 const REVIEW_CANDIDATES = 10;
 
-/** The items nearest in meaning that are suggested whatever they are called. */
+/** The items nearest in meaning that are suggested even if others have more of the words. */
 const NEAR = 3;
 
 /** Lines whose suggestions are put in order in one call, and how many such calls one worker has out. */
@@ -182,7 +183,8 @@ export class MatchingService {
     const startedAt = new Date();
     const finalResults = await this.proposeMatches({ tenantId: params.tenantId, rfq, packId, useWording: true });
 
-    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const saved = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      if ((await lockRfqStage(tx, params.rfqId)) !== rfq.stage) return false;
       await tx.stageRun.create({
         data: {
           tenant_id: params.tenantId,
@@ -199,7 +201,9 @@ export class MatchingService {
         where: { id: params.rfqId },
         data: { status: 'matched', stage: 'match.lines' },
       });
+      return true;
     });
+    if (!saved) return this.matchLinesForRfq(params);
 
     await this.queueNext(params, rfq.intent);
     return finalResults;
@@ -468,7 +472,7 @@ export class MatchingService {
         entry.sameWording = entry.unknownPartNumber ? null : named;
         const wordsProveNothing = entry.unknownPartNumber !== null;
         entry.candidates = candidates
-          .map((c) => ({ ...toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, words), ...((c.meaning_place ?? NEAR + 1) <= NEAR ? { meant: true } : {}) }))
+          .map((c) => ({ ...toCandidate(c, attrs, pack, 'RETRIEVAL', c.rrf, c.tier ?? tierUsed, words), ...((c.meaning_place ?? NEAR + 1) <= NEAR ? { meant: c.is_alike ? ('alike' as const) : ('nearest' as const) } : {}) }))
           .map((c) => (wordsProveNothing ? { ...c, evidence: c.evidence.filter((e) => e.attribute !== 'wording' || e.state !== 'match') } : c))
           // Nor does a size and a material, where not even the product was read.
           .map((c) => (wordsProveNothing && attrs.product === undefined ? { ...c, evidence: [...c.evidence, { attribute: 'wording', state: 'buyer_adds' as const, requested: partNumber, item: null, reliability: 'high' as const }] } : c))
@@ -566,7 +570,7 @@ export class MatchingService {
         confidence: d.confidence,
         relaxedTier: p.tierUsed !== null && p.tierUsed > 1 ? p.tierUsed : null,
         decision: d.decision,
-        reason: p.unknownPartNumber ? `Part number ${p.unknownPartNumber} is not in the catalog. ${d.reason}` : d.reason,
+        reason: p.unknownPartNumber ? `Part number ${p.unknownPartNumber} is not in your items. ${d.reason}` : d.reason,
         ...(found.unsure ? { unsure: found.unsure } : {}),
         ...(p.learned?.use && (p.learned.use !== 'offered' || p.learned.guess.isSure) ? { learned: { itemId: p.learned.guess.itemId, use: p.learned.use } } : {}),
       };

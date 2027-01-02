@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, ApiError } from '../api/client';
-import { SectionCard, useToast } from '../components/ui';
+import { More, SectionCard, useToast } from '../components/ui';
 
 type Branding = Partial<Record<'companyName' | 'address' | 'phone' | 'email' | 'footerNote' | 'termsText' | 'logoDataUrl' | 'primaryColor' | 'accentColor', string | null>>;
 
@@ -69,7 +69,7 @@ export function CompanyDetails() {
   };
 
   return (
-    <SectionCard id="company" title="Your company" subtitle="Shown to buyers on quotes, PDFs and the online acceptance page.">
+    <SectionCard id="company" title="On your quotes">
       <form onSubmit={save} className="grid gap-3 text-sm md:grid-cols-2 [&>*]:min-w-0">
         {FIELDS.map(([key, label]) => (
           <label key={key}>
@@ -84,10 +84,6 @@ export function CompanyDetails() {
         <label className="md:col-span-2">
           <span className="label">Terms and conditions</span>
           <textarea className="field w-full" rows={3} value={form.termsText ?? ''} onChange={(e) => set('termsText', e.target.value)} />
-        </label>
-        <label className="md:col-span-2">
-          <span className="label">Quote footer</span>
-          <input className="field w-full" value={form.footerNote ?? ''} onChange={(e) => set('footerNote', e.target.value)} />
         </label>
         <div className="md:col-span-2">
           <span className="label">Logo</span>
@@ -107,12 +103,20 @@ export function CompanyDetails() {
             )}
           </div>
         </div>
-        {COLORS.map(([key, label, usual]) => (
-          <label key={key} className="flex items-center gap-3">
-            <input type="color" className="h-9 w-12 cursor-pointer rounded border border-slate-300 bg-white p-0.5" value={form[key] ?? usual} onChange={(e) => set(key, e.target.value)} />
-            {label}
-          </label>
-        ))}
+        <div className="md:col-span-2">
+          <More label="Footer and colors">
+            <label>
+              <span className="label">Quote footer</span>
+              <input className="field w-full" value={form.footerNote ?? ''} onChange={(e) => set('footerNote', e.target.value)} />
+            </label>
+            {COLORS.map(([key, label, usual]) => (
+              <label key={key} className="flex items-center gap-3">
+                <input type="color" className="h-9 w-12 cursor-pointer rounded border border-slate-300 bg-white p-0.5" value={form[key] ?? usual} onChange={(e) => set(key, e.target.value)} />
+                {label}
+              </label>
+            ))}
+          </More>
+        </div>
         <div className="md:col-span-2">
           <button type="submit" className="btn btn-primary">
             Save company details

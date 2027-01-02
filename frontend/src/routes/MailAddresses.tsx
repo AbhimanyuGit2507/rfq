@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
-import { Link } from 'react-router-dom';
 import { apiFetch, ApiError } from '../api/client';
 import { ConfirmDialog, Modal } from '../components/Modal';
 import { SectionCard, StatusBadge, useToast } from '../components/ui';
@@ -39,19 +38,19 @@ export function MailAddresses() {
   return (
     <SectionCard
       id="email"
-      title="Email addresses"
-      subtitle="Have your mail server send a copy of buyer emails to the address shown and they become requests. An ordinary forward does not work: it hides who the buyer is."
+      title="Addresses your buyers write to"
+      subtitle="Each has an address of its own here, where your mail server sends the copies."
     >
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          if (await send('', { method: 'POST', body: JSON.stringify({ displayAddress: adding }) }, 'Address created', 'The address was not created. Try again.')) setAdding('');
+          if (await send('', { method: 'POST', body: JSON.stringify({ displayAddress: adding }) }, 'Address added', 'The address was not added. Try again.')) setAdding('');
         }}
         className="mb-3 flex flex-wrap gap-2"
       >
-        <input type="email" required aria-label="Address that buyers write to" placeholder="quotes@yourdistributor.com" value={adding} onChange={(e) => setAdding(e.target.value)} className="field min-w-0 flex-1" />
+        <input type="email" required aria-label="Address that buyers write to" placeholder="quotes@yourcompany.com" value={adding} onChange={(e) => setAdding(e.target.value)} className="field min-w-0 flex-1" />
         <button type="submit" className="btn btn-primary">
-          <Plus className="h-3.5 w-3.5" /> Create address
+          <Plus className="h-3.5 w-3.5" /> Add address
         </button>
       </form>
       <div className="divide-y divide-slate-100">
@@ -79,12 +78,6 @@ export function MailAddresses() {
           </div>
         ))}
       </div>
-      <p className="mt-2">
-        <Link to="/onboarding" className="link">
-          Steps for Microsoft 365 and Google Workspace
-        </Link>
-      </p>
-
       {editing && (
         <Modal open onClose={() => setEditing(null)} title="Change the address" subtitle="Where the copies go stays the same.">
           <form

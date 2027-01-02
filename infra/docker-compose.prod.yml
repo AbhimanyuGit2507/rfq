@@ -1,12 +1,12 @@
 # Production on one server. PostgreSQL 16 with pgvector, Redis and S3 storage are yours to provide.
-#   cp infra/production.env.example infra/production.env   (fill it in, keep it out of git)
+#   sh scripts/server.sh init
 #   sh scripts/server.sh start
 # VERSION names the images, so the earlier ones stay on the server to go back to.
-# See docs/runbooks/going-live.md.
+# See docs/runbooks/going-live.md and running.md.
 name: counterdesk
 
 x-backend: &backend
-  image: counterdesk-backend:${VERSION:?Set it to the version you start, see docs/runbooks/going-live.md}
+  image: counterdesk-backend:${VERSION:?Set it to the version you start, see docs/runbooks/running.md}
   build:
     context: ..
     dockerfile: infra/Dockerfile.backend
@@ -47,7 +47,7 @@ services:
     stop_grace_period: 2m
 
   sidecar:
-    image: counterdesk-sidecar:${VERSION:?Set it to the version you start, see docs/runbooks/going-live.md}
+    image: counterdesk-sidecar:${VERSION:?Set it to the version you start, see docs/runbooks/running.md}
     build:
       context: ../sidecar
       dockerfile: ../infra/Dockerfile.sidecar
@@ -65,7 +65,7 @@ services:
       retries: 5
 
   web:
-    image: counterdesk-web:${VERSION:?Set it to the version you start, see docs/runbooks/going-live.md}
+    image: counterdesk-web:${VERSION:?Set it to the version you start, see docs/runbooks/running.md}
     build:
       context: ..
       dockerfile: infra/Dockerfile.web

@@ -3,9 +3,11 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { apiFetch, ApiError } from '../api/client';
 import { ListImport, SampleFile } from '../components/ListImport';
 import { ConfirmDialog } from '../components/Modal';
-import { DataTable, EmptyState, Loading, LoadFailed, Meter, PageHeader, SearchField, SectionCard, useToast } from '../components/ui';
+import { DataTable, EmptyState, LoadFailed, Loading, Meter, More, PageHeader, SearchField, SectionCard, useToast } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
+import { AssistantTexts } from './AssistantTexts';
+import { Compare } from './Compare';
 
 interface Part {
   tested: number;
@@ -67,6 +69,7 @@ export function standing(v: Learning): { title: string; text: string } {
 export function LearningPage() {
   const qc = useQueryClient();
   const { notify } = useToast();
+  const [showLines, setShowLines] = useState(false);
   const { data: v, error, refetch } = useQuery({
     queryKey: ['learning'],
     queryFn: () => apiFetch<Learning>('/v1/learning'),
@@ -90,7 +93,7 @@ export function LearningPage() {
   const passed = Boolean(v.test && (v.test.repeats.threshold !== null || v.test.fresh.threshold !== null));
   return (
     <>
-      <PageHeader title="Learning" subtitle="Counterdesk learns from your approved quotes which item your buyers mean. It is used for your company only." />
+      <PageHeader title="Learning" subtitle="Every approved quote teaches Counterdesk which item your buyers mean. Nothing to do here, unless you want to speed it up. It is used for your company only." />
       <div className="page grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0 space-y-5">
           <SectionCard>
@@ -113,10 +116,18 @@ export function LearningPage() {
             </div>
           </SectionCard>
           <TestCard v={v} />
-          <Entries />
+          <More label="Compare it with quotes you sent">
+            <Compare />
+          </More>
+          {v.examples > 0 && (showLines ? <Entries /> : (
+            <button type="button" className="btn" onClick={() => setShowLines(true)}>
+              Show the lines it learned from
+            </button>
+          ))}
         </div>
         <div className="min-w-0 space-y-5">
           <PastQuotes v={v} />
+          <AssistantTexts />
           <YourData v={v} />
         </div>
       </div>
@@ -304,7 +315,7 @@ function YourData({ v }: { v: Learning }) {
       {asking && (
         <ConfirmDialog
           title={`Delete ${count(v.examples, 'line')}?`}
-          text="Everything it learned is deleted, loaded files included, and cannot be brought back. Your quotes, customers and cross-references stay."
+          text="Everything it learned is deleted, loaded files included, and cannot be brought back. Your quotes, customers and buyer wording stay."
           action="Delete all of it"
           onClose={() => setAsking(false)}
           onConfirm={async () => {
@@ -377,7 +388,7 @@ function Entries() {
                     <span className="block text-xs text-slate-600">
                       {e.customer ?? 'All customers'}
                       {e.unused === 'customer' && ', not used: learning is off for this customer'}
-                      {e.unused === 'reference' && ', not used: its cross-reference is deactivated'}
+                      {e.unused === 'reference' && ', not used: that wording is turned off'}
                     </span>
                   </td>
                   <td>

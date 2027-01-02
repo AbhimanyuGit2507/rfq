@@ -18,7 +18,7 @@ import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { QUEUES } from '../understanding/pipeline.constants.js';
 import { EmbeddingService, formatPgVector } from './embedding.service.js';
 import { KnowledgeService } from '../knowledge/knowledge.service.js';
-import { MeaningService } from './meaning.service.js';
+import { ALIKE, MeaningService } from './meaning.service.js';
 import { mergeSpecs, normId, sanitiseTsTokens } from './normalise.js';
 
 export interface CatalogSearchRow {
@@ -42,6 +42,8 @@ export interface CatalogSearchRow {
   tier?: number;
   /** Its place among the items nearest in meaning to the line, from 1. */
   meaning_place?: number;
+  /** Near enough in meaning to be about the same kind of thing, and not only the nearest there is. */
+  is_alike?: boolean;
 }
 
 interface UnitThere {
@@ -570,8 +572,9 @@ export class CatalogService {
     );
     const vecStr = formatPgVector(queryVec);
     // Items of any filter below, so they are looked up once.
-    const nearest = params.meaning ? await this.meanings.nearest(tx, params.tenantId, params.meaning) : [];
-    const placeOf = new Map(nearest.map((id, i) => [id, i + 1]));
+    const byMeaning = params.meaning ? await this.meanings.nearest(tx, params.tenantId, params.meaning) : [];
+    const nearest = byMeaning.map((n) => n.id);
+    const placeOf = new Map(byMeaning.map((n, i) => [n.id, { meaning_place: i + 1, is_alike: n.distance <= ALIKE }]));
 
     const runTierQuery = async (
       categorical: Record<string, unknown>,
@@ -768,7 +771,7 @@ export class CatalogService {
       }
     }
 
-    const candidates = Array.from(byId.values(), (c) => ({ ...c, meaning_place: placeOf.get(c.id) })).slice(0, limit);
+    const candidates = Array.from(byId.values(), (c) => ({ ...c, ...placeOf.get(c.id) })).slice(0, limit);
     return { candidates, tierUsed };
   }
 

@@ -163,7 +163,7 @@ export class AssistantTools {
       }),
     },
     {
-      name: 'find_items', said: 'the catalog',
+      name: 'find_items', said: 'your items',
       about: 'Items from the catalog: number, name, stock, list price and cost. Finds them by number or by describing them.',
       args: { text: 'item number or description' },
       run: async (who, a) => {

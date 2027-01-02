@@ -66,7 +66,7 @@ describe('a key that is not valid any more', () => {
     const told = await notices('erp.refused');
     expect(told).toHaveLength(1);
     expect(told[0]!.payload).toMatchObject({ erp: 'QuickBooks Desktop', reason: expect.stringContaining('not valid any more') });
-    expect(describeNotice('erp.refused', told[0]!.payload as never)).toMatchObject({ title: 'QuickBooks Desktop refused the connection', to: '/settings' });
+    expect(describeNotice('erp.refused', told[0]!.payload as never)).toMatchObject({ title: 'QuickBooks Desktop refused the connection', to: '/settings/erp' });
   });
 
   it('works again by itself once the key does, and is news again another day', async () => {
@@ -255,4 +255,17 @@ it('can be disconnected, which stops everything and forgets the key', async () =
   expect(await inTenant((tx) => tx.catalogItem.count({ where: { is_active: true } }))).toBeGreaterThan(30);
   await s.api('delete', '/v1/erp/connection').expect(404);
   await s.api('post', '/v1/erp/connect/QBD_CONDUCTOR', { credentials }).expect(201);
+});
+
+it('keeps the date of a cost that is the same as before', async () => {
+  const day = new Date('2025-01-01');
+  const sold = () => inTenant((tx) => tx.catalogItem.findFirstOrThrow({ where: { standard_cost: { gt: 0 } }, orderBy: { sku: 'asc' } }));
+  await inTenant((tx) => tx.catalogItem.updateMany({ data: { cost_updated_at: day } }));
+  await sync('catalog', 'full').expect(201);
+  const item = await sold();
+  expect(item.cost_updated_at).toEqual(day);
+
+  await inTenant((tx) => tx.catalogItem.update({ where: { id: item.id }, data: { standard_cost: '0.01' } }));
+  await sync('catalog', 'full').expect(201);
+  expect((await sold()).cost_updated_at!.getTime()).toBeGreaterThan(day.getTime());
 });

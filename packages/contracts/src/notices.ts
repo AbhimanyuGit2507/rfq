@@ -43,7 +43,7 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
     case 'buyer.question':
       return { title: `${who} asked about ${p.quoteNumber}`, detail: p.note ?? undefined, to: quote };
     case 'followup.due':
-      return { title: `Time to follow up on ${p.quoteNumber}`, to: '/followups' };
+      return { title: `Time to follow up on ${p.quoteNumber}`, to: '/inbox?tab=followups' };
     case 'rfq.failed':
       return { title: 'A request could not be quoted', detail: p.reason, to: request };
     case 'intake.failed':
@@ -57,7 +57,7 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
         to: '/inbox',
       };
     case 'approval.needed':
-      return { title: `${p.by} asks you to approve ${p.quoteNumber}`, to: '/approvals' };
+      return { title: `${p.by} asks you to approve ${p.quoteNumber}`, to: '/inbox?tab=awaiting_approval' };
     case 'quote.approved':
       return { title: `${p.by} approved ${p.quoteNumber}`, detail: p.note ?? undefined, to: quote };
     case 'quote.sent_back':
@@ -69,9 +69,9 @@ export function describeNotice(kind: string, p: NoticePayload): { title: string;
         ? { title: `${p.by} assigned you ${p.count} exceptions`, detail: p.about, to: '/exceptions?show=mine' }
         : { title: `${p.by} assigned you an exception`, detail: p.about, to: '/exceptions?show=mine' };
     case 'erp.refused':
-      return { title: `${p.erp} refused the connection`, detail: `${p.reason ?? ''} Until it is connected again, items, customers and prices stay as they were.`.trim(), to: '/settings' };
+      return { title: `${p.erp} refused the connection`, detail: `${p.reason ?? ''} Until it is connected again, items, customers and prices stay as they were.`.trim(), to: '/settings/erp' };
     case 'erp.offline':
-      return { title: `${p.erp} has not answered since ${day(p.endsAt)}`, detail: 'Items, customers and prices are as old as that. Check that the computer it runs on is on.', to: '/settings' };
+      return { title: `${p.erp} has not answered since ${day(p.endsAt)}`, detail: 'Items, customers and prices are as old as that. Check that the computer it runs on is on.', to: '/settings/erp' };
     case 'learning.ready':
       return { title: 'Learning has passed its test on your own quotes', detail: 'You can now let it fill in lines it is sure of. A person still approves every quote.', to: '/learning' };
     case 'learning.paused':

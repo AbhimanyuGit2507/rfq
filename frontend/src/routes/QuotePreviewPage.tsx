@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
+import { SendByHandModal } from '../components/SendByHandModal';
 import { SendEmailModal } from '../components/SendEmailModal';
 import { useMail } from '../lib/mail';
 import { Modal, Problem } from '../components/Modal';
@@ -106,9 +107,13 @@ export function QuotePreviewPage() {
     queryFn: () => apiFetch<{ openUntil: string | null }>(`/v1/quotes/${id}/buyer-link`),
   });
 
-  const { data: mail } = useMail();
+  const { data: mail, isPending: mailPending } = useMail();
   const mailbox = mail?.account?.status === 'connected' ? mail.account.address : null;
-  const [sendOpen, setSendOpen] = useState(false);
+  // From “Approve and send” the email is open already.
+  const [params, setParams] = useSearchParams();
+  const sendOpen = params.has('send');
+  const [byHand, setByHand] = useState(false);
+  const setSendOpen = (open: boolean) => setParams(open ? { send: '' } : {}, { replace: true });
 
   const handleRenderPdf = async () => {
     const res = await apiFetch<{ url: string }>(`/v1/quotes/${id}/render`, { method: 'POST' });
@@ -142,9 +147,11 @@ export function QuotePreviewPage() {
       } catch {
         await navigator.clipboard.writeText(reply.text);
       }
-      notify('success', approved ? 'Reply copied, with a link to the quote. Paste it into your email, attach the PDF, and mark the quote as sent.' : 'Reply copied, with a link to the quote.');
+      notify('success', 'Reply copied, with a link to the quote');
+      return true;
     } catch (e) {
       notify('error', e instanceof ApiError ? e.message : 'The reply could not be copied. Try again.');
+      return false;
     }
   };
 
@@ -152,15 +159,19 @@ export function QuotePreviewPage() {
     try {
       const url = pdfUrl ?? (await handleRenderPdf());
       window.open(url, '_blank', 'noopener');
+      return true;
     } catch (e) {
       notify('error', e instanceof ApiError ? e.message : 'The PDF could not be made. Try again.');
+      return false;
     }
   };
 
   const handleMarkSent = async () => {
     try {
       await apiFetch(`/v1/quotes/${id}/mark-sent`, { method: 'POST' });
-      notify('success', 'Marked as sent. Follow-ups are scheduled.');
+      notify('success', 'Marked as sent');
+      setSendOpen(false);
+      setByHand(false);
       void qc.invalidateQueries({ queryKey: ['quote', id] });
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
     } catch (e) {
@@ -212,7 +223,7 @@ export function QuotePreviewPage() {
       } catch {
         // Optional in headless contexts
       }
-      notify('success', approved ? 'Link copied. Once the buyer has it, mark the quote as sent, so that follow-ups start.' : 'Link copied');
+      notify('success', 'Link copied');
     } catch (e) {
       notify('error', e instanceof ApiError ? e.message : 'The link could not be made. Try again.');
     }
@@ -246,7 +257,6 @@ export function QuotePreviewPage() {
 
   const { quotation, version } = data;
   const currency = version.header.currency ?? undefined;
-  const emlEnabled = Boolean(session?.settings?.featureFlags?.eml_draft);
   const final = approved || version.status === 'sent';
 
   return (
@@ -267,28 +277,18 @@ export function QuotePreviewPage() {
           <button type="button" onClick={() => void handleDownloadPdf()} className="btn">
             {final ? 'Download PDF' : 'Draft PDF'}
           </button>
-          {final && canSend && mailbox && (
-            <button type="button" onClick={() => setSendOpen(true)} className={`btn ${approved ? 'btn-primary' : ''}`}>
-              {approved ? 'Send the quote' : 'Send again'}
-            </button>
-          )}
-          {final && canSend && (
-            <button type="button" onClick={() => void handleCopyReply()} className={`btn ${approved && !mailbox ? 'btn-primary' : ''}`}>
-              Copy the reply
-            </button>
-          )}
           {approved && canSend && (
-            <button type="button" onClick={() => void handleMarkSent()} className="btn">
-              Mark as sent
+            <button type="button" disabled={mailPending} onClick={() => setSendOpen(true)} className="btn btn-primary">
+              Send the quote
             </button>
           )}
           {version.status === 'sent' && !quotation.outcome && canSend && (
             <>
               <button type="button" onClick={() => ask('won')} className="btn btn-primary">
-                Won
+                Mark as won
               </button>
               <button type="button" onClick={() => ask('lost')} className="btn">
-                Lost
+                Mark as lost
               </button>
             </>
           )}
@@ -310,11 +310,6 @@ export function QuotePreviewPage() {
               </a>
             )}
           </p>
-          {approved && canSend && (
-            <button type="button" className="btn btn-primary" onClick={() => void handleMarkSent()}>
-              I have sent it
-            </button>
-          )}
           {canSend && (
             <button type="button" className="btn" onClick={() => void handleWithdrawLink()}>
               Withdraw the link
@@ -323,15 +318,17 @@ export function QuotePreviewPage() {
         </div>
       )}
 
-      {approved && canSend && !mailbox && mail?.providers.some((p) => p.configured) && (
-        <p className="mb-4 text-sm text-slate-700">
-          <Link to="/email" className="font-medium text-blue-700 underline">
-            Connect your email
-          </Link>{' '}
-          to send quotes from here.
+      {final && canSend && !mailPending && (mailbox && !byHand ? <SendEmailModal quotationId={id!} from={mailbox} open={sendOpen} onClose={() => setSendOpen(false)} onByHand={approved ? () => setByHand(true) : undefined} /> : (
+        <SendByHandModal open={sendOpen} onClose={() => { setSendOpen(false); setByHand(false); }} canConnect={!mailbox && Boolean(mail?.providers.some((p) => p.configured))} onCopy={handleCopyReply} onPdf={handleDownloadPdf} onSent={handleMarkSent} />
+      ))}
+      {can('admin:users') && session?.settings && !session.settings.branding.address && (
+        <p className="mb-4 rounded-lg bg-blue-50 px-4 py-2.5 text-sm">
+          Your address is not on your quotes yet.{' '}
+          <Link to="/settings" className="link">
+            Add it
+          </Link>
         </p>
       )}
-      {mailbox && <SendEmailModal quotationId={id!} from={mailbox} open={sendOpen} onClose={() => setSendOpen(false)} />}
 
       <BuyerReplies quotationId={id!} />
 
@@ -397,19 +394,19 @@ export function QuotePreviewPage() {
 
       {final && canSend && (
         <div className="mt-5 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => void handleWriteToErp()} className="btn">
-            Write the estimate to the ERP
-          </button>
-          <button type="button" onClick={() => void handleCreateBuyerLink()} className="btn">
-            Make a link for the buyer
-          </button>
-          {emlEnabled && (
-            <a href={`/v1/quotes/${id}/eml`} className="btn">
-              Download as an email draft
-            </a>
-          )}
           <button type="button" onClick={() => void handleNewVersion()} className="btn">
             Change this quote
+          </button>
+          {version.status === 'sent' && (
+            <button type="button" onClick={() => (mailbox ? setSendOpen(true) : void handleCopyReply())} className="btn">
+              {mailbox ? 'Send again' : 'Copy the reply'}
+            </button>
+          )}
+          <button type="button" onClick={() => void handleCreateBuyerLink()} className="btn">
+            Copy a link for the buyer
+          </button>
+          <button type="button" onClick={() => void handleWriteToErp()} className="btn">
+            Write it to the ERP
           </button>
         </div>
       )}

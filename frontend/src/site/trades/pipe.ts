@@ -31,7 +31,7 @@ export const pipe: Trade = {
   path: '/pipe-valves-fittings',
   name: 'pipe, valves and fittings',
   title: 'Quote pipe, valves and fittings from the buyer’s email',
-  lead: 'Counterdesk reads size, schedule, class, material and ends the way your counter does, finds the item in your catalog, and asks when the buyer left one of them out.',
+  lead: 'Counterdesk reads size, schedule, class, material and ends the way your counter does, finds the item in your list, and asks when the buyer left one of them out.',
   pack: compilePack(rules),
   shelf,
   sample,

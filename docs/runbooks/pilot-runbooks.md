@@ -19,13 +19,13 @@
 - Confirm customer's mailbox rule is a **Redirect** (preserving `From` and `Message-ID`), not a Forward, and check Microsoft 365 outbound auto-forward policy.
 
 ## 4. Bad Release Rollback
-- `sh scripts/server.sh back <version>`, see [going-live.md](going-live.md), section 2. Migrations stay applied: they may only add, and what
+- `sh scripts/server.sh back <version>`, see [running.md](running.md#going-back). Migrations stay applied: they may only add, and what
   they make unnecessary is removed by a later version.
 
 ## 5. Backup & Restore Drill
 - PostgreSQL managed PITR (≥ 7-day window, RPO ≤ 15 min, RTO ≤ 4 h) + daily `scripts/backup-db.sh` as `cd_backup`.
 - A new table with row security needs the policy `backup_reads` in its migration (see `0032`). Without it the backup refuses to run.
-- Quarterly restore with `scripts/restore-db.sh`. The steps are in [going-live.md](going-live.md), section 7.
+- Quarterly restore with `scripts/restore-db.sh`. The steps are in [going-live.md](going-live.md#5-backups-before-the-first-customer).
 
 
 ## 6. Database Passwords

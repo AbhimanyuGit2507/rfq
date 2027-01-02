@@ -143,9 +143,9 @@ export function differences(s: Suggestion): Array<{ text: string; conflict: bool
         case 'conflict':
           return { conflict: true, text: `${name} ${sayValue(e.item)}, buyer asked for ${sayValue(e.requested)}` };
         case 'missing_on_item':
-          return { conflict: false, text: `catalog does not say the ${name}` };
+          return { conflict: false, text: `your item does not say the ${name}` };
         case 'item_less_specific':
-          return { conflict: false, text: `catalog only says ${sayValue(e.item)}` };
+          return { conflict: false, text: `your item only says ${sayValue(e.item)}` };
         case 'buyer_adds':
           return { conflict: true, text: `does not mention “${sayWords(e.requested)}”` };
         case 'item_adds':
@@ -170,8 +170,8 @@ export const priceSource = (code: string) => PRICE_SOURCE[code] ?? code.toLowerC
 export const EVIDENCE_WORD: Record<Evidence['state'], string> = {
   match: 'Agrees',
   conflict: 'Different',
-  missing_on_item: 'Not in catalog data',
-  item_less_specific: 'Catalog is less exact',
+  missing_on_item: 'Your item does not say',
+  item_less_specific: 'Your item is less exact',
   buyer_less_specific: 'Buyer was less exact',
   buyer_ambiguous: 'Buyer gave two values',
   not_stated: 'Not specified by buyer',

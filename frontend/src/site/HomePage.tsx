@@ -143,7 +143,7 @@ export function HomePage() {
               height={1290}
               loading="lazy"
               decoding="async"
-              alt="Counterdesk with a buyer’s email on the left. On the right two of its six lines need an answer, and four are ready."
+              alt="Counterdesk with a buyer’s email on the left. On the right the two of its six lines that need an answer, each with the items it may be."
               className="w-full rounded-xl border border-slate-300"
             />
             <ol className="site-steps">

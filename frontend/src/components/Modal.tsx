@@ -29,7 +29,10 @@ export function Modal({
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      // Opening puts the focus on the first button, which is the one that closes. Typing is what most come for.
+      const wanted = dialog.contains(document.activeElement) ? (document.activeElement as HTMLElement) : dialog.querySelector<HTMLElement>('[data-focus]');
       dialog.showModal();
+      wanted?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
     }

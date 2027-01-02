@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { ErpService } from '../src/modules/erp/erp.service.js';
 import { FollowupsService } from '../src/modules/followups/followups.service.js';
 import { QuotationsService } from '../src/modules/quotations/quotations.service.js';
 import { LlmService } from '../src/modules/llm/llm.service.js';
@@ -7,6 +8,7 @@ import { type Stack, startStack, TENANT } from './harness.js';
 
 /** What happens when a rep, a colleague or a buyer corrects a quote after it was drafted. */
 let s: Stack;
+let otherCo: string;
 const from = 'Pat Lee <pat@buyerco.test>';
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 const inTenant = <T>(fn: (tx: TenantTx) => Promise<T>) => s.get(TenancyService).withTenant(TENANT, fn);
@@ -32,6 +34,7 @@ beforeAll(async () => {
     ].join('\n'),
   );
   await s.addCustomer({ erpId: 'C-1', name: 'BuyerCo', domain: 'buyerco.test' });
+  otherCo = await s.addCustomer({ erpId: 'C-2', name: 'OtherCo', domain: 'otherco.test' });
 });
 afterAll(() => s?.close());
 
@@ -187,4 +190,29 @@ it('answers an address that cannot exist with "not found"', async () => {
   for (const url of ['/v1/rfqs/none', '/v1/quotes/none', '/v1/quotes/none/versions', '/v1/quotes/none/writes', '/v1/orders/none', '/v1/customers/none']) {
     expect((await call('get', url, {}, 404)).error.code, url).toBe('NOT_FOUND');
   }
+});
+
+it('does not give a customer the prices that were read for another', async () => {
+  const q = await quote('Changed meanwhile', 'Please quote\n10 EA HB-304\n');
+  const erp = s.get(ErpService);
+  const spy = vi.spyOn(erp, 'fetchLiveSnapshot').mockImplementationOnce(async (_tenant, _customer, items) => {
+    spy.mockRestore();
+    await call('patch', `${q.url}/header`, { rowVersion: q.version.row_version, customerId: otherCo });
+    return {
+      at: new Date().toISOString(),
+      live: true,
+      items: Object.fromEntries(items.map((id) => [id, { erpItemId: id, unitPrice: '0.25', priceUom: 'EA', priceKind: 'contract', isActive: true, validUoms: ['EA'] }])),
+    };
+  });
+  await call('post', `${q.url}/refresh-live`);
+  const now = await call('get', q.url);
+  expect(now.quotation.customer_id).toBe(otherCo);
+  expect(now.version.lines[0].unit_price).toBe('1.5');
+});
+
+it('leaves nothing of the customer on a quote that has none any more', async () => {
+  const q = await quote('Nobody', 'Please quote\n10 EA HB-304\n');
+  expect(q.version.header).toMatchObject({ customerName: 'BuyerCo', customerErpId: 'C-1' });
+  const { version } = await call('patch', `${q.url}/header`, { rowVersion: q.version.row_version, customerId: null });
+  expect(version.header).toMatchObject({ customerName: 'Unknown Customer', customerErpId: null });
 });

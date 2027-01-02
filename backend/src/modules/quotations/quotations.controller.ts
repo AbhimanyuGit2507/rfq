@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
 import {
   QuoteDecisionSchema,
   QuoteHeaderPatchSchema,
@@ -8,9 +8,7 @@ import {
   QuoteOutcomeSetSchema,
   QuoteSubmitSchema,
 } from '@cd/contracts';
-import type { Response } from 'express';
 import { z } from 'zod';
-import { buildMime } from '../mail/mime.js';
 import { isLimitedToOwn } from '../auth/request-visibility.js';
 import { AuditService } from '../audit/audit.service.js';
 import { goesWith } from './goes-with.js';
@@ -19,7 +17,6 @@ import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { AfterPlanEnded, CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
-import { StorageService } from '../storage/storage.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { setOutcome } from './outcome.js';
 import { QuotationsService } from './quotations.service.js';
@@ -29,7 +26,6 @@ export class QuotationsController {
   constructor(
     private readonly quotes: QuotationsService,
     private readonly tenancy: TenancyService,
-    private readonly storage: StorageService,
     private readonly audit: AuditService,
   ) {}
 
@@ -246,39 +242,4 @@ export class QuotationsController {
   async replyText(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
     return this.quotes.buildReplyText(session.tenantId, id);
   }
-
-  @Get(':id/eml')
-  async downloadEml(
-    @CurrentSession() session: AuthenticatedSession,
-    @Param('id') id: string,
-    @Res() res: Response,
-  ) {
-    const enabled = await this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const s = await tx.tenantSettings.findUnique({ where: { tenant_id: session.tenantId } });
-      const flags = (s?.feature_flags ?? {}) as Record<string, boolean>;
-      return Boolean(flags.eml_draft);
-    });
-    if (!enabled) {
-      throw new AppError('FORBIDDEN', 'eml_draft feature flag is not enabled for this tenant', HttpStatus.FORBIDDEN);
-    }
-
-    const { quotation, version } = await this.quotes.getFullQuote(session.tenantId, id);
-    const reply = await this.quotes.buildReplyText(session.tenantId, id);
-    const hdr = (version.header ?? {}) as Record<string, string | null>;
-    const toAddr = hdr.contactEmail ?? '';
-    const pdfRes = await this.quotes.renderPdf(session.tenantId, id);
-    const pdfBuf = await this.storage.getObjectBuffer(pdfRes.pdfKey);
-    const eml = buildMime({
-      to: toAddr,
-      subject: reply.subject,
-      text: reply.text,
-      draft: true,
-      attachment: { filename: `${quotation.quote_number}.pdf`, contentType: 'application/pdf', content: pdfBuf },
-    });
-
-    res.setHeader('Content-Type', 'message/rfc822');
-    res.setHeader('Content-Disposition', `attachment; filename="${quotation.quote_number}.eml"`);
-    res.send(eml);
-  }
 }
-

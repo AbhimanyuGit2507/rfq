@@ -10,11 +10,14 @@ export function SendEmailModal({
   from,
   open,
   onClose,
+  onByHand,
 }: {
   quotationId: string;
   from: string;
   open: boolean;
   onClose: () => void;
+  /** For a quote that goes, or went, by phone, a portal or another mailbox. */
+  onByHand?: () => void;
 }) {
   const qc = useQueryClient();
   const { notify } = useToast();
@@ -82,7 +85,12 @@ export function SendEmailModal({
             <textarea required rows={10} className="field w-full" value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
           </label>
           <p className="text-slate-600">{'{link}'} becomes the buyer’s private page, where they can accept or ask a question.</p>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {onByHand && (
+              <button type="button" className="link mr-auto" onClick={onByHand}>
+                Send it another way
+              </button>
+            )}
             <button type="button" className="btn" onClick={onClose}>
               Cancel
             </button>

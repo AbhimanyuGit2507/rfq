@@ -10,8 +10,8 @@ export interface DecisionCandidate extends MatchCandidate {
   evidence: Evidence[];
   /** The item list says not to use it. It is never chosen, only shown. */
   retired?: boolean;
-  /** Among the few items nearest in meaning to the line, whatever they are called. */
-  meant?: boolean;
+  /** Near in meaning whatever it is called, or only among the few that are nearest. Something always is. */
+  meant?: 'alike' | 'nearest';
 }
 
 export interface Decision {
@@ -35,6 +35,8 @@ const label = (key: string) => key.replaceAll('_', ' ');
 const list = (parts: string[]) =>
   parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 
+const sentence = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+
 export function hasConflict(evidence: readonly Evidence[] | null | undefined): boolean {
   return Boolean(evidence?.some((e) => e.state === 'conflict'));
 }
@@ -48,14 +50,15 @@ export function describeEvidence(e: Evidence): string {
     case 'conflict':
       return `buyer asked for ${a} ${sayValue(e.requested)}, item is ${sayValue(e.item)}`;
     case 'missing_on_item':
-      return `buyer asked for ${a} ${sayValue(e.requested)}, the catalog does not say`;
+      return `buyer asked for ${a} ${sayValue(e.requested)}, the item does not say`;
     case 'item_less_specific':
-      return `buyer asked for ${a} ${sayValue(e.requested)}, the catalog only says ${sayValue(e.item)}`;
+      return `buyer asked for ${a} ${sayValue(e.requested)}, the item only says ${sayValue(e.item)}`;
     case 'buyer_less_specific':
       return `buyer only said ${sayValue(e.requested)}, item is ${sayValue(e.item)}`;
     case 'buyer_ambiguous':
       return `buyer gave more than one ${a}`;
     case 'not_stated':
+      if (e.attribute === 'product') return `buyer did not say what kind of item it is, this one is “${sayValue(e.item)}”`;
       return `buyer did not give the ${a}, item is ${sayValue(e.item)}`;
     case 'buyer_adds':
       return `buyer wrote “${sayWords(e.requested)}”, the item does not mention it`;
@@ -88,7 +91,9 @@ export function openQuestions(evidence: readonly Evidence[]): Evidence[] {
 function nearOnes(items: DecisionCandidate[], words: number): DecisionCandidate[] {
   const has = (c: DecisionCandidate) => words - c.evidence.filter((e) => e.state === 'buyer_adds').flatMap((e) => e.requested?.split(', ') ?? []).length;
   const most = Math.max(...items.map(has));
-  return most > 0 ? items.filter((c) => c.meant || has(c) * 2 > most) : items;
+  if (most > 0) return items.filter((c) => c.meant === 'alike' || (c.meant && has(c) > 0) || has(c) * 2 > most);
+  // Search always finds something. Without one word or size in common it is a flat washer for a trash liner.
+  return words > 0 ? items.filter((c) => c.meant === 'alike' || c.evidence.some((e) => e.state === 'match')) : items;
 }
 
 /** `nppl` for nipple, `hvy` for heavy: the same first letter, and the others in the same order. */
@@ -106,6 +111,8 @@ function mayMeanTheSame(open: readonly Evidence[]): boolean {
   const asked = open.flatMap((e) => (e.state === 'buyer_adds' ? (e.requested?.split(', ') ?? []) : []));
   return asked.every((w) => unknown.some((u) => isShortFor(u, w)));
 }
+
+const NOTHING_LIKE_IT = 'None of your items resembles this line';
 
 const askAboutRetired = (candidate: DecisionCandidate, how: string): Decision => ({
   decision: 'needs_choice',
@@ -163,8 +170,8 @@ export function decideFromSearch(
       alternatives: closest,
       confidence: 0,
       reason: closest[0]
-        ? `Nothing in the catalog fits. Closest: ${list(closest[0].evidence.filter((e) => e.state === 'conflict').map(describeEvidence))}`
-        : 'Nothing in the catalog resembles this line',
+        ? `None of your items fits. Closest: ${list(closest[0].evidence.filter((e) => e.state === 'conflict').map(describeEvidence))}`
+        : NOTHING_LIKE_IT,
     };
   }
 
@@ -205,6 +212,7 @@ export function decideFromSearch(
 
   const fitting = proven.length > 0 ? [...proven, ...mayFit] : [];
   const offered = nearOnes([...fitting, ...viable.filter((c) => !fitting.includes(c))], words).slice(0, 5);
+  if (offered.length === 0) return { decision: 'no_match', chosen: null, alternatives: [], confidence: 0, reason: NOTHING_LIKE_IT };
   let reason: string;
   if (only) reason = 'The review step raised a doubt about the best fit';
   else if (best && leftOut) reason = describeEvidence(leftOut);
@@ -212,9 +220,9 @@ export function decideFromSearch(
   else {
     const open = openQuestions(offered[0]!.evidence);
     const listed = byList(offered[0]!);
-    reason = open.length > 0 ? list(open.slice(0, 2).map(describeEvidence)) : listed ? `Fits if “${listed.requested}” means “${listed.item}”` : 'The line does not say enough to identify one item';
+    reason = open.length > 0 ? open.slice(0, 2).map(describeEvidence).map(sentence).join('. ') : listed ? `Fits if “${listed.requested}” means “${listed.item}”` : 'The line does not say enough to identify one item';
   }
-  return { decision: 'needs_choice', chosen: null, alternatives: offered, confidence: 0.5, reason: reason[0]!.toUpperCase() + reason.slice(1) };
+  return { decision: 'needs_choice', chosen: null, alternatives: offered, confidence: 0.5, reason: sentence(reason) };
 }
 
 /**

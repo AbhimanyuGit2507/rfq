@@ -324,7 +324,7 @@ export function evaluateRules(input: EvaluateRulesInput): RuleException[] {
           severity: 'warning',
           lineId: line.lineId,
           lineNo: line.lineNo,
-          message: `Standard cost is ${ageDays} days old in volatile category ${item.categoryCode}`,
+          message: `The cost has not changed for ${ageDays} days, and prices of ${item.categoryCode} move often`,
           data: { ageDays, thresholdDays: thresholds.costStaleDays },
         });
       }

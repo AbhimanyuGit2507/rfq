@@ -18,9 +18,10 @@ import { normId } from '../catalog/normalise.js';
 import { QuotePricingService } from '../pricing/quote-pricing.service.js';
 import { EventsGateway } from '../events/events.gateway.js';
 import { FollowupsService } from '../followups/followups.service.js';
+import { lockRfqStage } from '../understanding/rfq-lock.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { documentFromQuote } from '../erp/quote-document.js';
-import { acceptedSince, assertNotAlreadyWritten, giveBackAcceptance, isAcceptance, ordersInErp, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
+import { acceptedSince, assertNotAlreadyWritten, assertNotInErp, giveBackAcceptance, isAcceptance, lockOrder, ordersInErp, orderWriteKey, retireAcceptanceOrders } from './acceptance.js';
 
 /**
  * How a difference was settled. Other values (such as `waive`) only acknowledge it: the order then
@@ -81,6 +82,7 @@ export class OrdersService {
   /** Job: orders.compare (§18) */
   async runCompare(params: { tenantId: string; rfqId: string }): Promise<string | null> {
     const orderId = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await lockRfqStage(tx, params.rfqId);
       const rfq = await tx.rfq.findUnique({
         where: { id: params.rfqId },
         include: { lines: { orderBy: { line_no: 'asc' } }, message: { select: { sender_address: true, channel: true, in_reply_to: true, references_ids: true } } },
@@ -451,11 +453,13 @@ export class OrdersService {
 
   /** The order, if it can still be changed. Changing an approved order means it is approved again. */
   private async editableOrder(tx: TenantTx, orderId: string): Promise<InboundOrder> {
+    await lockOrder(tx, orderId);
     const order = await tx.inboundOrder.findUnique({ where: { id: orderId } });
     if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
     if (order.status !== 'pending_review' && order.status !== 'approved') {
       throw new AppError('INVALID_TRANSITION', `This order is ${order.status} and can no longer be changed`, HttpStatus.CONFLICT);
     }
+    await assertNotInErp(tx, order.tenant_id, order.id);
     if (order.status === 'pending_review') return order;
     await this.wonNoLonger(tx, order);
     // A file that was saved of it does not say any more what was ordered.
@@ -651,6 +655,7 @@ export class OrdersService {
   /** The order will not be carried out: withdrawn by the buyer, sent twice, or not an order at all. */
   async cancelOrder(tenantId: string, orderId: string, userId: string) {
     return this.tenancy.withTenant(tenantId, async (tx) => {
+      await lockOrder(tx, orderId);
       const order = await tx.inboundOrder.findUnique({ where: { id: orderId } });
       if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
       if (order.status === 'cancelled') return { ok: true };
@@ -667,6 +672,7 @@ export class OrdersService {
 
   async reopenOrder(tenantId: string, orderId: string, userId: string) {
     return this.tenancy.withTenant(tenantId, async (tx) => {
+      await lockOrder(tx, orderId);
       const { count } = await tx.inboundOrder.updateMany({ where: { id: orderId, status: 'cancelled' }, data: { status: 'pending_review', updated_at: new Date() } });
       if (!count) throw new AppError('INVALID_TRANSITION', 'Only a cancelled order can be taken back', HttpStatus.CONFLICT);
       const order = await tx.inboundOrder.findUniqueOrThrow({ where: { id: orderId } });
@@ -682,6 +688,7 @@ export class OrdersService {
   async approveOrder(tenantId: string, orderId: string, userId: string) {
     // Compared once more: the quote may have been revised, or accepted online, since the order came in.
     const news = await this.tenancy.withTenant(tenantId, async (tx) => {
+      await lockOrder(tx, orderId);
       const order = await tx.inboundOrder.findUnique({ where: { id: orderId } });
       if (order?.status !== 'pending_review' || isAcceptance(order.header)) return 0;
       const unsettled = { where: { order_id: orderId, resolved_at: null }, select: { message: true } };
@@ -693,6 +700,7 @@ export class OrdersService {
       throw new AppError('BLOCKING_EXCEPTIONS', 'There is a new difference since you opened this order. Look at it first.', HttpStatus.BAD_REQUEST);
     }
     return this.tenancy.withTenant(tenantId, async (tx) => {
+      await lockOrder(tx, orderId);
       const ord = await tx.inboundOrder.findUnique({
         where: { id: orderId },
         include: { differences: true },
@@ -741,10 +749,11 @@ export class OrdersService {
       build: (tx, target) => this.buildSalesOrder(tx, tenantId, orderId, target),
     });
     // An export is a file for someone to import. That is not the same as being in an ERP.
-    const data = res.status === 'SUCCESS' ? { status: 'written' } : res.status === 'EXPORTED' ? { exported_at: new Date() } : null;
-    if (data) {
-      await this.tenancy.withTenant(tenantId, (tx) => tx.inboundOrder.update({ where: { id: orderId }, data: { ...data, updated_at: new Date() } }));
-    }
+    await this.tenancy.withTenant(tenantId, async (tx) => {
+      if (res.status === 'SUCCESS') await tx.inboundOrder.update({ where: { id: orderId }, data: { status: 'written', updated_at: new Date() } });
+      // Not when it was changed since: the file then says something else than the order.
+      if (res.status === 'EXPORTED') await tx.inboundOrder.updateMany({ where: { id: orderId, status: 'approved' }, data: { exported_at: new Date(), updated_at: new Date() } });
+    });
     return res;
   }
 
@@ -883,6 +892,7 @@ export class OrdersService {
     /** To tell the buyer about it, not to write it. */
     toRead = false,
   ): Promise<DocumentSource & { idempotencyKey: string }> {
+    if (!toRead) await lockOrder(tx, orderId);
     const order = await tx.inboundOrder.findUnique({ where: { id: orderId }, include: { differences: true } });
     if (!order) throw new AppError('NOT_FOUND', 'Order not found', HttpStatus.NOT_FOUND);
     if (order.status !== 'approved' && !(toRead && order.status === 'written')) {

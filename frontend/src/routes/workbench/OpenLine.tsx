@@ -12,7 +12,7 @@ export interface LineActions {
   editQty: (line: QuoteLine, value: string) => void;
   editPrice: (line: QuoteLine, value: string) => void;
   remove: (lineId: string) => void;
-  /** A price of the rep's own, for something without a price or that is not in the catalog. */
+  /** A price of the rep's own, for something without a price or that is not in your items. */
   setPrice: (line: QuoteLine) => void;
   note: (line: QuoteLine) => void;
   sendToSuppliers: (lineId: string) => void;
@@ -92,7 +92,7 @@ export const OpenLine = React.memo(function OpenLine({
                     <span className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
                       <span className="block min-w-0 sm:flex-1">
                         <span className="block text-sm font-semibold">{alt.sku ?? 'Item'}</span>
-                        <span className="block text-xs text-slate-600 sm:truncate">{alt.name}</span>
+                        <span className="block text-xs text-slate-600">{alt.name}</span>
                       </span>
                       <span className="block text-xs sm:max-w-[45%] sm:text-right">
                         {differences(alt)
@@ -114,10 +114,10 @@ export const OpenLine = React.memo(function OpenLine({
           {!frozen && (
             <div className="-ml-3 mt-2 flex flex-wrap">
               <button type="button" className="btn btn-quiet" onClick={() => actions.search(line.id)}>
-                Search the catalog
+                Search your items
               </button>
               <button type="button" className="btn btn-quiet" onClick={() => actions.setPrice(line)}>
-                {unmatched ? 'Quote without a catalog item' : 'Enter a price'}
+                {unmatched ? 'Quote it without an item' : 'Enter a price'}
               </button>
               <button type="button" className="btn btn-quiet" onClick={() => actions.sendToSuppliers(line.id)}>
                 Request supplier price

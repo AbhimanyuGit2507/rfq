@@ -55,6 +55,19 @@ describe('a new customer', () => {
     expect((await seen())[0]!.subject).toBe('Straps');
   });
 
+  it('can start without an address, and adds it in the setup', async () => {
+    const made = await provisionWorkspace(s.app, { name: 'Valve House', adminName: 'Sam', adminEmail: 'sam@valvehouse.test' });
+    expect(made.intakeAddress).toBeNull();
+    const token = linkIn(await mailTo('sam@valvehouse.test'));
+    await http().post('/v1/auth/password-link/use').send({ token, password: 'A-long-enough-1' }).expect(200);
+    const login = await http().post('/v1/auth/login').send({ email: 'sam@valvehouse.test', password: 'A-long-enough-1' }).expect(200);
+    const as = (r: request.Test) => r.set('Cookie', login.headers['set-cookie'] as unknown as string[]).set('X-CSRF-Token', login.body.csrfToken);
+    const redirects = async () => (await as(http().get('/v1/mailboxes')).expect(200)).body.items;
+    expect(await redirects()).toEqual([]);
+    await as(http().post('/v1/mailboxes')).send({ displayAddress: 'quotes@valvehouse.test' }).expect(201);
+    expect(await redirects()).toEqual([expect.objectContaining({ intake_address: expect.stringMatching(/^valve-house-[0-9a-f]{6}@in\.test\.local$/) })]);
+  });
+
   it('is not made twice for one admin, and leaves nothing half made', async () => {
     const again = provisionWorkspace(s.app, { name: 'Bolt Barn Two', adminName: 'Lee', adminEmail: 'lee@boltbarn.test', buyerAddress: 'q@b.test' });
     await expect(again).rejects.toThrow(/already signs in/);

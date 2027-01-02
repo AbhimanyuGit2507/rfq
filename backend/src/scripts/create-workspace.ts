@@ -27,7 +27,7 @@ const { name, pack, timezone } = values;
 const plan = PLAN_IDS.find((p) => p === (values.plan ?? 'pilot'));
 const [adminName, adminEmail, buyerAddress] = [values['admin-name'], values['admin-email'], values['buyer-address']];
 const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-if (!plan || !name || !adminName || !adminEmail || !buyerAddress || !isEmail(adminEmail) || !isEmail(buyerAddress) || (pack && !(PACK_IDS as readonly string[]).includes(pack))) {
+if (!plan || !name || !adminName || !adminEmail || !isEmail(adminEmail) || (buyerAddress && !isEmail(buyerAddress)) || (pack && !(PACK_IDS as readonly string[]).includes(pack))) {
   console.error(USAGE);
   process.exit(2);
 }
@@ -40,7 +40,7 @@ const app = await NestFactory.createApplicationContext(AppModule, { logger: ['er
 try {
   const made = await provisionWorkspace(app, { name, adminName, adminEmail, buyerAddress, pack, timezone, plan });
   console.log(`Created ${name} (${made.slug}, ${made.tenantId})`);
-  console.log(`Redirect ${buyerAddress} to ${made.intakeAddress}`);
+  if (made.intakeAddress) console.log(`Redirect ${buyerAddress} to ${made.intakeAddress}`);
   console.log(made.emailed ? `An invitation went to ${adminEmail}` : `Send this link to ${adminEmail}, it works once until ${made.linkExpiresAt.toUTCString()}:\n${made.passwordLink}`);
 } catch (err) {
   console.error(err instanceof Error ? err.message : err);

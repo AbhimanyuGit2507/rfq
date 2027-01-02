@@ -8,12 +8,10 @@ import { Field, useAct } from './parts';
 
 interface Made {
   id: string;
-  intakeAddress: string;
   emailed: boolean;
   passwordLink?: string;
   linkExpiresAt?: string;
 }
-const ZONES = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Toronto', 'Europe/London'];
 
 /** Opens a workspace. The first admin gets an invitation and does the rest on the setup page. */
 export function NewCustomer({ open, onClose, from }: { open: boolean; onClose: () => void; from?: PilotRequest }) {
@@ -34,10 +32,7 @@ function Form({ from, onMade, onClose }: { from?: PilotRequest; onMade: (m: Made
     name: from?.company ?? '',
     adminName: from?.name ?? '',
     adminEmail: from?.email ?? '',
-    buyerAddress: '',
     plan: 'pilot' as PlanId,
-    pack: 'general',
-    timezone: 'America/New_York',
   });
   const create = useAct(() => call<Made>('/workspaces', 'POST', { ...form, ...(from ? { pilotRequestId: from.id } : {}) }), 'Customer added', onMade);
   const set = (name: keyof typeof form) => ({
@@ -64,36 +59,16 @@ function Form({ from, onMade, onClose }: { from?: PilotRequest; onMade: (m: Made
           <input {...set('adminEmail')} type="email" required />
         </Field>
       </div>
-      <Field label="Address their buyers write to" hint="They redirect it to the address you get next.">
-        <input {...set('buyerAddress')} type="email" required placeholder="quotes@company.com" />
+      <Field label="Plan">
+        <select {...set('plan')}>
+          {PLAN_IDS.map((id) => (
+            <option key={id} value={id}>
+              {PLANS[id].name}
+            </option>
+          ))}
+        </select>
       </Field>
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Plan">
-          <select {...set('plan')}>
-            {PLAN_IDS.map((id) => (
-              <option key={id} value={id}>
-                {PLANS[id].name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Products">
-          <select {...set('pack')}>
-            <option value="fasteners">Fasteners</option>
-            <option value="pvf">Pipe, valves, fittings</option>
-            <option value="electrical">Electrical and wire</option>
-          </select>
-        </Field>
-        <Field label="Time zone">
-          <select {...set('timezone')}>
-            {ZONES.map((z) => (
-              <option key={z} value={z}>
-                {z.split('/')[1]!.replace('_', ' ')}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
+      <p className="text-slate-600">They add their items, a first request and their email address themselves, in three steps.</p>
       <div className="flex justify-end gap-2">
         <button type="button" className="btn" onClick={onClose}>
           Cancel
@@ -109,11 +84,8 @@ function Form({ from, onMade, onClose }: { from?: PilotRequest; onMade: (m: Made
 function Ready({ made, onClose }: { made: Made; onClose: () => void }) {
   return (
     <div className="space-y-4 text-sm">
-      <Field label="Buyers’ mail has to be redirected to">
-        <input readOnly value={made.intakeAddress} onFocus={(e) => e.target.select()} className="field" />
-      </Field>
       {made.emailed ? (
-        <p>The invitation is on its way. The rest is on their setup page.</p>
+        <p>The invitation is on its way. After signing in, they see the three steps of the setup.</p>
       ) : !made.passwordLink ? (
         <p>The invitation could not be sent by email. Open the customer and choose Help sign in to send it again.</p>
       ) : (
