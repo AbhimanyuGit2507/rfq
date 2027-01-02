@@ -73,7 +73,7 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
     );
 
   return (
-    <SectionCard title="Learned cross-references" subtitle="Learned from quotes you approved for them. Wording that two customers share is used for everyone.">
+    <SectionCard title="Learned wording" subtitle="Learned from quotes you approved for them. Wording that two customers share is used for everyone.">
       {error ? (
         <p className="text-sm text-slate-600">This could not be loaded. Refresh the page to try again.</p>
       ) : !data ? (
@@ -146,7 +146,7 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
         </div>
       )}
 
-      <Modal open={asking} onClose={() => setAsking(false)} title={`Delete all cross-references learned from ${customerName}?`}>
+      <Modal open={asking} onClose={() => setAsking(false)} title={`Delete all wording learned from ${customerName}?`}>
         <div className="space-y-4 text-sm text-slate-700">
           <p>
             This removes {learned} learned from their quotes. It cannot be undone.
@@ -162,7 +162,7 @@ export function CustomerMemory({ customerId, customerName }: { customerId: strin
             <button
               type="button"
               disabled={change.isPending}
-              onClick={() => change.mutate({ url: path, init: { method: 'DELETE' }, done: `Cross-references learned from ${customerName} deleted` })}
+              onClick={() => change.mutate({ url: path, init: { method: 'DELETE' }, done: `Wording learned from ${customerName} deleted` })}
               className="btn border-red-700 bg-red-700 font-semibold text-white hover:border-red-800 hover:bg-red-800"
             >
               Delete all

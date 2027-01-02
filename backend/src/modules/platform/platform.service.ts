@@ -119,13 +119,6 @@ export class PlatformService implements OnModuleInit, OnApplicationShutdown {
     return rows[0]!.taken;
   }
 
-  async resolveExternal(provider: string, key: string): Promise<string | null> {
-    const rows = await this.prisma.$queryRaw<Array<{ tenant_id: string | null }>>`
-      SELECT platform.resolve_external(${provider}, ${key}) AS tenant_id
-    `;
-    return rows[0]?.tenant_id ?? null;
-  }
-
   async createTenant(params: {
     id: string;
     slug: string;
@@ -157,6 +150,14 @@ export class PlatformService implements OnModuleInit, OnApplicationShutdown {
     await this.prisma.$executeRaw`
       SELECT platform.record_login_failure(${email})
     `;
+  }
+
+  /** Where this person signed in from, as far back as sign-ins are kept. */
+  async signInAddresses(userId: string): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<Array<{ ip: string }>>`
+      SELECT DISTINCT host(ip) AS ip FROM platform.sessions WHERE user_id = ${userId}::uuid AND ip IS NOT NULL
+    `;
+    return rows.map((r) => r.ip);
   }
 
   async resetLoginFailures(userId: string): Promise<void> {
@@ -286,12 +287,6 @@ export class PlatformService implements OnModuleInit, OnApplicationShutdown {
   async registerIntakeRoute(address: string, tenantId: string, mailboxId: string, active = true): Promise<void> {
     await this.prisma.$executeRaw`
       SELECT platform.register_intake_route(${address}, ${tenantId}::uuid, ${mailboxId}::uuid, ${active})
-    `;
-  }
-
-  async registerExternalRoute(provider: string, key: string, tenantId: string): Promise<void> {
-    await this.prisma.$executeRaw`
-      SELECT platform.register_external_route(${provider}, ${key}, ${tenantId}::uuid)
     `;
   }
 

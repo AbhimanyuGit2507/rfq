@@ -92,19 +92,7 @@ const SAMPLES = {
 };
 
 /** Which column of the file holds each field. */
-export function ColumnChoice({
-  fields,
-  headers,
-  chosen,
-  disabled,
-  onChoose,
-}: {
-  fields: Array<{ key: string; label: string; needed: boolean }>;
-  headers: string[];
-  chosen: Record<string, number | null>;
-  disabled: boolean;
-  onChoose: (key: string, column: number | null) => void;
-}) {
+function ColumnChoice({ fields, headers, chosen, disabled, onChoose }: Chosen) {
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] items-end gap-3">
       {fields.map((f) => {
@@ -113,7 +101,6 @@ export function ColumnChoice({
           <label key={f.key} className="block text-sm">
             <span className={`mb-1 block ${missing ? 'font-semibold text-red-700' : ''}`}>
               {f.label}
-              {f.needed ? '' : ' (optional)'}
             </span>
             <select
               className="field w-full"
@@ -135,31 +122,55 @@ export function ColumnChoice({
   );
 }
 
-export function Sample({ headers, rows }: { headers: string[]; rows: string[][] }) {
+type Chosen = { fields: Array<{ key: string; label: string; needed: boolean }>; headers: string[]; chosen: Record<string, number | null>; disabled: boolean; onChoose: (key: string, column: number | null) => void };
+
+/** The first rows under the names they are read as. The choice of columns opens when one is missing or somebody wants it. */
+export function ReadAs({ rows, ...c }: Chosen & { rows: string[][] }) {
+  const missing = c.fields.filter((f) => f.needed && (c.chosen[f.key] ?? null) === null);
+  const [changing, setChanging] = useState(false);
+  // One column may fill two fields, such as the item number and its id in the ERP. Once is enough to see.
+  const shown = c.fields
+    .flatMap((f) => (c.chosen[f.key] == null ? [] : [{ label: f.label.split(',')[0]!, column: c.chosen[f.key]! }]))
+    .filter((f, i, all) => all.findIndex((g) => g.column === f.column) === i);
+  const unused = c.headers.filter((h, i) => h && !shown.some((s) => s.column === i));
   return (
-    <div tabIndex={0} role="region" aria-label="First rows of the file" className="overflow-x-auto rounded-lg border border-slate-200">
-      <table className="w-full text-left text-xs">
-        <thead className="bg-slate-50 text-slate-600">
-          <tr>
-            {headers.map((h, i) => (
-              <th key={i} className="whitespace-nowrap px-3 py-1.5 font-medium">
-                {h || `Column ${i + 1}`}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-100">
-          {rows.map((r, i) => (
-            <tr key={i}>
-              {headers.map((_, k) => (
-                <td key={k} className="max-w-60 truncate px-3 py-1.5">
-                  {r[k]}
-                </td>
+    <div className="space-y-3">
+      <p className="font-medium">{missing.length ? `Which column has the ${missing.map((f) => f.label.split(',')[0]!.toLowerCase()).join(' and the ')}?` : 'This is how your file is read:'}</p>
+      {shown.length > 0 && (
+        <div tabIndex={0} role="region" aria-label="First rows of the file" className="overflow-x-auto rounded-lg border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50">
+              <tr className="align-top">
+                {shown.map((s) => (
+                  <th key={s.label} className="whitespace-nowrap px-3 py-1.5 font-semibold">
+                    {s.label}
+                    <span className="block font-normal text-slate-600">{c.headers[s.column] || `Column ${s.column + 1}`}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((r, i) => (
+                <tr key={i}>
+                  {shown.map((s) => (
+                    <td key={s.label} className="max-w-60 truncate px-3 py-1.5">
+                      {r[s.column]}
+                    </td>
+                  ))}
+                </tr>
               ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </tbody>
+          </table>
+        </div>
+      )}
+      {unused.length > 0 && <p className="text-slate-600">Not used: {unused.slice(0, 8).join(', ')}{unused.length > 8 && ` and ${unused.length - 8} more`}.</p>}
+      {changing || missing.length > 0 ? (
+        <ColumnChoice {...c} />
+      ) : (
+        <button type="button" className="link" onClick={() => setChanging(true)}>
+          Change the columns
+        </button>
+      )}
     </div>
   );
 }
@@ -249,14 +260,14 @@ export function ListImport<R = never>({
       )}
       {file && check && (
         <>
-          <ColumnChoice
+          <ReadAs
+            rows={check.sample}
             fields={check.fields}
             headers={check.headers}
             chosen={check.columns}
             disabled={busy}
             onChoose={(key, column) => void send(file, { ...check.columns, [key]: column }, false)}
           />
-          <Sample headers={check.headers} rows={check.sample} />
           {check.problemCount > 0 && (
             <LeftOut title={check.problemCount === 1 ? 'One row is left out' : `${check.problemCount.toLocaleString()} rows are left out`} problems={check.problems} count={check.problemCount} />
           )}

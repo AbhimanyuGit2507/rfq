@@ -4,10 +4,6 @@ import { DecimalStringSchema } from './decimal.js';
 export const ChannelSchema = z.enum([
   'REDIRECT',
   'UPLOAD',
-  'GRAPH',
-  'GMAIL',
-  'META_WHATSAPP',
-  'SMS',
 ]);
 export type Channel = z.infer<typeof ChannelSchema>;
 

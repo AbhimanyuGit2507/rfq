@@ -38,6 +38,7 @@ import { DEFAULT_JOB_OPTS, QUEUES } from '../understanding/pipeline.constants.js
 import { inTurn } from '../understanding/turns.js';
 import { askedItem, type BuyerChange } from '../understanding/buyer-changes.js';
 import { differsFromRequest } from './line-words.js';
+import { lockRfqStage } from '../understanding/rfq-lock.js';
 import { SidecarClient } from '../understanding/sidecar.client.js';
 
 const ALLOWED_TRANSITIONS: Record<QuoteVersionStatus, QuoteVersionStatus[]> = {
@@ -241,7 +242,8 @@ export class QuotationsService {
     let quotationId = '';
     let versionId = '';
 
-    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const saved = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      if ((await lockRfqStage(tx, params.rfqId)) !== 'match.lines') return false;
       const lineInputs: RecomputeLineInput[] = pre.rfq.lines.map((l) => {
         const mr = matchByLine.get(l.line_no);
         const src = (l.source ?? {}) as { via?: 'table' | 'free_text' | 'scan' };
@@ -388,7 +390,9 @@ export class QuotationsService {
         where: { id: pre.rfq.id },
         data: { stage: 'price.draft' },
       });
+      return true;
     });
+    if (!saved) return this.runPriceDraft(params);
 
     await checkRules();
     return quotationId;
@@ -414,6 +418,7 @@ export class QuotationsService {
     let shouldNotify = false;
 
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      await lockRfqStage(tx, params.rfqId);
       const rfq = await tx.rfq.findUnique({ where: { id: params.rfqId } });
       if (rfq?.stage === 'rules.check') shouldNotify = true;
       if (!rfq || rfq.stage !== 'price.draft') return;
@@ -475,6 +480,7 @@ export class QuotationsService {
   /** Job 9: notify.draft */
   async runNotifyDraft(params: { tenantId: string; rfqId: string }): Promise<void> {
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      if ((await lockRfqStage(tx, params.rfqId)) === 'notify.draft') return;
       const rfq = await tx.rfq.findUnique({ where: { id: params.rfqId } });
       if (!rfq) return;
       await tx.notification.create({
@@ -779,6 +785,7 @@ export class QuotationsService {
           hdr.terms = cust.terms ?? USUAL_TERMS;
         }
       }
+      if (!nextCustomerId && quotation.customer_id) Object.assign(hdr, { customerName: 'Unknown Customer', customerErpId: null, terms: USUAL_TERMS });
       if (params.patch.shipTo !== undefined) hdr.shipTo = params.patch.shipTo;
       if (params.patch.requestedDate !== undefined) hdr.requestedDate = params.patch.requestedDate;
       if (params.patch.terms !== undefined) hdr.terms = params.patch.terms;
@@ -853,7 +860,7 @@ export class QuotationsService {
       const target = version.lines.find((l) => l.id === params.lineId);
       if (!target) throw new AppError('NOT_FOUND', 'Line not found', HttpStatus.NOT_FOUND);
       if (params.patch.description !== undefined && target.catalog_item_id) {
-        throw new AppError('VALIDATION_FAILED', 'An item from the catalog has its name there. Add a note to the line instead.', HttpStatus.BAD_REQUEST);
+        throw new AppError('VALIDATION_FAILED', 'The name of an item is changed under Items. Add a note to the line instead.', HttpStatus.BAD_REQUEST);
       }
 
       await tx.quoteLine.update({
@@ -1106,6 +1113,9 @@ export class QuotationsService {
     if (frozen) await this.createNewVersion(tenantId, quotationId, userId);
     await this.tenancy.withTenant(tenantId, async (tx) => {
       const { quotation, version } = await this.loadEditableVersion(tx, tenantId, quotationId);
+      if (quotation.customer_id !== customerId) {
+        throw new AppError('VERSION_CONFLICT', 'The customer on this quote was just changed. Apply the changes again.', HttpStatus.CONFLICT);
+      }
       // Read again under the lock, so pressing the button twice applies them once.
       const { changes } = changesToApply(await load(tx));
       const at = assertStillThere(changes, version.lines);
@@ -1541,6 +1551,8 @@ export class QuotationsService {
     await this.tenancy.withTenant(tenantId, async (tx) => {
       // The ERP took a moment to answer. Someone may have changed the quote meanwhile.
       const now = await this.loadEditableVersion(tx, tenantId, quotationId);
+      // These are the prices of the customer before. Those of the new one were read when they were chosen.
+      if (now.quotation.customer_id !== pre.q.customer_id) return;
       await this.recomputeVersionInTx(tx, { tenantId, ...now, live, incrementRowVersion: true });
     });
     this.events.emitToTenant(tenantId, 'quote.updated', { id: quotationId });

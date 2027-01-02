@@ -5,12 +5,15 @@ import { PlanService } from '../src/modules/billing/plan.service.js';
 import { HealthService } from '../src/modules/health/health.service.js';
 import { RecoveryService } from '../src/modules/admin/recovery.service.js';
 import { LlmService } from '../src/modules/llm/llm.service.js';
+import { ErpService } from '../src/modules/erp/erp.service.js';
 import { OperatorAlarms } from '../src/modules/operator/alarms.service.js';
 import { OperatorService } from '../src/modules/operator/operator.service.js';
+import { QuotationsService } from '../src/modules/quotations/quotations.service.js';
 import { RedisService } from '../src/modules/redis/redis.service.js';
 import { StorageService } from '../src/modules/storage/storage.service.js';
 import { TenancyService, type TenantTx } from '../src/modules/tenancy/tenancy.service.js';
 import { SidecarClient } from '../src/modules/understanding/sidecar.client.js';
+import { UnderstandingService } from '../src/modules/understanding/understanding.service.js';
 import { QUEUES } from '../src/modules/understanding/pipeline.constants.js';
 import { type Stack, startStack, TENANT } from './harness.js';
 
@@ -204,4 +207,57 @@ it('does not read held flood mail because somebody runs failed work again', asyn
   expect(before.failedWork.map((f: any) => f.id)).not.toContain(held!.id);
   await op.retryFailed({ id: null as never, name: 'Owner' } as never, TENANT);
   expect((await inTenant((tx) => tx.rfq.findUnique({ where: { id: held!.id } })))!.status).toBe('failed');
+});
+
+/** Lets nobody through before two have arrived. */
+function forTwo() {
+  let arrived = 0;
+  let open!: () => void;
+  const both = new Promise<void>((r) => (open = r));
+  return () => {
+    if (++arrived === 2) open();
+    return both;
+  };
+}
+
+it('makes one request and one quote when the same work is given out twice', async () => {
+  const understanding = s.get(UnderstandingService);
+  const llm = s.get(LlmService);
+  const ask = llm.run.bind(llm) as (...args: unknown[]) => Promise<never>;
+  const read = vi.fn();
+  const classified = forTwo();
+  let second: Promise<unknown> | undefined;
+  vi.spyOn(llm, 'run').mockImplementation((async (...args: unknown[]) => {
+    const answer = await ask(...args);
+    if (args[0] !== 'classify') return answer;
+    read();
+    second ??= inTenant((tx) => tx.message.findFirstOrThrow({ where: { subject: 'Given out twice' } })).then((m) =>
+      understanding.runClassify({ tenantId: TENANT, messageId: m.id, requestId: 'again' }),
+    );
+    await classified();
+    return answer;
+  }) as never);
+
+  const erp = s.get(ErpService);
+  const prices = erp.fetchLiveSnapshot.bind(erp);
+  const priced = forTwo();
+  let again: Promise<unknown> | undefined;
+  vi.spyOn(erp, 'fetchLiveSnapshot').mockImplementation(async (...args) => {
+    const snapshot = await prices(...args);
+    again ??= rfqCalled('Given out twice').then((rfq) => s.get(QuotationsService).runPriceDraft({ tenantId: TENANT, rfqId: rfq!.id, requestId: 'again' }));
+    await priced();
+    return snapshot;
+  });
+
+  try {
+    await mail('Given out twice', 21);
+    const rfq = await drafted('Given out twice');
+    await second;
+    await again;
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(await inTenant((tx) => tx.rfq.count({ where: { message: { subject: 'Given out twice' } } }))).toBe(1);
+    expect(await inTenant((tx) => tx.quotation.count({ where: { rfq_id: rfq!.id } }))).toBe(1);
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

@@ -261,7 +261,7 @@ function TurnOn({ provider, busy, turn }: { provider: string | null; busy: boole
         icon={FileWarning}
         title="Connect your ERP to use exception reports"
         description="They compare the invoices, bills and orders in QuickBooks Desktop or Odoo. Imported files do not hold those."
-        action={isAdmin ? <Link to="/settings" className="btn btn-primary">Connect your ERP</Link> : undefined}
+        action={isAdmin ? <Link to="/settings/erp" className="btn btn-primary">Connect your ERP</Link> : undefined}
       />
     );
   }

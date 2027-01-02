@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
-# Every package at one version, so that the same code always makes the same image. How to renew it: docs/runbooks/going-live.md.
+# Every package at one version, so that the same code always makes the same image. How to renew it: docs/runbooks/running.md.
 COPY requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
 

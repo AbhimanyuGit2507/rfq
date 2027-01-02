@@ -24,7 +24,7 @@ A likeness in meaning is never proof. It changes what is found and shown, and ne
 Which words are the same is written down, and not left to a model alone:
 
 - **The shared list**: 2,181 entries with 7,084 wordings in `packages/vertical-packs/terms`. It was written from trade knowledge and checked by a second strict reader. Both were AI, and no tradesperson has confirmed it yet. Neither saw the lines of the test. An entry holds only what always means the same: kinds of a thing, brands that stand for one maker and words that merely go together are left out. A company can switch off any entry for itself. By itself, the list only suggests an item and says what to check: "Fits if 'garbage bag' means 'can liner'". When the large model names the same item, the two together are proof.
-- **The company's own terms**: added on the page "Parts knowledge", or from a file. They come before the shared ones, and are proof by themselves.
+- **The company's own terms**: added under Items, Buyer wording, or from a file. They come before the shared ones, and are proof by themselves.
 - **Suggestions**: when the model names an item and only one pair of words is unproven, and a person then approves that item, the pair is remembered. Once two different quotes agree, an admin is asked whether it always holds. Nothing counts before somebody has said yes. Nothing is recorded where learning is switched off for the company or the customer. What one company says is never shown to or used for another.
 
 A wording with two meanings, such as `NC` (coarse thread, normally closed), helps to find items and proves nothing.

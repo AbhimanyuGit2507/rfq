@@ -72,13 +72,14 @@ def healthz() -> dict[str, str]:
 
 
 async def _fetch_bytes(url: str) -> bytes:
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.get(url)
+    data = bytearray()
+    async with httpx.AsyncClient(timeout=60.0) as client, client.stream("GET", url) as resp:
         resp.raise_for_status()
-        data = resp.content
-        if len(data) > MAX_FILE_BYTES:
-            raise HTTPException(status_code=413, detail="Attachment exceeds 40 MB limit")
-        return data
+        async for chunk in resp.aiter_bytes():
+            data += chunk
+            if len(data) > MAX_FILE_BYTES:
+                raise HTTPException(status_code=413, detail="Attachment exceeds 40 MB limit")
+    return bytes(data)
 
 
 @app.post("/v1/parse", dependencies=[Depends(verify_internal_key)])

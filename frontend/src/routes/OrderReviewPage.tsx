@@ -353,7 +353,7 @@ export function OrderReviewPage() {
                           <li key={q.quoteLineId} className="flex items-center justify-between gap-4 py-2 text-sm">
                             <span className="min-w-0">
                               <span className="block font-semibold">{q.text}</span>
-                              <span className="block text-xs text-slate-600">On the quote, not in the catalog</span>
+                              <span className="block text-xs text-slate-600">On the quote, not in your items</span>
                             </span>
                             {canEdit && (
                               <button type="button" disabled={busy} className="btn btn-quiet" onClick={() => void post('resolve', { diffId: d.id, quoteLineId: q.quoteLineId })}>
@@ -368,7 +368,7 @@ export function OrderReviewPage() {
                       <div className={d.data?.needsChoice ? '-ml-3 mt-1 flex flex-wrap' : 'flex flex-wrap'}>
                         {d.data?.needsChoice && (
                           <button type="button" className="btn btn-quiet" onClick={() => setSearching(d)}>
-                            Search the catalog
+                            Search your items
                           </button>
                         )}
                         {d.kind === 'NEWER_VERSION' && d.data?.version && (

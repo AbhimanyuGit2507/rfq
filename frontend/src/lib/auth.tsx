@@ -33,7 +33,6 @@ export interface AuthMeResponse {
     verticalPack: string;
     quoteValidityDays: number;
     sendMode: string;
-    featureFlags: Record<string, boolean>;
     branding: Record<string, string>;
   } | null;
 }
@@ -82,9 +81,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!data?.user) return;
     const socket = io('/events', { withCredentials: true, transports: ['websocket', 'polling'] });
     const alerts = () => void qc.invalidateQueries({ queryKey: ['notifications'] });
-    socket.on('rfq.new', () => {
+    // Whatever happened while it was cut off was not told.
+    socket.io.on('reconnect', () => {
+      alerts();
+      for (const queryKey of [['rfqs'], ['rfq'], ['quote']]) void qc.invalidateQueries({ queryKey });
+    });
+    socket.on('rfq.new', (payload: { id?: string }) => {
       alerts();
       void qc.invalidateQueries({ queryKey: ['rfqs'] });
+      if (payload?.id) void qc.invalidateQueries({ queryKey: ['rfq', payload.id] });
     });
     socket.on('followup.due', alerts);
     socket.on('buyer.replied', (payload: { id?: string }) => {

@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { Tags, X } from 'lucide-react';
+import { apiFetch, ApiError } from '../api/client';
 import { FileButton, problemText, readFile, SampleFile } from '../components/ListImport';
 import { ConfirmDialog, Modal, Problem } from '../components/Modal';
-import { DataTable, EmptyState, Loading, LoadFailed, Meter, PageHeader, SearchField, SectionCard, useToast } from '../components/ui';
+import { DataTable, EmptyState, Listed, Loading, LoadFailed, PageHeader, SearchField, SectionCard, StatusBadge, useToast } from '../components/ui';
+import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
+import { useList } from '../lib/list';
+import { aliasSource } from '../lib/words';
 
 interface Term {
   id: string;
@@ -26,7 +29,6 @@ export interface Knowledge {
   suggested: Suggestion[];
   own: Term[];
   shared: { entries: number; off: number };
-  search: { items: number; read: number };
 }
 interface Shared {
   total: number;
@@ -43,42 +45,18 @@ const FROM = { person: 'Added', file: 'From a file', quotes: 'From your quotes' 
 const MOST_WORDINGS = 20;
 const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
 
-/** How much of the item list is ready to be searched by meaning. */
-export function searchState({ items, read }: Knowledge['search']): string {
-  if (items === 0) return 'There are no items yet. Add your item list first.';
-  if (read >= items) return `All ${count(items, 'item')} can be found by meaning.`;
-  return `${read.toLocaleString()} of ${count(items, 'item')} can be found by meaning. The others follow by themselves.`;
-}
-
-export function KnowledgePage() {
-  const { data: v, error, refetch } = useQuery({
-    queryKey: ['knowledge'],
-    queryFn: () => apiFetch<Knowledge>('/v1/knowledge'),
-    refetchInterval: (q) => (q.state.data && q.state.data.search.read < q.state.data.search.items ? 10_000 : false),
-  });
-  if (!v)
-    return (
-      <>
-        <PageHeader title="Parts knowledge" />
-        <div className="page">{error ? <LoadFailed what="page" onRetry={() => void refetch()} /> : <Loading what="page" />}</div>
-      </>
-    );
+/** Everything Counterdesk knows of the words buyers use. A rep sees what stands for which item, a manager looks after all of it. */
+export function WordingPage() {
+  const manages = useAuth().can('aliases:manage');
+  const { data: v, error, refetch } = useQuery({ queryKey: ['knowledge'], queryFn: () => apiFetch<Knowledge>('/v1/knowledge'), enabled: manages });
   return (
     <>
-      <PageHeader title="Parts knowledge" subtitle="Words that mean the same product, material or finish. Counterdesk uses them to find and check your items." />
-      <div className="page grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div className="min-w-0 space-y-5">
-          {v.suggested.length > 0 && <Suggestions items={v.suggested} />}
-          <OwnTerms terms={v.own} />
-        </div>
-        <div className="min-w-0 space-y-5">
-          <SectionCard title="Search by meaning">
-            <p className="mb-3 text-slate-700">Buyers rarely use the words of your item list. Counterdesk also finds items by what a line means.</p>
-            <Meter label="Items that can be found by meaning" value={(v.search.read / Math.max(1, v.search.items)) * 100} />
-            <p className="mt-2 text-sm text-slate-600">{searchState(v.search)}</p>
-          </SectionCard>
-          <SharedList shared={v.shared} />
-        </div>
+      <PageHeader title="Buyer wording" subtitle="Buyers rarely use the words of your item list. This is what Counterdesk knows of theirs." />
+      <div className="page space-y-8">
+        {manages && !v && (error ? <LoadFailed what="your terms" onRetry={() => void refetch()} /> : <Loading what="your terms" />)}
+        {v && v.suggested.length > 0 && <Suggestions items={v.suggested} />}
+        <ItemWording />
+        {v && <OwnTerms terms={v.own} shared={v.shared} />}
       </div>
     </>
   );
@@ -137,7 +115,8 @@ function Suggestions({ items }: { items: Suggestion[] }) {
   );
 }
 
-function OwnTerms({ terms }: { terms: Term[] }) {
+function OwnTerms({ terms, shared }: { terms: Term[]; shared: Knowledge['shared'] }) {
+  const [showShared, setShowShared] = useState(false);
   const save = useSave();
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Term | 'new' | null>(null);
@@ -146,14 +125,22 @@ function OwnTerms({ terms }: { terms: Term[] }) {
   return (
     <section>
       <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 className="mr-auto font-semibold">Your terms</h2>
+        <div className="mr-auto">
+          <h2 className="font-semibold">Words that mean the same</h2>
+          <p className="text-slate-600">
+            For every customer. {shared.entries.toLocaleString()} common trade terms are there already.{' '}
+            <button type="button" className="link" onClick={() => setShowShared(true)}>
+              See them
+            </button>
+          </p>
+        </div>
         {terms.length > 8 && <SearchField label="Search your terms" placeholder="Wording" value={q} onChange={setQ} />}
         <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>
           Add a term
         </button>
       </div>
       {terms.length === 0 ? (
-        <EmptyState title="No terms of your own yet" description="Add the names your buyers use for your items, such as a brand, a short form or a local name. The shared list already has the common ones." />
+        <EmptyState title="No terms of your own yet" description="Add the names your buyers use for your items, such as a brand, a short form or a local name. Most companies need only a few." />
       ) : found.length === 0 ? (
         <EmptyState title="No term fits" description="Try other words." />
       ) : (
@@ -202,6 +189,7 @@ function OwnTerms({ terms }: { terms: Term[] }) {
       )}
       {found.length > 200 && <p className="mt-2 text-sm text-slate-600">The first 200 of {found.length.toLocaleString()} are shown. Search to find others.</p>}
       <TermFile any={terms.length > 0} />
+      {showShared && <SharedList shared={shared} onClose={() => setShowShared(false)} />}
       {editing && <TermForm term={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       {removing && (
         <ConfirmDialog
@@ -345,7 +333,7 @@ function TermForm({ term, onClose }: { term: Term | null; onClose: () => void })
   );
 }
 
-function SharedList({ shared }: { shared: Knowledge['shared'] }) {
+function SharedList({ shared, onClose }: { shared: Knowledge['shared']; onClose: () => void }) {
   const save = useSave();
   const [q, setQ] = useState('');
   const [off, setOff] = useState(false);
@@ -361,8 +349,7 @@ function SharedList({ shared }: { shared: Knowledge['shared'] }) {
     setBusy(false);
   };
   return (
-    <SectionCard title="Shared list">
-      <p className="mb-3 text-slate-700">{shared.entries.toLocaleString()} common trade terms that every company starts with. By themselves they suggest an item, and you confirm it. Turn off what does not hold for your items. That changes nothing for others.</p>
+    <Modal open onClose={onClose} title="Common trade terms" subtitle="Every company starts with these. They suggest an item, and you confirm it. Turn off what does not hold for your items." maxWidthClass="max-w-2xl">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <SearchField label="Search the shared list" placeholder="Wording" value={q} onChange={setQ} />
         {(shared.off > 0 || off) && (
@@ -378,7 +365,7 @@ function SharedList({ shared }: { shared: Knowledge['shared'] }) {
         <p className="mt-4 text-slate-600">{off && !q ? 'Nothing is turned off.' : 'No entry has these words. Add it to your terms.'}</p>
       ) : (
         <>
-          <ul className="mt-3 max-h-[32rem] divide-y divide-slate-100 overflow-y-auto border-t border-slate-200" tabIndex={0} aria-label="Shared terms">
+          <ul className="mt-3 max-h-[50vh] divide-y divide-slate-100 overflow-y-auto border-t border-slate-200" tabIndex={0} aria-label="Shared terms">
             {data.items.map((s) => (
               <li key={s.key} className="flex items-start justify-between gap-3 py-2.5 pr-1">
                 <span className={`min-w-0 ${s.on ? '' : 'text-slate-500'}`}>
@@ -398,6 +385,103 @@ function SharedList({ shared }: { shared: Knowledge['shared'] }) {
           )}
         </>
       )}
-    </SectionCard>
+    </Modal>
+  );
+}
+
+interface Alias {
+  id: string;
+  raw_text_norm: string;
+  source: string;
+  confidence: string;
+  confirmations: number;
+  status: string;
+  customerName: string | null;
+  catalog_item: { sku: string; name: string };
+}
+
+/** What a buyer wrote, and the item it stood for. Saved when a quote is approved. */
+function ItemWording() {
+  const [q, setQ] = useState('');
+  const qc = useQueryClient();
+  const { notify } = useToast();
+  const canManage = useAuth().can('aliases:manage');
+  const list = useList<Alias>(['aliases', q], `/v1/aliases?q=${encodeURIComponent(q)}`, 25);
+
+  const setStatus = async (id: string, status: 'active' | 'retired') => {
+    try {
+      await apiFetch(`/v1/aliases/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      notify('success', status === 'retired' ? 'Turned off. It is not used any more.' : 'Turned on');
+      void qc.invalidateQueries({ queryKey: ['aliases'] });
+    } catch (err) {
+      notify('error', err instanceof ApiError ? err.message : 'The change was not saved. Try again.');
+    }
+  };
+
+  return (
+    <section>
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="mr-auto">
+          <h2 className="font-semibold">What buyers wrote, and your item</h2>
+          <p className="text-slate-600">Saved for each customer when a quote is approved, and used the next time. {canManage ? 'Turn off any that are wrong.' : 'If one is wrong, tell a manager.'}</p>
+        </div>
+        <SearchField label="Search the wording" placeholder="Wording or item" value={q} onChange={setQ} />
+      </div>
+        <Listed
+          list={list}
+          what="wordings"
+          empty={
+          <EmptyState icon={Tags} title={q ? `Nothing matches “${q}”` : 'Nothing saved yet'} description={q ? undefined : 'When a quote is approved, the buyer’s descriptions and part numbers are saved for that customer.'} />
+          }
+        >
+          {(items) => (
+          <DataTable label="What buyers wrote">
+              <thead>
+                <tr>
+                  <th>Buyer wrote</th>
+                  <th>Your item</th>
+                  <th className="hidden md:table-cell">From</th>
+                  <th className="num hidden sm:table-cell">Times confirmed</th>
+                  <th className="hidden sm:table-cell">Status</th>
+                  <th>
+                    <span className="sr-only">Change</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((a) => (
+                  <tr key={a.id}>
+                    <td>
+                      “{a.raw_text_norm}”
+                      <span className="block text-xs text-slate-600">{a.customerName ?? 'Every customer'}</span>
+                    </td>
+                    <td>
+                      <span className="block whitespace-nowrap font-semibold">{a.catalog_item.sku}</span>
+                      <span className="text-slate-600">{a.catalog_item.name}</span>
+                    </td>
+                    <td className="hidden text-slate-600 md:table-cell">{aliasSource(a.source)}</td>
+                    <td className="num hidden sm:table-cell">{a.confirmations}</td>
+                    <td className="hidden sm:table-cell">
+                      <StatusBadge value={a.status} />
+                    </td>
+                    <td className="num">
+                      {canManage && a.status !== 'active' && (
+                        <button type="button" onClick={() => void setStatus(a.id, 'active')} className="btn">
+                          Turn on
+                        </button>
+                      )}
+                      {canManage && a.status !== 'retired' && (
+                        <button type="button" onClick={() => void setStatus(a.id, 'retired')} className="btn ml-2">
+                          Turn off
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </DataTable>
+          )}
+        </Listed>
+    </section>
   );
 }

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { SETUP_WORDS } from '@cd/contracts';
+import { isSetupStep, SETUP_WORDS } from '@cd/contracts';
 import { getConfig } from '../../common/config.js';
 import { localTime } from '../../common/local-time.js';
 import { planEnded } from '../billing/plan.service.js';
@@ -35,7 +35,7 @@ export class SetupReminders {
       if (remindedAt && now.getTime() - Date.parse(remindedAt) < APART_DAYS * DAY) return null;
       const { hour, weekend } = localTime(now, settings.timezone);
       if (weekend || hour < 9 || hour > 16 || (await planEnded(tx))) return null;
-      const steps = await setupSteps(tx);
+      const steps = (await setupSteps(tx)).filter((s) => isSetupStep(s.id));
       const next = steps.find((s) => !s.done && !s.skipped);
       if (!next) return null;
       const people = await tx.user.findMany({ where: { status: 'active', role: 'admin' }, select: { email: true, name: true, preferences: true } });
@@ -48,7 +48,7 @@ export class SetupReminders {
       return claimed ? { people: wanted, next: next.id, done: steps.filter((s) => s.done || s.skipped).length, all: steps.length } : null;
     });
     if (!found) return;
-    const step = SETUP_WORDS[found.next as keyof typeof SETUP_WORDS];
+    const step = SETUP_WORDS[found.next];
     for (const p of found.people) {
       await this.mail.send(
         p.email,

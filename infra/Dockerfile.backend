@@ -41,7 +41,7 @@ COPY --from=build /app/backend/dist ./backend/dist
 # For scripts/release.sh, which runs before a new version starts.
 COPY --from=build /app/prisma ./prisma
 COPY prisma.config.ts ./
-COPY scripts/release.sh scripts/create-db-roles.mjs scripts/ensure-bucket.mjs scripts/
+COPY scripts/release.sh scripts/create-db-roles.mjs scripts/ensure-bucket.mjs scripts/check-server.mjs scripts/
 
 USER node
 EXPOSE 3001

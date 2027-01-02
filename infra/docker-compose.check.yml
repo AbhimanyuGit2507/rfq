@@ -1,5 +1,8 @@
 # Only for scripts/check-production.sh: what a provider gives you in production, as containers.
 services:
+  # The key is made up, so the check must not bother the provider with it.
+  release:
+    extra_hosts: ['api.openai.com:127.0.0.1']
   db:
     image: pgvector/pgvector:pg16
     environment: { POSTGRES_PASSWORD: check, POSTGRES_DB: counterdesk }

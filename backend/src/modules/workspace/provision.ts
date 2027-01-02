@@ -13,18 +13,19 @@ export interface NewWorkspace {
   name: string;
   adminName: string;
   adminEmail: string;
-  /** Where the customer's buyers write today. Its mail server redirects that to the intake address. */
-  buyerAddress: string;
+  /** Where the customer's buyers write today. Without it, the customer says so in the setup and gets the intake address there. */
+  buyerAddress?: string;
   pack?: string;
   timezone?: string;
   /** A pilot unless said otherwise. It starts today. */
   plan?: PlanId;
 }
 
-function isTimeZone(name: string): boolean {
+export function isTimeZone(name: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: name });
-    return true;
+    // "+05:00" is accepted there too, and knows no summer time.
+    return /^[A-Za-z]/.test(name);
   } catch {
     return false;
   }
@@ -50,7 +51,7 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
   const base = p.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'workspace';
   const slug = (await platform.slugTaken(base)) ? `${base}-${crypto.randomBytes(2).toString('hex')}` : base;
   const [tenantId, userId, mailboxId] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
-  const intakeAddress = newIntakeAddress(slug);
+  const intakeAddress = p.buyerAddress ? newIntakeAddress(slug) : null;
 
   const plan = PLANS[p.plan ?? 'pilot'];
   await platform.createTenant({ id: tenantId, slug, name: p.name });
@@ -75,18 +76,20 @@ export async function provisionWorkspace(app: Pick<INestApplicationContext, 'get
       },
     });
     await tx.user.create({ data: { id: userId, tenant_id: tenantId, name: p.adminName, email, role: 'admin', status: 'invited' } });
-    await tx.mailbox.create({
-      data: {
-        id: mailboxId,
-        tenant_id: tenantId,
-        kind: 'redirect',
-        display_address: p.buyerAddress.trim().toLowerCase(),
-        intake_address: intakeAddress,
-      },
-    });
+    if (intakeAddress) {
+      await tx.mailbox.create({
+        data: {
+          id: mailboxId,
+          tenant_id: tenantId,
+          kind: 'redirect',
+          display_address: p.buyerAddress!.trim().toLowerCase(),
+          intake_address: intakeAddress,
+        },
+      });
+    }
   });
   await platform.createIdentity(userId, tenantId, email, null);
-  await platform.registerIntakeRoute(intakeAddress, tenantId, mailboxId, true);
+  if (intakeAddress) await platform.registerIntakeRoute(intakeAddress, tenantId, mailboxId, true);
 
   const link = await auth.issuePasswordLink(tenantId, userId, userId);
   const emailed = await app.get(SystemMailService).invite(email, { name: p.adminName, workspace: p.name, role: 'admin', ...link });

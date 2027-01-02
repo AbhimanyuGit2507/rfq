@@ -111,7 +111,7 @@ export function SourcingPage() {
     <div className="min-h-full">
       <PageHeader
         title="Supplier quotes"
-        subtitle="Request supplier pricing, paste in the reply and use the cost in your quote."
+        subtitle="Ask suppliers for a price, paste in the reply and use the cost in your quote."
         actions={
           can('rules:manage') && (
             <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>

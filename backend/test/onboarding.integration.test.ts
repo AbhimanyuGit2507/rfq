@@ -31,11 +31,12 @@ afterAll(async () => {
 
 describe('steps an admin does not need', () => {
   it('can be left out and taken back, except what every quote needs', async () => {
-    await skip('team').expect(200);
-    expect(await step('team')).toMatchObject({ done: false, skipped: true });
-    await skip('team', false).expect(200);
-    expect(await step('team')).toMatchObject({ skipped: false });
+    await skip('email').expect(200);
+    expect(await step('email')).toMatchObject({ done: false, skipped: true });
+    await skip('email', false).expect(200);
+    expect(await step('email')).toMatchObject({ skipped: false });
     await skip('catalog').expect(400);
+    await skip('team').expect(400);
     await skip('nonsense').expect(400);
   });
 });

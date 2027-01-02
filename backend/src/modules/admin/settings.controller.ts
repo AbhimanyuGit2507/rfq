@@ -1,7 +1,7 @@
 import { PACK_IDS } from '@cd/vertical-packs';
 import crypto from 'node:crypto';
 import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post } from '@nestjs/common';
-import { FreightSchema, NonNegativeDecimalSchema, OPTIONAL_STEPS, hasPermission } from '@cd/contracts';
+import { FreightSchema, NonNegativeDecimalSchema, SKIPPABLE_STEPS, hasPermission } from '@cd/contracts';
 import { z } from 'zod';
 import { getRegionPack } from '@cd/vertical-packs';
 import { AppError } from '../../common/errors.js';
@@ -15,7 +15,7 @@ import { setupSteps } from './setup-steps.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { ExampleService } from '../workspace/example.service.js';
 import { onboardingOf, saveOnboarding } from '../workspace/example.js';
-import { newIntakeAddress } from '../workspace/provision.js';
+import { isTimeZone, newIntakeAddress } from '../workspace/provision.js';
 
 const text = z.string().trim().max(2000).nullable().optional();
 /** What buyers see of the distributor, on the quote PDF and the buyer's page. */
@@ -53,11 +53,11 @@ const PatchSettingsSchema = z.object({
     .refine((days) => new Set(days).size === days.length, 'Each day can be there once')
     .optional(),
   requireTwoStep: z.boolean().optional(),
-  featureFlags: z.record(z.string(), z.boolean()).optional(),
+  timezone: z.string().refine(isTimeZone, 'Has to be a time zone, for example America/Chicago').optional(),
 });
 
 const SetupSchema = z.object({
-  skip: z.object({ id: z.enum(OPTIONAL_STEPS), skipped: z.boolean() }).optional(),
+  skip: z.object({ id: z.enum(SKIPPABLE_STEPS), skipped: z.boolean() }).optional(),
   reminders: z.boolean().optional(),
 });
 
@@ -185,7 +185,7 @@ export class SettingsController {
           ...(body.weeklyEmail !== undefined ? { weekly_email: body.weeklyEmail } : {}),
           ...(body.followupDays !== undefined ? { followup_days: [...body.followupDays].sort((a, b) => a - b) } : {}),
           ...(body.requireTwoStep !== undefined ? { require_two_step: body.requireTwoStep } : {}),
-          ...(body.featureFlags !== undefined ? { feature_flags: body.featureFlags as object } : {}),
+          ...(body.timezone !== undefined ? { timezone: body.timezone } : {}),
           updated_at: new Date(),
         },
       });
@@ -270,8 +270,10 @@ export class SettingsController {
     const t = tenantRows.find((r) => r.id === session.tenantId);
     const intakeAddress = newIntakeAddress(t?.slug ?? session.tenantId.slice(0, 8));
     const mailboxId = crypto.randomUUID();
+    // The route first: an address that is shown has to work, and a route nobody knows of does no harm.
+    await this.platform.registerIntakeRoute(intakeAddress, session.tenantId, mailboxId, true);
 
-    const mb = await this.tenancy.withTenant(session.tenantId, async (tx) => {
+    return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const created = await tx.mailbox.create({
         data: {
           id: mailboxId,
@@ -292,9 +294,6 @@ export class SettingsController {
       });
       return created;
     });
-
-    await this.platform.registerIntakeRoute(intakeAddress, session.tenantId, mailboxId, true);
-    return mb;
   }
 
   /** An address typed wrong. Where its copies go stays the same, so nothing has to change at the mail server. */
@@ -349,21 +348,4 @@ export class SettingsController {
     await this.platform.registerIntakeRoute(gone.intake_address, session.tenantId, id, false);
     return { ok: true };
   }
-
-  @Post('mailboxes/:id/test')
-  @RequirePermission('admin:mailboxes')
-  async testMailbox(@CurrentSession() session: AuthenticatedSession, @Param('id') id: string) {
-    return this.tenancy.withTenant(session.tenantId, async (tx) => {
-      const mb = await tx.mailbox.findUnique({ where: { id } });
-      if (!mb) throw new AppError('NOT_FOUND', 'Mailbox not found', HttpStatus.NOT_FOUND);
-      return {
-        mailboxId: mb.id,
-        intakeAddress: mb.intake_address,
-        status: mb.status,
-        lastMessageAt: mb.last_message_at,
-        redirectHealthy: mb.status === 'active',
-      };
-    });
-  }
 }
-

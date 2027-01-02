@@ -1,24 +1,16 @@
-import crypto from 'node:crypto';
-import { Body, Controller, Delete, Get, Header, Headers, HttpCode, HttpStatus, Param, Post, Req } from '@nestjs/common';
-import type { RawBodyRequest } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Delete, Get, Header, HttpCode, HttpStatus, Param, Post } from '@nestjs/common';
 import { DocTypeSchema, ErpProviderSchema } from '@cd/contracts';
 import { z } from 'zod';
-import { getConfig } from '../../common/config.js';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
-import { CurrentSession, Public, RequirePermission } from '../auth/auth.guard.js';
+import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
-import { planEnded } from '../billing/plan.service.js';
-import { verifyWebhook } from '../intake/webhook-auth.js';
-import { PlatformService } from '../platform/platform.service.js';
 import { TenancyService } from '../tenancy/tenancy.service.js';
 import { ErpCheckService } from './erp-check.service.js';
 import { ErpService } from './erp.service.js';
 
 const ConnectSchema = z.object({
   credentials: z.record(z.string(), z.unknown()).default({}),
-  externalKey: z.string().optional(),
 });
 
 const SyncReqSchema = z.object({
@@ -29,7 +21,6 @@ const SyncReqSchema = z.object({
 const WriteQuoteSchema = z.object({
   docType: DocTypeSchema.default('ESTIMATE'),
   buyerPo: z.string().optional(),
-  retryFailed: z.boolean().optional(),
 });
 
 const ChargeMappingSchema = z.object({
@@ -42,7 +33,6 @@ export class ErpController {
   constructor(
     private readonly erp: ErpService,
     private readonly tenancy: TenancyService,
-    private readonly platform: PlatformService,
     private readonly checks: ErpCheckService,
   ) {}
 
@@ -62,7 +52,6 @@ export class ErpController {
       userId: session.userId,
       provider: parsed.data,
       credentials: body.credentials,
-      externalKey: body.externalKey,
     });
   }
 
@@ -161,7 +150,6 @@ export class ErpController {
       userId: session.userId,
       docType: body.docType,
       buyerPo: body.buyerPo,
-      retryFailed: body.retryFailed,
     });
   }
 
@@ -175,26 +163,4 @@ export class ErpController {
       return { items };
     });
   }
-
-  @Public()
-  @Post('webhooks/intuit')
-  @HttpCode(200)
-  async intuitWebhook(
-    @Headers('intuit-signature') intuitSig: string | undefined,
-    @Req() req: RawBodyRequest<Request>,
-    @Body() payload: { eventNotifications?: Array<{ realmId?: string }> },
-  ) {
-    const raw = req.rawBody ?? Buffer.from(JSON.stringify(payload ?? {}));
-    verifyWebhook('Intuit', getConfig().INTUIT_WEBHOOK_VERIFIER_TOKEN, intuitSig, (secret) =>
-      crypto.createHmac('sha256', secret).update(raw).digest('base64'),
-    );
-    const realmId = payload.eventNotifications?.[0]?.realmId;
-    if (!realmId) return { ok: true, ignored: true };
-    const tenantId = await this.platform.resolveExternal('intuit', realmId);
-    if (!tenantId) return { ok: true, unknownRealm: true };
-    if (await this.tenancy.withTenant(tenantId, planEnded)) return { ok: true, ignored: true };
-    await this.erp.syncEntity({ tenantId, entity: 'catalog', mode: 'delta' });
-    return { ok: true, tenantId };
-  }
 }
-

@@ -100,6 +100,8 @@ const BaseEnvSchema = z.object({
   LLM_REQUEST_CALL_LIMIT: z.coerce.number().int().positive().default(300),
   /** Most emails read from one address within an hour, when it is not a customer's. */
   SENDER_HOURLY_LIMIT: z.coerce.number().int().positive().default(60),
+  /** Emails an hour that one workspace reads from everybody who is no customer of theirs, together. */
+  STRANGERS_HOURLY_LIMIT: z.coerce.number().int().positive().default(200),
   // The assistant has a limit of its own, so that questions never use up what buyers' emails need.
   ASSISTANT_DAILY_CALL_LIMIT: z.coerce.number().int().positive().default(1_000),
   ASSISTANT_DAILY_USD_LIMIT: z.coerce.number().positive().default(10),
@@ -129,14 +131,6 @@ const BaseEnvSchema = z.object({
   /** Shown to customers next to their plan. */
   SUPPORT_EMAIL: z.string().optional().default(''),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(''),
-  INTUIT_WEBHOOK_VERIFIER_TOKEN: z.string().optional().default(''),
-  META_VERIFY_TOKEN: z.string().optional().default(''),
-  META_APP_SECRET: z.string().optional().default(''),
-  GRAPH_WEBHOOK_CLIENT_STATE: z.string().optional().default(''),
-  /** Shared secret for the Gmail push route (sent as ?token=), whose payload is not signed. */
-  GMAIL_WEBHOOK_TOKEN: z.string().optional().default(''),
-  /** Verifies X-Twilio-Signature on the SMS route. */
-  TWILIO_AUTH_TOKEN: z.string().optional().default(''),
 });
 
 /** Values from .env.example. This repository can be read by others, so none of them is a secret. */

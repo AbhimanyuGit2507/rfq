@@ -1,4 +1,4 @@
-import { PAST_QUOTES } from '@cd/contracts';
+import { isSetupStep, PAST_QUOTES } from '@cd/contracts';
 import type { TenantTx } from '../tenancy/tenancy.service.js';
 import type { PlatformWorkspace } from '../platform/platform.service.js';
 import { setupSteps } from '../admin/setup-steps.js';
@@ -25,6 +25,7 @@ export async function workspaceState(tx: TenantTx, w: PlatformWorkspace) {
     await tx.rfq.count({ where: { status: 'failed', failure_code: HELD_BACK, received_at: { gt: daysAgo(30) } } }),
     await tx.llmCall.aggregate({ where: { created_at: { gt: daysAgo(30) } }, _sum: { cost_usd: true } }),
   ];
+  const toDo = steps.filter((s) => isSetupStep(s.id));
   const learning = await tx.learningState.findFirst({ select: { past_lines: true, setup_asked_at: true } });
   const { name: planName, ...terms } = plan;
   return {
@@ -43,8 +44,8 @@ export async function workspaceState(tx: TenantTx, w: PlatformWorkspace) {
     kept,
     strangers,
     aiCost30Days: Number(ai._sum.cost_usd ?? 0),
-    setupDone: steps.filter((s) => s.done || s.skipped).length,
-    setupTotal: steps.length,
+    setupDone: toDo.filter((s) => s.done || s.skipped).length,
+    setupTotal: toDo.length,
     pastLines: learning?.past_lines ?? PAST_QUOTES.included,
     pastSetupAskedAt: learning?.setup_asked_at ?? null,
   };

@@ -12,7 +12,7 @@ export function openQuestion(line: OpenLine): { title: string; detail: string | 
   if (line.catalog_item_id) return { title: 'Something is missing on this line', detail: null };
   const alts = line.alternatives ?? [];
   if (line.match_decision === 'no_match' || alts.length === 0) {
-    return { title: 'Not in the catalog', detail: line.match_reason ?? null };
+    return { title: 'Not among your items', detail: line.match_reason ?? null };
   }
   if (alts.length > 1) {
     const keys = new Set(alts.flatMap((a) => (a.evidence ?? []).map((e) => e.attribute)));

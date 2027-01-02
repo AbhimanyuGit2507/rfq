@@ -866,6 +866,8 @@ model ErpWritebackLog {
   attempts         Int      @default(1)
   request_payload  Json     @default("{}")
   response_payload Json?
+  /// Set while it is being written, so that nobody changes what it was made from.
+  writing_until    DateTime? @db.Timestamptz
   approved_by      String?  @db.Uuid
   created_at       DateTime @default(now()) @db.Timestamptz
   updated_at       DateTime @default(now()) @db.Timestamptz

@@ -101,8 +101,8 @@ export function PriceRulesPage() {
   return (
     <div className="min-h-full">
       <PageHeader
-        title="Price rules"
-        subtitle="Used when your ERP has no contract price for the customer."
+        title="Prices"
+        subtitle="Margins and quantity prices, used when a customer has no price of its own."
         actions={
           <>
             <button type="button" className="btn" onClick={() => setOpen('file')}>

@@ -137,7 +137,7 @@ export function TodayPage() {
         <News title="ERP exceptions" items={money} />
 
         {waiting.length > 0 && (
-          <Block title="Waiting for your approval" more={{ to: '/approvals', label: 'All approvals' }}>
+          <Block title="Waiting for your approval" more={{ to: '/inbox?tab=awaiting_approval', label: 'All approvals' }}>
             {waiting.slice(0, 5).map((row) => (
               <li key={row.id} className="flex">
                 <RequestRow row={row} />
@@ -182,10 +182,10 @@ export function TodayPage() {
         )}
 
         {due.length > 0 && (
-          <Block title="Follow-ups ready to send" more={{ to: '/followups', label: 'All follow-ups' }}>
+          <Block title="Follow-ups ready to send" more={{ to: '/inbox?tab=followups', label: 'All follow-ups' }}>
             {due.slice(0, 5).map((f) => (
               <li key={f.id}>
-                <Link to="/followups" className={line}>
+                <Link to="/inbox?tab=followups" className={line}>
                   <span className="min-w-0 truncate font-semibold">{f.draft_subject ?? 'Follow-up'}</span>
                   <span className="text-xs text-slate-500">due {formatRelativeAge(f.due_at)} ago</span>
                 </Link>

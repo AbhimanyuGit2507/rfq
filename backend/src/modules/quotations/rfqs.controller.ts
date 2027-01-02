@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { AppError } from '../../common/errors.js';
 import { ZodValidationPipe } from '../../common/zod-pipe.js';
 import { RequeueService } from '../admin/requeue.service.js';
-import { SET_ASIDE } from '../understanding/final-error.js';
+import { HELD_BACK, SET_ASIDE } from '../understanding/final-error.js';
 import { AuditService } from '../audit/audit.service.js';
 import { CurrentSession, RequirePermission } from '../auth/auth.guard.js';
 import type { AuthenticatedSession } from '../auth/auth.service.js';
@@ -57,23 +57,23 @@ export class RfqsController {
           AND (${mine !== 'true'} OR r.owner_user_id = ${session.userId}::uuid)
           AND (${search === ''} OR m.subject ILIKE ${like} OR m.sender_address ILIKE ${like} OR q.quote_number ILIKE ${like})
           AND CASE ${tab}::text
-            WHEN 'to_review' THEN coalesce(r.failure_code, '') IN ('plan.ended', 'limit.reached')
-              OR (r.status NOT IN ('failed', 'closed', 'needs_buyer') AND coalesce(q.status, 'draft') IN ('draft', 'in_review', 'approved')
+            WHEN 'to_review' THEN r.status = 'failed'
+              OR (r.status NOT IN ('closed', 'needs_buyer') AND coalesce(q.status, 'draft') IN ('draft', 'in_review', 'approved')
                 -- Once it is an order it is checked under Orders.
                 AND NOT (r.intent = 'PURCHASE_ORDER' AND EXISTS (SELECT 1 FROM public.inbound_orders o WHERE o.tenant_id = r.tenant_id AND o.rfq_id = r.id)))
             WHEN 'awaiting_approval' THEN q.status = 'awaiting_approval'
             WHEN 'sent' THEN q.status = 'sent'
             WHEN 'needs_buyer' THEN r.status = 'needs_buyer'
-            WHEN 'failed' THEN r.status = 'failed' AND coalesce(r.failure_code, '') NOT IN ('plan.ended', 'limit.reached')
-            WHEN 'closed' THEN r.status = 'closed' AND r.failure_code IS DISTINCT FROM 'duplicate'
-            WHEN 'duplicates' THEN r.status = 'closed' AND r.failure_code = 'duplicate'
+            WHEN 'closed' THEN r.status = 'closed'
             ELSE true
           END
-        ORDER BY r.received_at DESC
+        -- What a stranger sent too much of comes last, so that it never buries the work.
+        ORDER BY r.failure_code IS NOT DISTINCT FROM ${HELD_BACK}, r.received_at DESC
         LIMIT ${limit + 1}
       `;
       const { items: shown, hasMore } = page(found, limit);
-      const rfqs = await tx.rfq.findMany({
+      const place = new Map(shown.map((f, i) => [f.id, i]));
+      const rfqs = (await tx.rfq.findMany({
         where: { id: { in: shown.map((f) => f.id) } },
         include: {
           message: {
@@ -86,8 +86,7 @@ export class RfqsController {
           },
           lines: { select: { id: true } },
         },
-        orderBy: { received_at: 'desc' },
-      });
+      })).sort((a, b) => place.get(a.id)! - place.get(b.id)!);
 
       const rfqIds = rfqs.map((r) => r.id);
       const quoteRows = rfqIds.length

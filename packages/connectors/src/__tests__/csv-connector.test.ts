@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DraftErpDocument } from '@cd/contracts';
 import {
-  AcumaticaConnector,
-  BcOnlineConnector,
   CsvConnector,
   CsvConnectorMemoryStore,
-  IntuitBenchState,
-  IntuitConnector,
-  NetSuiteConnector,
   QbdBenchState,
   QbdConductorConnector,
   runSharedConnectorSuite,
@@ -82,53 +77,5 @@ describe('packages/connectors — Shared Connector Suite (§17.10)', () => {
       },
     });
     expect(bench.docs).toHaveLength(1);
-  });
-
-  it('passes shared suite for IntuitConnector with read metering', async () => {
-    let reads = 0;
-    const bench: IntuitBenchState = {
-      online: true,
-      items: baseItems,
-      customers: baseCustomers,
-      docs: [],
-      onRead: (n) => {
-        reads += n;
-      },
-    };
-    const conn = new IntuitConnector(bench);
-    await runSharedConnectorSuite({
-      connector: conn,
-      ctx: { tenantId: 't1', credentials: {} },
-      triggerTimeoutAfterCommit: () => {
-        bench.simulateTimeoutAfterCommit = true;
-      },
-      setOffline: (off) => {
-        bench.online = !off;
-      },
-    });
-    expect(reads).toBeGreaterThan(0);
-  });
-
-  it('passes shared suite for NetSuite, Acumatica, and Business Central', async () => {
-    for (const MakeConn of [NetSuiteConnector, AcumaticaConnector, BcOnlineConnector]) {
-      const bench = {
-        online: true,
-        simulateTimeoutAfterCommit: false,
-        items: baseItems,
-        customers: baseCustomers,
-        docs: [],
-      };
-      const conn = new MakeConn(bench);
-      await runSharedConnectorSuite({
-        connector: conn,
-        ctx: { tenantId: 't1', credentials: {} },
-        triggerTimeoutAfterCommit: () => {
-          bench.simulateTimeoutAfterCommit = true;
-        },
-        setOffline: (off) => {
-          bench.online = !off;
-        },
-      });
-    }
   });
 });

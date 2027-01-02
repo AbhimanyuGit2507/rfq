@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { CheckCircle2 } from 'lucide-react';
 import { apiFetch, ApiError } from '../api/client';
 import { HexMark } from '../components/HexMark';
-import { EmptyState, Listed, PageHeader, useToast } from '../components/ui';
+import { EmptyState, Listed, useToast } from '../components/ui';
 import { formatMoney, formatPct } from '../lib/format';
 import { useList } from '../lib/list';
 
@@ -22,7 +22,8 @@ interface Waiting {
   subject: string | null;
 }
 
-export function ApprovalsPage() {
+/** Quotes that wait for this manager, each with the reason and the decision beside it. */
+export function ApprovalList() {
   const qc = useQueryClient();
   const { notify } = useToast();
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -47,15 +48,11 @@ export function ApprovalsPage() {
   };
 
   return (
-    <div className="min-h-full">
-      <PageHeader title="Approvals" subtitle="Quotes a rep finished that go below your margin, above your limit for a total or over a customer’s credit, or offer something other than what was asked for." />
-
-      <div className="page">
         <Listed
           list={list}
           what="approvals"
           empty={
-          <EmptyState icon={CheckCircle2} title="Nothing waiting for you" description="Quotes that need a manager appear here with the reason." />
+          <EmptyState icon={CheckCircle2} title="Nothing waiting for you" description="A quote comes here when it goes below your margin, above your limit or over a customer’s credit, or offers something other than what was asked for." />
           }
         >
           {(items) => (
@@ -89,7 +86,7 @@ export function ApprovalsPage() {
                       placeholder="Note to the rep (optional)"
                       value={notes[item.quotationId] ?? ''}
                       onChange={(e) => setNotes((p) => ({ ...p, [item.quotationId!]: e.target.value }))}
-                      className="field max-w-sm flex-1 py-1.5"
+                      className="field w-full py-1.5 sm:max-w-sm sm:flex-1"
                     />
                     <button
                       type="button"
@@ -114,7 +111,5 @@ export function ApprovalsPage() {
           </ul>
           )}
         </Listed>
-      </div>
-    </div>
   );
 }

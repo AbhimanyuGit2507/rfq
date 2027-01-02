@@ -6,6 +6,7 @@ import { Permission, ROLE_PERMISSIONS, UserRole, UserRoleSchema, planState } fro
 import { getConfig } from '../../common/config.js';
 import { constantTimeEqual, decryptAesGcm, encryptAesGcm, sha256Bytes, sha256Hex } from '../../common/crypto.js';
 import { AppError } from '../../common/errors.js';
+import { networkOf } from '../../common/network.js';
 import { AuditService } from '../audit/audit.service.js';
 import { planRow, termsOf } from '../billing/plan.service.js';
 import { SystemMailService } from '../mail/system-mail.service.js';
@@ -21,6 +22,13 @@ export const DUMMY_ARGON2_HASH =
 const MFA_MAX_PER_CHALLENGE = 5;
 const MFA_MAX_PER_USER = 10;
 const MFA_LOCK_SECONDS = 15 * 60;
+
+/** Wrong passwords for one person from one address before that address has to wait. */
+const PASSWORD_TRIES = 10;
+const PASSWORD_WAIT_SECONDS = 15 * 60;
+/** So many addresses getting one person's password wrong within an hour are somebody guessing. */
+const GUESSING_PLACES = 10;
+const GUESSING_SECONDS = 3600;
 
 const PASSWORD_LINK_DAYS = 3;
 /** Someone new may be away. */
@@ -85,7 +93,38 @@ export class AuthService {
       .digest('hex');
   }
 
+  /**
+   * Counts a try before the password is checked, so that parallel guesses cannot slip past the limit. Only
+   * where the guesses come from has to wait: knowing somebody's email must not be enough to keep them out.
+   */
+  private async passwordTries(key: string): Promise<number> {
+    const redis = this.redis.getClient();
+    try {
+      const tries = await redis.incr(key);
+      if (tries === 1) await redis.expire(key, PASSWORD_WAIT_SECONDS);
+      return tries;
+    } catch {
+      return 0;
+    }
+  }
+
+  private async wrongPassword(email: string, placesKey: string, place: string): Promise<void> {
+    const redis = this.redis.getClient();
+    try {
+      await redis.sadd(placesKey, place);
+      if ((await redis.ttl(placesKey)) < 0) await redis.expire(placesKey, GUESSING_SECONDS);
+    } catch {
+      // Without Redis every wrong password counts in the database, wherever it came from.
+      await this.platform.recordLoginFailure(email);
+    }
+  }
+
   async login(params: From & { email: string; password: string }): Promise<Entered> {
+    const who = sha256Hex(params.email.trim().toLowerCase());
+    const place = networkOf(params.ip);
+    const placesKey = `cd:login:places:${who}`;
+    const triesKey = `cd:login:tries:${who}:${place}`;
+    const tries = await this.passwordTries(triesKey);
     const identity = await this.platform.lookupLogin(params.email);
     const hashToCheck = identity?.password_hash ?? DUMMY_ARGON2_HASH;
 
@@ -96,18 +135,20 @@ export class AuthService {
       passwordValid = false;
     }
 
-    if (!identity || identity.disabled || (identity.locked_until && identity.locked_until > new Date())) {
-      if (identity && !identity.disabled && !(identity.locked_until && identity.locked_until > new Date())) {
-        await this.platform.recordLoginFailure(params.email);
-      }
-      throw new AppError('UNAUTHENTICATED', 'Invalid email or password', HttpStatus.UNAUTHORIZED);
-    }
+    const refused = new AppError('UNAUTHENTICATED', 'Invalid email or password', HttpStatus.UNAUTHORIZED);
+    if (!identity || identity.disabled || tries > PASSWORD_TRIES) throw refused;
+    const closed =
+      (identity.locked_until !== null && identity.locked_until > new Date()) ||
+      (await this.redis.getClient().scard(placesKey).catch(() => 0)) >= GUESSING_PLACES;
+    // Where this person signed in before, they still can while others are guessing.
+    if (closed && !(await this.platform.signInAddresses(identity.user_id)).some((ip) => networkOf(ip) === place)) throw refused;
 
     if (!identity.password_hash || !passwordValid) {
-      await this.platform.recordLoginFailure(params.email);
-      throw new AppError('UNAUTHENTICATED', 'Invalid email or password', HttpStatus.UNAUTHORIZED);
+      await this.wrongPassword(params.email, placesKey, place);
+      throw refused;
     }
 
+    await this.redis.getClient().del(triesKey, placesKey).catch(() => undefined);
     await this.platform.resetLoginFailures(identity.user_id);
     return this.enter(identity, params.email, params);
   }
@@ -467,16 +508,15 @@ export class AuthService {
     if (identity?.user_id === session.userId && !identity.password_hash) {
       throw new AppError('FORBIDDEN', 'You have no password here yet. Choose one under Your account, then try again.', HttpStatus.FORBIDDEN);
     }
-    const locked = Boolean(identity?.locked_until && identity.locked_until > new Date());
+    // Counted apart from signing in, where a stranger can get it wrong in this person's name.
+    const triesKey = `cd:login:confirm:${session.userId}`;
     const ok =
+      (await this.passwordTries(triesKey)) <= PASSWORD_TRIES &&
       identity?.user_id === session.userId &&
-      !locked &&
       Boolean(identity.password_hash) &&
       (await argon2.verify(identity.password_hash!, password).catch(() => false));
-    if (!ok) {
-      if (!locked) await this.platform.recordLoginFailure(session.email);
-      throw new AppError('FORBIDDEN', 'That is not your password', HttpStatus.FORBIDDEN);
-    }
+    if (!ok) throw new AppError('FORBIDDEN', 'That is not your password', HttpStatus.FORBIDDEN);
+    await this.redis.getClient().del(triesKey).catch(() => undefined);
   }
 
   verifyCsrf(session: AuthenticatedSession, headerToken: string | undefined): boolean {

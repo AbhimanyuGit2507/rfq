@@ -51,7 +51,7 @@ export function FirstSteps() {
       {own && (
         <div className="px-5 py-4">
           <div className="flex items-start justify-between gap-3">
-            <h2 className="font-semibold">Your account</h2>
+            <h2 className="font-semibold">How it works</h2>
             <button type="button" className="btn" onClick={() => void hide()}>
               Dismiss
             </button>

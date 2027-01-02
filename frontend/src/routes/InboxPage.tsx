@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FileUp, Inbox } from 'lucide-react';
@@ -11,15 +11,18 @@ import { useTeam } from '../lib/team';
 import { UnreadMail } from '../components/UnreadMail';
 import { EmptyState, Listed, PageHeader, SearchField, Tabs, useToast } from '../components/ui';
 
+const ApprovalList = lazy(async () => ({ default: (await import('./ApprovalList')).ApprovalList }));
+const FollowupList = lazy(async () => ({ default: (await import('./FollowupList')).FollowupList }));
+
 const TABS = [
   { id: 'to_review', label: 'To review' },
-  { id: 'awaiting_approval', label: 'Awaiting approval' },
+  { id: 'awaiting_approval', label: 'With a manager' },
   { id: 'needs_buyer', label: 'Awaiting buyer' },
   { id: 'sent', label: 'Sent' },
-  { id: 'failed', label: 'Failed to read' },
-  { id: 'duplicates', label: 'Duplicates' },
+  { id: 'followups', label: 'Follow-ups' },
   { id: 'closed', label: 'Closed' },
 ] as const;
+type Tab = (typeof TABS)[number]['id'];
 
 export function InboxPage() {
   const navigate = useNavigate();
@@ -27,11 +30,13 @@ export function InboxPage() {
   const { notify } = useToast();
   const { session, can } = useAuth();
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') ?? 'to_review';
+  const asked = params.get('tab');
+  const tab: Tab = TABS.find((t) => t.id === asked)?.id ?? 'to_review';
+  const approves = can('quote:approve_exceptions');
   const [mine, setMine] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const { data: team } = useTeam();
-  const setTab = (next: string) => {
+  const setTab = (next: Tab) => {
     setPicked([]);
     setParams(next === 'to_review' ? {} : { tab: next }, { replace: true });
   };
@@ -108,7 +113,7 @@ export function InboxPage() {
         title="Requests"
         actions={
           <>
-            <SearchField label="Search requests" placeholder="Subject, sender or quote number" value={search} onChange={setSearch} />
+            {tab !== 'followups' && <SearchField label="Search requests" placeholder="Subject, sender or quote number" value={search} onChange={setSearch} />}
             {canAssign && (
               <button type="button" onClick={() => setUploadOpen(true)} className="btn btn-primary">
                 Add a request
@@ -119,7 +124,7 @@ export function InboxPage() {
       />
 
       <div className="page">
-        <Tabs label="Requests" items={TABS} value={tab as (typeof TABS)[number]['id']} onChange={setTab} />
+        <Tabs label="Requests" items={TABS.map((t) => (t.id === 'awaiting_approval' && approves ? { ...t, label: 'To approve' } : t))} value={tab} onChange={setTab} />
 
         {tab === 'to_review' && !search && (
           <div className="mt-4 empty:hidden">
@@ -128,6 +133,15 @@ export function InboxPage() {
         )}
 
         <div className="mt-4">
+        {tab === 'followups' ? (
+          <Suspense fallback={null}>
+            <FollowupList />
+          </Suspense>
+        ) : tab === 'awaiting_approval' && approves && !search ? (
+          <Suspense fallback={null}>
+            <ApprovalList />
+          </Suspense>
+        ) : (
         <Listed
           list={list}
           what="requests"
@@ -217,6 +231,7 @@ export function InboxPage() {
           </>
           )}
         </Listed>
+        )}
         </div>
       </div>
 
@@ -232,7 +247,7 @@ export function InboxPage() {
               What the buyer wrote
             </label>
             <p className="mb-1 text-xs text-slate-600">Include the line with their name and address if you have it.</p>
-            <textarea id="upload-body" rows={7} value={uploadBody} onChange={(e) => setUploadBody(e.target.value)} className="field" />
+            <textarea id="upload-body" data-focus rows={7} value={uploadBody} onChange={(e) => setUploadBody(e.target.value)} className="field" />
           </div>
           <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 focus-within:outline-2 focus-within:outline-blue-600 hover:border-blue-500">
             <FileUp className="h-5 w-5 shrink-0 text-blue-600" />

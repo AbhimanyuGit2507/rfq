@@ -17,33 +17,30 @@ import { WorkbenchPage } from './routes/WorkbenchPage';
 // The daily screens load up front. The rest load when someone opens them.
 const page = <M, K extends keyof M>(load: () => Promise<M>, name: K) =>
   lazy(async () => ({ default: (await load())[name] as React.ComponentType }));
-const admin = () => import('./routes/AdminPages');
-const master = () => import('./routes/MasterDataPages');
-const phase2 = () => import('./routes/Phase2Pages');
-const phase3 = () => import('./routes/Phase3And4Pages');
-const AdminPage = page(admin, 'AdminPage');
+const settings = () => import('./routes/SettingsPages');
+const ActivityPage = page(() => import('./routes/ActivityPage'), 'ActivityPage');
 const TodayPage = page(() => import('./routes/TodayPage'), 'TodayPage');
 const EmailPage = page(() => import('./routes/EmailPage'), 'EmailPage');
 const CustomerPage = page(() => import('./routes/CustomerPage'), 'CustomerPage');
 const OnboardingPage = page(() => import('./routes/SetupPage'), 'SetupPage');
 const TeamPage = page(() => import('./routes/TeamPage'), 'TeamPage');
-const KnowledgePage = page(() => import('./routes/KnowledgePage'), 'KnowledgePage');
 const LearningPage = page(() => import('./routes/LearningPage'), 'LearningPage');
 const PlanPage = page(() => import('./routes/PlanPage'), 'PlanPage');
 const SuperAdmin = page(() => import('./superadmin/SuperAdmin'), 'SuperAdmin');
-const SettingsPage = page(admin, 'SettingsPage');
-const AliasesPage = page(master, 'AliasesPage');
-const CatalogPage = page(master, 'CatalogPage');
-const CustomersPage = page(master, 'CustomersPage');
+const CompanyPage = page(settings, 'CompanyPage');
+const QuotingPage = page(settings, 'QuotingPage');
+const EmailIntakePage = page(settings, 'EmailIntakePage');
+const ErpPage = page(settings, 'ErpPage');
+const WordingPage = page(() => import('./routes/WordingPage'), 'WordingPage');
+const CatalogPage = page(() => import('./routes/CatalogPage'), 'CatalogPage');
+const CustomersPage = page(() => import('./routes/CustomersPage'), 'CustomersPage');
 const PriceRulesPage = page(() => import('./routes/PriceRulesPage'), 'PriceRulesPage');
-const FollowupsPage = page(phase2, 'FollowupsPage');
 const OrderReviewPage = page(() => import('./routes/OrderReviewPage'), 'OrderReviewPage');
-const OrdersPage = page(phase2, 'OrdersPage');
-const ReportsPage = page(phase2, 'ReportsPage');
+const OrdersPage = page(() => import('./routes/OrdersPage'), 'OrdersPage');
+const ReportsPage = page(() => import('./routes/ReportsPage'), 'ReportsPage');
 const ExceptionsPage = page(() => import('./routes/ExceptionsPage'), 'ExceptionsPage');
 const BuyerQuoteLinkPage = page(() => import('./routes/BuyerPage'), 'BuyerQuoteLinkPage');
-const SourcingPage = page(phase3, 'SourcingPage');
-const ApprovalsPage = page(() => import('./routes/ApprovalsPage'), 'ApprovalsPage');
+const SourcingPage = page(() => import('./routes/SourcingPage'), 'SourcingPage');
 const SetPasswordPage = page(() => import('./routes/SetPasswordPage'), 'SetPasswordPage');
 const SignInCallbackPage = page(() => import('./routes/SignInCallbackPage'), 'SignInCallbackPage');
 const updates = () => import('./routes/UpdatesPages');
@@ -191,28 +188,32 @@ function CustomerApp() {
           <Route path="inbox" element={<InboxPage />} />
           <Route path="orders" element={<OrdersPage />} />
           <Route path="orders/:id" element={<OrderReviewPage />} />
-          <Route path="followups" element={<FollowupsPage />} />
+          <Route path="approvals" element={<Navigate to="/inbox?tab=awaiting_approval" replace />} />
+          <Route path="followups" element={<Navigate to="/inbox?tab=followups" replace />} />
           <Route path="sourcing" element={<SourcingPage />} />
           <Route path="reports" element={<For any={['audit:view']}><ReportsPage /></For>} />
           <Route path="exceptions" element={<For any={['money:assigned']}><ExceptionsPage /></For>} />
           <Route path="money" element={<Navigate to="/exceptions" replace />} />
           <Route path="rfq/:id" element={<WorkbenchPage />} />
           <Route path="quote/:id/preview" element={<QuotePreviewPage />} />
-          <Route path="approvals" element={<For any={['quote:approve_exceptions']}><ApprovalsPage /></For>} />
           <Route path="email" element={<EmailPage />} />
           <Route path="connect-email" element={<EmailPage />} />
           <Route path="customers" element={<CustomersPage />} />
           <Route path="customers/:id" element={<CustomerPage />} />
           <Route path="catalog" element={<CatalogPage />} />
-          <Route path="aliases" element={<For any={['aliases:manage', 'aliases:suggest']}><AliasesPage /></For>} />
+          <Route path="wording" element={<For any={['aliases:manage', 'aliases:suggest']}><WordingPage /></For>} />
+          <Route path="aliases" element={<Navigate to="/wording" replace />} />
+          <Route path="knowledge" element={<Navigate to="/wording" replace />} />
           <Route path="price-rules" element={<For any={['rules:manage']}><PriceRulesPage /></For>} />
           <Route path="onboarding" element={<For any={['admin:users']}><OnboardingPage /></For>} />
           <Route path="team" element={<For any={['admin:users']}><TeamPage /></For>} />
-          <Route path="knowledge" element={<For any={['aliases:manage']}><KnowledgePage /></For>} />
           <Route path="learning" element={<For any={['aliases:manage']}><LearningPage /></For>} />
           <Route path="plan" element={<For any={['admin:billing']}><PlanPage /></For>} />
-          <Route path="settings" element={<For any={['thresholds:manage', 'admin:users']}><SettingsPage /></For>} />
-          <Route path="admin" element={<For any={['audit:view', 'admin:replay']}><AdminPage /></For>} />
+          <Route path="settings" element={<For any={['thresholds:manage', 'admin:users']}><CompanyPage /></For>} />
+          <Route path="settings/quoting" element={<For any={['thresholds:manage', 'admin:users']}><QuotingPage /></For>} />
+          <Route path="settings/email" element={<For any={['admin:mailboxes']}><EmailIntakePage /></For>} />
+          <Route path="settings/erp" element={<For any={['admin:connectors']}><ErpPage /></For>} />
+          <Route path="admin" element={<For any={['audit:view', 'admin:replay']}><ActivityPage /></For>} />
         </Route>
         <Route path="*" element={<UnknownAddress />} />
       </Routes>

@@ -288,7 +288,6 @@ export class AuthController {
             verticalPack: settings.vertical_pack,
             quoteValidityDays: settings.quote_validity_days,
             sendMode: settings.send_mode,
-            featureFlags: settings.feature_flags,
             // The logo is large and nothing signed in needs it from here.
             branding: { ...(settings.branding as Record<string, unknown>), logoDataUrl: undefined },
           }

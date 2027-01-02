@@ -40,14 +40,20 @@ export class AliasesController {
     @Query('source') source?: string,
     @Query('customerId') customerId?: string,
     @Query('limit') limitRaw?: string,
+    @Query('q') q = '',
   ) {
     const limit = pageLimit(limitRaw, 100);
+    const words = q.trim().toLowerCase().slice(0, 100).split(/\s+/).filter(Boolean);
     return this.tenancy.withTenant(session.tenantId, async (tx) => {
       const rows = await tx.skuAlias.findMany({
         where: {
           ...(status ? { status } : {}),
           ...(source ? { source } : {}),
           ...(customerId ? { customer_id: customerId } : {}),
+          AND: words.map((w) => {
+            const has = { contains: w, mode: 'insensitive' as const };
+            return { OR: [{ raw_text_norm: has }, { catalog_item: { OR: [{ sku: has }, { name: has }] } }] };
+          }),
         },
         include: { catalog_item: { select: { sku: true, name: true } } },
         orderBy: [{ status: 'asc' }, { updated_at: 'desc' }],

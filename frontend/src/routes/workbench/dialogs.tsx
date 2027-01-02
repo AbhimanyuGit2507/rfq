@@ -17,7 +17,7 @@ interface CatalogHit {
 }
 
 function HitList({ items, failed, empty, onPick }: { items: CatalogHit[] | undefined; failed: boolean; empty: string; onPick: (i: CatalogHit) => void }) {
-  if (!items && failed) return <p role="alert" className="py-6 text-sm text-red-700">The catalog could not be searched. Check your connection, then type again.</p>;
+  if (!items && failed) return <p role="alert" className="py-6 text-sm text-red-700">Your items could not be searched. Check your connection, then type again.</p>;
   if (!items) return <p className="py-6 text-sm text-slate-500">Searching…</p>;
   if (items.length === 0) return <p className="py-6 text-sm text-slate-600">{empty}</p>;
   return (
@@ -65,7 +65,7 @@ export function CatalogDialog({
   /** What to search for first: usually what the buyer wrote. */
   start?: string;
   onPick: (item: CatalogHit) => void;
-  /** For something that is not in the catalog. */
+  /** For something that is not in your items. */
   onOutside?: () => void;
   onClose: () => void;
 }) {
@@ -86,7 +86,7 @@ export function CatalogDialog({
       <input
         autoFocus
         type="search"
-        aria-label="Search the catalog"
+        aria-label="Search your items"
         placeholder="SKU, part number, size or description"
         value={q}
         onChange={(e) => setQ(e.target.value)}
@@ -97,7 +97,7 @@ export function CatalogDialog({
       <HitList items={data?.items} empty="Nothing found. Try fewer words, or just the size." failed={isError} onPick={onPick} />
       {onOutside && (
         <button type="button" className="link mt-3" onClick={onOutside}>
-          Add an item that is not in the catalog
+          Add something you do not stock
         </button>
       )}
     </Modal>
@@ -111,7 +111,7 @@ export function SubstitutesDialog({ line, onPick, onClose }: { line: QuoteLine; 
   });
   return (
     <Modal open onClose={onClose} title={`Substitutes for ${line.sku_snapshot}`} maxWidthClass="max-w-xl">
-      <HitList items={data?.items} empty="Nothing else in the catalog is the same size." failed={isError} onPick={onPick} />
+      <HitList items={data?.items} empty="None of your other items is the same size." failed={isError} onPick={onPick} />
     </Modal>
   );
 }
@@ -232,7 +232,7 @@ export interface OwnPrice {
   unitPrice: string;
 }
 
-/** A price the rep sets, for a line that is there already or for one that is not in the catalog. */
+/** A price the rep sets, for a line that is there already or for one that is not in your items. */
 export function OwnPriceDialog({
   line,
   problem,
@@ -256,7 +256,7 @@ export function OwnPriceDialog({
     <Modal
       open
       onClose={onClose}
-      title={!line ? 'Add an item that is not in the catalog' : line.catalog_item_id ? `Price for line ${line.line_no}` : `Quote line ${line.line_no} without a catalog item`}
+      title={!line ? 'Add something you do not stock' : line.catalog_item_id ? `Price for line ${line.line_no}` : `Quote line ${line.line_no} without an item`}
       subtitle={line ? `“${line.raw_buyer_text ?? line.description_snapshot}”` : undefined}
     >
       <Problem text={problem} />
@@ -296,7 +296,7 @@ export function OwnPriceDialog({
             />
           </label>
         </div>
-        {!line?.catalog_item_id && <p className="text-sm text-slate-600">Without a catalog item the cost is not known, so no margin is shown for this line.</p>}
+        {!line?.catalog_item_id && <p className="text-sm text-slate-600">Without an item of yours the cost is not known, so no margin is shown for this line.</p>}
         <Buttons save={line ? 'Use this price' : 'Add the line'} busy={busy} onClose={onClose} />
       </form>
     </Modal>
@@ -487,7 +487,7 @@ export function SuppliersDialog({
 const SHORTCUTS: Array<[string, string]> = [
   ['E', 'Next open question'],
   ['1 to 5', 'Use that suggestion'],
-  ['/', 'Search the catalog for this line'],
+  ['/', 'Search your items for this line'],
   ['J, K', 'Next line, previous line'],
   ['Q', 'Change quantity'],
   ['P', 'Change price'],

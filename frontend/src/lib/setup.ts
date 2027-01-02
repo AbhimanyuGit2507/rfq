@@ -1,18 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
-import { SETUP_WORDS, type SetupStepId } from '@cd/contracts';
+import { isSetupStep, SETUP_WORDS, type SetupStepId } from '@cd/contracts';
 import { apiFetch } from '../api/client';
 import { useAuth } from './auth';
 
 /** Where each step is done. */
 const WHERE: Record<SetupStepId, { to: string; action: string }> = {
-  company: { to: '/settings#company', action: 'Add your details' },
-  catalog: { to: '/catalog', action: 'Add your items' },
+  catalog: { to: '/catalog?add', action: 'Add your items' },
   request: { to: '/inbox?add', action: 'Paste an email' },
-  customers: { to: '/customers', action: 'Add your customers' },
-  margin: { to: '/settings#approval', action: 'Set the rules' },
+  email: { to: '/settings/email', action: 'Open the email settings' },
+  company: { to: '/settings', action: 'Add them' },
   team: { to: '/team', action: 'Invite people' },
-  email: { to: '/settings#email', action: 'Use another address' },
-  quote: { to: '/inbox', action: 'Open the requests' },
+  customers: { to: '/customers', action: 'Add them' },
+  margin: { to: '/settings/quoting', action: 'Choose' },
 };
 
 interface Setup {
@@ -31,9 +30,13 @@ export function useSetup({ watch = false } = {}) {
     enabled: admin,
     refetchInterval: watch ? 4000 : false,
   });
-  const steps = (data?.steps ?? []).flatMap((s) => (SETUP_WORDS[s.id] ? [{ ...s, ...SETUP_WORDS[s.id], ...WHERE[s.id] }] : []));
+  const all = (data?.steps ?? []).flatMap((s) => (SETUP_WORDS[s.id] ? [{ ...s, ...SETUP_WORDS[s.id], ...WHERE[s.id] }] : []));
+  const steps = all.filter((s) => isSetupStep(s.id));
   return {
+    /** The three that make it work. */
     steps,
+    /** What makes it better, still to do. */
+    extras: all.filter((s) => !isSetupStep(s.id) && !s.done),
     next: steps.find((s) => !s.done && !s.skipped),
     settled: steps.filter((s) => s.done || s.skipped).length,
     example: data?.example ?? 'none',

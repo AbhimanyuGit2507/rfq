@@ -66,7 +66,7 @@ describe('loading past quotes', () => {
     expect(body).toMatchObject({ ready: 2, saved: null, problemCount: 3 });
     expect(body.problems.map((p: any) => [p.row, p.message])).toEqual([
       [3, 'The same line is in the file twice'],
-      [4, 'GONE-1 is not in the catalog'],
+      [4, 'GONE-1 is not in your items'],
       [5, 'This is the text of your item, not what the buyer wrote'],
     ]);
     expect(body.notes).toEqual([expect.stringMatching(/^1 customer in the file is not in your customer list/), expect.stringMatching(/have no date/)]);
@@ -163,11 +163,16 @@ describe('at work', () => {
     expect(body.notes).toContain('1 line was approved in Counterdesk and is known already.');
   });
 
-  it('leaves alone what somebody switched off among the cross-references', async () => {
+  it('leaves alone what somebody switched off among the buyer wording', async () => {
     const guess = async () => (await s.get(LearningService).inUse(TENANT))!.guess(words[0]!, ids.two!);
     const before = (await guess())!.votes;
     const { items } = (await s.api('get', '/v1/aliases').expect(200)).body;
     const own = items.find((a: any) => a.customer_id === ids.two && a.raw_text_norm === words[0]);
+    // It can be found by the buyer's words, and by the item it means.
+    const found = async (q: string) => (await s.api('get', `/v1/aliases?q=${encodeURIComponent(q)}`).expect(200)).body.items.map((a: any) => a.id);
+    expect(await found(words[0]!)).toContain(own.id);
+    expect(await found('GLV-L')).toContain(own.id);
+    expect(await found('nobody ever wrote this')).toEqual([]);
     await s.api('patch', `/v1/aliases/${own.id}`, { status: 'retired' }).expect(200);
     const { version } = await ask('two', [words[0]!]);
     expect(version.lines[0]).toMatchObject({ catalog_item_id: null });

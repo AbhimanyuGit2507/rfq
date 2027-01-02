@@ -4,14 +4,9 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import {
-  AcumaticaConnector,
-  BcOnlineConnector,
   CsvConnector,
   ErpConnector,
   ErpConnectorError,
-  IntuitBenchState,
-  IntuitConnector,
-  NetSuiteConnector,
   OdooConnector,
   QbdBenchState,
   QbdConductorConnector,
@@ -43,7 +38,6 @@ import { MeaningService } from '../catalog/meaning.service.js';
 import { CatalogService } from '../catalog/catalog.service.js';
 import { mergeSpecs, normId } from '../catalog/normalise.js';
 import { EventsGateway } from '../events/events.gateway.js';
-import { PlatformService } from '../platform/platform.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { TenancyService, TenantTx } from '../tenancy/tenancy.service.js';
 import { BuiltDocument, ErpChargeMapping } from './erp-document.js';
@@ -57,6 +51,8 @@ const OFFLINE_RETRY_MS = 60_000;
 const STORE_AT_ONCE = 500;
 const WRITE_ATTEMPTS = 3;
 const WRITE_BUDGET_MS = 120_000;
+/** Longer than a write can take. Only when the server stops in the middle of one does this run out by itself. */
+const WRITING_FOR_MS = 10 * 60_000;
 
 /** What a document builder is told about where the document goes. */
 export interface DocumentTarget {
@@ -87,9 +83,6 @@ export type ActiveConnection = NonNullable<Awaited<ReturnType<ErpService['getAct
 function toAppError(err: unknown): AppError {
   if (err instanceof AppError) return err;
   if (err instanceof ErpConnectorError) {
-    if (err.code === 'NOT_IMPLEMENTED') {
-      return new AppError('VALIDATION_FAILED', err.message, HttpStatus.NOT_IMPLEMENTED, { reason: err.code });
-    }
     if (err.errorClass === 'USER_FIXABLE') {
       return new AppError('ERP_VALIDATION_FAILED', err.message, HttpStatus.BAD_REQUEST, { reason: err.code });
     }
@@ -104,11 +97,10 @@ export { buildOrderErpReference } from '@cd/connectors';
 @Injectable()
 export class ErpService {
   // Per-tenant simulated bench stores for local dev & CI integration tests
-  private readonly benchStores = new Map<string, QbdBenchState & IntuitBenchState>();
+  private readonly benchStores = new Map<string, QbdBenchState>();
 
   constructor(
     private readonly tenancy: TenancyService,
-    private readonly platform: PlatformService,
     private readonly redis: RedisService,
     private readonly audit: AuditService,
     private readonly events: EventsGateway,
@@ -118,7 +110,7 @@ export class ErpService {
     @InjectQueue(QUEUES.ERP_SYNC) private readonly syncQueue: Queue,
   ) {}
 
-  setBenchState(tenantId: string, bench: QbdBenchState & IntuitBenchState): void {
+  setBenchState(tenantId: string, bench: QbdBenchState): void {
     this.benchStores.set(tenantId, bench);
   }
 
@@ -127,16 +119,8 @@ export class ErpService {
     switch (provider) {
       case 'QBD_CONDUCTOR':
         return new QbdConductorConnector(bench);
-      case 'INTUIT':
-        return new IntuitConnector(bench);
-      case 'NETSUITE':
-        return new NetSuiteConnector(bench);
       case 'ODOO':
         return new OdooConnector({ allowPrivateHosts: getConfig().ERP_ALLOW_PRIVATE_HOSTS });
-      case 'ACUMATICA':
-        return new AcumaticaConnector(bench);
-      case 'BC_ONLINE':
-        return new BcOnlineConnector(bench);
       default:
         return new CsvConnector();
     }
@@ -161,7 +145,6 @@ export class ErpService {
     userId: string;
     provider: ErpProvider;
     credentials: Record<string, unknown>;
-    externalKey?: string;
   }) {
     const cfg = getConfig();
     const enc = encryptAesGcm(JSON.stringify(params.credentials), cfg.TOKEN_ENCRYPTION_KEY);
@@ -191,7 +174,7 @@ export class ErpService {
           tenant_id: params.tenantId,
           provider: params.provider,
           status: 'connected',
-          external_ids: params.externalKey ? { externalKey: params.externalKey } : {},
+          external_ids: {},
           credentials_enc: encBytes,
           capabilities: conn.capabilities as object,
           max_concurrency: conn.capabilities.maxTenantConcurrency,
@@ -206,7 +189,7 @@ export class ErpService {
           capabilities: conn.capabilities as object,
           max_concurrency: conn.capabilities.maxTenantConcurrency,
           // The items chosen for freight and other charges are items of the books connected before.
-          ...(isSameBooks ? {} : { external_ids: params.externalKey ? { externalKey: params.externalKey } : {}, check_report: Prisma.DbNull }),
+          ...(isSameBooks ? {} : { external_ids: {}, check_report: Prisma.DbNull }),
           updated_at: new Date(),
         },
       });
@@ -233,10 +216,6 @@ export class ErpService {
       });
       return row;
     });
-
-    if (params.externalKey) {
-      await this.platform.registerExternalRoute(params.provider.toLowerCase(), params.externalKey, params.tenantId);
-    }
 
     await this.syncSoon(params.tenantId);
     return { id: saved.id, provider: saved.provider, status: saved.status, capabilities: saved.capabilities };
@@ -424,15 +403,6 @@ export class ErpService {
           select: { credit_hold_cache: true },
         });
         hold.creditHold = hold.creditHold || Boolean(local?.credit_hold_cache);
-      }
-      if (connRow.provider === 'INTUIT') {
-        const period = new Date().toISOString().slice(0, 7);
-        await tx.$executeRaw`
-          INSERT INTO public.usage_meters (tenant_id, period, metric, value)
-          VALUES (${tenantId}::uuid, ${period}, 'erp_reads', 2)
-          ON CONFLICT (tenant_id, period, metric)
-          DO UPDATE SET value = public.usage_meters.value + 2, updated_at = now()
-        `;
       }
     });
     return snap;
@@ -630,7 +600,7 @@ export class ErpService {
                 { sku: { in: items.flatMap((i) => (i.fullName ? [i.sku, i.fullName] : [i.sku])) } },
               ],
             },
-            select: { id: true, erp_item_id: true, sku: true, specs: true },
+            select: { id: true, erp_item_id: true, sku: true, specs: true, standard_cost: true, cost_updated_at: true },
           });
           const byErpId = new Map(known.map((k) => [k.erp_item_id, k]));
           const bySku = new Map(known.map((k) => [k.sku, k]));
@@ -661,7 +631,8 @@ export class ErpService {
               uom_conversions: it.uomConversions as object,
               list_price: it.listPrice ?? null,
               standard_cost: it.standardCost ?? null,
-              cost_updated_at: it.standardCost ? new Date() : null,
+              // Since when it is this much, not when it was last read.
+              cost_updated_at: !it.standardCost ? null : row?.cost_updated_at && row.standard_cost?.equals(it.standardCost) ? row.cost_updated_at : new Date(),
               qty_on_hand_cache: it.qtyOnHand ?? null,
               qty_available_cache: it.qtyAvailable ?? null,
               stock_cached_at: new Date(),
@@ -669,7 +640,7 @@ export class ErpService {
               text_hash: sha256Hex(embedText),
               erp_synced_at: new Date(),
             };
-            const select = { id: true, erp_item_id: true, sku: true, specs: true };
+            const select = { id: true, erp_item_id: true, sku: true, specs: true, standard_cost: true, cost_updated_at: true };
             const saved = row
               ? await tx.catalogItem.update({ where: { id: row.id }, data, select })
               : await tx.catalogItem.create({ data: { tenant_id: tenantId, ...data }, select });
@@ -818,8 +789,6 @@ export class ErpService {
     userId: string;
     docType: DocType;
     buyerPo?: string;
-    /** Accepted for older clients. A failed write never reached the ERP, so it can always be tried again. */
-    retryFailed?: boolean;
   }) {
     return this.writeDocument({
       tenantId: params.tenantId,
@@ -907,6 +876,7 @@ export class ErpService {
     const ctx = { tenantId, credentials: this.decryptCreds(conn.credentials_enc) };
     const target: DocumentTarget = { mapping: this.mappingOf(conn), needsErpItems: true };
 
+    let writing: { id: string; writing_until: Date | null } | null = null;
     return this.withErpLock(tenantId, async (lock) => {
       const prep = await this.tenancy.withTenant(tenantId, async (tx) => {
         const source = await params.build(tx, target);
@@ -917,6 +887,7 @@ export class ErpService {
         // What an earlier attempt may have written. Kept until it is known whether it arrived.
         const unsure = existing?.status === 'NEEDS_REVIEW' ? (existing.request_payload as unknown as DraftErpDocument) : null;
         const payload = (unsure ?? source.doc) as unknown as object;
+        const writing_until = new Date(Date.now() + WRITING_FOR_MS);
         const log = existing
           ? await tx.erpWritebackLog.update({
               where: { id: existing.id },
@@ -925,6 +896,7 @@ export class ErpService {
                 status: existing.status === 'NEEDS_REVIEW' || existing.status === 'EXPORTED' ? existing.status : 'PENDING',
                 attempts: existing.attempts + 1,
                 request_payload: payload,
+                writing_until,
                 updated_at: new Date(),
               },
             })
@@ -937,12 +909,14 @@ export class ErpService {
                 target_doc_type: params.docType,
                 status: 'PENDING',
                 request_payload: payload,
+                writing_until,
                 approved_by: userId,
               },
             });
         return { source, log, unsure };
       });
       if (prep.log.status === 'SUCCESS') return prep.log;
+      writing = { id: prep.log.id, writing_until: prep.log.writing_until };
       const { doc, problems, idempotencyKey, quotationId } = prep.source;
 
       const save = (data: Record<string, unknown>) =>
@@ -1067,6 +1041,10 @@ export class ErpService {
         HttpStatus.BAD_GATEWAY,
         { reference: doc.reference, status: 'NEEDS_REVIEW' },
       );
+    }).finally(async () => {
+      if (!writing) return;
+      // If this fails the time runs out by itself; the finished write must not be reported as failed.
+      await this.tenancy.withTenant(tenantId, (tx) => tx.erpWritebackLog.updateMany({ where: writing!, data: { writing_until: null } })).catch(() => undefined);
     });
   }
 

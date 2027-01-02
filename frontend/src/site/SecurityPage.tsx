@@ -30,7 +30,7 @@ export function SecurityPage() {
       </Part>
       <Part title="What is shared with AI providers">
         <p>
-          To read a request, Counterdesk sends the email and its attachments to an AI provider, with the catalog items that a line may mean. The same goes for suppliers’ answers. When you ask the built-in assistant something, or let it draft a message, it also sends the records needed for that. It looks up only what your own role can see.
+          To read a request, Counterdesk sends the email and its attachments to an AI provider, with the items of yours that a line may mean. The same goes for suppliers’ answers. When you ask the built-in assistant something, or let it draft a message, it also sends the records needed for that. It looks up only what your own role can see.
         </p>
         <p>The assistant cannot change anything by itself. It shows you the old and the new value, and you confirm. It cannot approve or send a quote, or change prices and rights. Your conversations with it are yours: colleagues do not see them, and you can delete them.</p>
         <p>AI never sets a price or a total. Those are calculated from your price lists and rules. Before a pilot starts we tell you which provider it is and on what terms.</p>

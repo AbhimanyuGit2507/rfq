@@ -27,6 +27,7 @@ import { cellInWords, mergeAttributes } from './line-attributes.js';
 import { newText } from './message-text.js';
 import { PARSED_INTENTS, QUEUES } from './pipeline.constants.js';
 import { inTurn } from './turns.js';
+import { lockRfqStage } from './rfq-lock.js';
 import { FinalError } from './final-error.js';
 import { chunks } from '../../common/chunks.js';
 import { orderedQuantity, sureQuantity } from './quantity.js';
@@ -177,7 +178,11 @@ export class UnderstandingService {
       ? [{ idx: target.split_index, req: output.requests[target.split_index] ?? output.requests[0]! }]
       : output.requests.map((req, idx) => ({ idx, req }));
 
-    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const saved = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      // Another run of this job may have saved its answer meanwhile. Two would make every request twice.
+      await tx.$queryRaw`SELECT 1 FROM public.messages WHERE id = ${msg.id}::uuid FOR UPDATE`;
+      const now = await tx.rfq.findMany({ where: { message_id: msg.id }, select: { id: true, stage: true } });
+      if (params.replayRfqId ? now.find((r) => r.id === params.replayRfqId)?.stage !== 'intake.receive' : now.length > 0) return false;
       // An answer to a quote goes to the rep who sent it.
       const quote = relatedQuoteId
         ? await tx.quotation.findUnique({ where: { id: relatedQuoteId }, select: { owner_user_id: true } })
@@ -234,7 +239,9 @@ export class UnderstandingService {
         createdRfqIds.push(rfqId);
         if (PARSED_INTENTS.includes(intent)) toParse.push(rfqId);
       }
+      return true;
     });
+    if (!saved) return this.runClassify(params);
 
     for (const rfqId of toParse) await this.enqueueParse(params.tenantId, rfqId, params.requestId);
 
@@ -361,7 +368,8 @@ export class UnderstandingService {
       !/\d/.test(newText(data.message.subject, data.message.body_text));
     if (unread && nothingElse) throw unread;
 
-    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const saved = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      if ((await lockRfqStage(tx, params.rfqId)) !== data.stage) return false;
       await tx.stageRun.create({
         data: {
           tenant_id: params.tenantId,
@@ -378,7 +386,9 @@ export class UnderstandingService {
         where: { id: params.rfqId },
         data: { status: 'parsing', stage: 'understand.parse' },
       });
+      return true;
     });
+    if (!saved) return this.runParse(params);
 
     await this.enqueueExtract(params);
   }
@@ -428,6 +438,7 @@ export class UnderstandingService {
     if (output.separateRequest) return false;
     const found = checkChanges(output.changes, lines, body);
     await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      if ((await lockRfqStage(tx, params.rfqId)) !== 'understand.parse') return;
       await tx.stageRun.create({
         data: {
           tenant_id: params.tenantId,
@@ -744,7 +755,8 @@ export class UnderstandingService {
     }
 
     const fileProblems = state.parsedDocs.flatMap((d) => d.warnings);
-    await this.tenancy.withTenant(params.tenantId, async (tx) => {
+    const saved = await this.tenancy.withTenant(params.tenantId, async (tx) => {
+      if ((await lockRfqStage(tx, params.rfqId)) !== 'understand.parse') return false;
       for (const some of chunks(extractedLines)) {
         await tx.rfqLine.createMany({
           data: some.map((l) => ({
@@ -783,7 +795,9 @@ export class UnderstandingService {
           header: { ...extractedHeader, ...(fileProblems.length > 0 ? { fileProblems } : {}), ...(requirements.length > 0 ? { requirements } : {}) },
         },
       });
+      return true;
     });
+    if (!saved) return this.runExtract(params);
 
     await this.llm.finished(params.rfqId);
     await this.enqueueCustomers(params);

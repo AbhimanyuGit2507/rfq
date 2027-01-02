@@ -36,7 +36,8 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
   const tenantB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
   const userA = '11111111-1111-4111-8111-1111111111a1';
   const userB = '22222222-2222-4222-8222-2222222222b2';
-  const partnerId = '99999999-9999-4999-8999-999999999999';
+  const mailboxA = '33333333-3333-4333-8333-3333333333a3';
+  const INTAKE = 'acme2-test@in.test.local';
 
   beforeAll(async () => {
     pgContainer = await new GenericContainer('pgvector/pgvector:pg16')
@@ -112,7 +113,6 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     process.env.INTERNAL_API_KEY = 'test-internal-api-key-123456';
     process.env.INTAKE_DOMAIN = 'in.test.local';
     process.env.INBOUND_MAIL_WEBHOOK_SECRET = 'test-webhook-secret';
-    process.env.GRAPH_WEBHOOK_CLIENT_STATE = 'test-graph-state';
     process.env.LLM_PRIMARY_PROVIDER = 'mock';
     process.env.LLM_FALLBACK_PROVIDER = 'mock';
     loadConfig();
@@ -152,20 +152,16 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     await platform.createIdentity(userA, tenantA, 'admin2@acme.test', pwA);
     await platform.createIdentity(userB, tenantB, 'user2@beta.test', pwB);
 
-    // Seed multi-tenant membership + reseller partner row in platform schema
+    // Seed multi-tenant membership in platform schema
     await migratorPool.query(
       `INSERT INTO platform.memberships (user_id, tenant_id, role, is_default)
        VALUES ($1, $2, 'admin', true), ($1, $3, 'admin', false)`,
       [userA, tenantA, tenantB],
     );
-    await migratorPool.query(
-      `INSERT INTO platform.reseller_partners (id, name, slug) VALUES ($1, 'Industrial Resellers', 'ind-resellers')`,
-      [partnerId],
+    await tenancy.withTenant(tenantA, (tx) =>
+      tx.mailbox.create({ data: { id: mailboxA, tenant_id: tenantA, kind: 'redirect', display_address: 'quotes@acme.test', intake_address: INTAKE } }),
     );
-    await migratorPool.query(
-      `INSERT INTO platform.partner_tenants (partner_id, tenant_id, consented_data) VALUES ($1, $2, false)`,
-      [partnerId, tenantA],
-    );
+    await platform.registerIntakeRoute(INTAKE, tenantA, mailboxA, true);
   });
 
   afterAll(async () => {
@@ -213,6 +209,15 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     }
 
     const server = app.getHttpServer();
+    const sendMail = async (subject: string, body: string) => {
+      const mime = `From: Buyer <buyer@buyerco.test>\r\nTo: quotes@acme.test\r\nSubject: ${subject}\r\nMessage-ID: <${crypto.randomUUID()}@buyerco.test>\r\n\r\n${body}`;
+      const rawMimeBase64 = Buffer.from(mime).toString('base64');
+      await request(server)
+        .post('/v1/webhooks/inbound-mail')
+        .set('X-Webhook-Signature', crypto.createHmac('sha256', 'test-webhook-secret').update(`${INTAKE}|${rawMimeBase64}`).digest('hex'))
+        .send({ recipient: INTAKE, rawMimeBase64 })
+        .expect(200);
+    };
     const loginRes = await request(server)
       .post('/v1/auth/login')
       .send({ email: 'admin2@acme.test', password: 'PassA12345!' })
@@ -298,28 +303,8 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     const subsRes = await request(server).get(`/v1/catalog/items/${bolt304Id}/substitutes`).set('Cookie', cookieA).expect(200);
     expect(subsRes.body.items.length).toBeGreaterThanOrEqual(1);
 
-    // 3. Microsoft Graph webhook handshake + inbound RFQ creation
-    await platform.registerExternalRoute('graph', 'sub-acme-1', tenantA);
-    const valRes = await request(server).post('/v1/webhooks/graph?validationToken=graph-ok-token').expect(200);
-    expect(valRes.text).toBe('graph-ok-token');
-
-    await request(server)
-      .post('/v1/webhooks/graph')
-      .send({
-        value: [
-          {
-            clientState: 'test-graph-state',
-            subscriptionId: 'sub-acme-1',
-            resourceData: {
-              id: 'msg-graph-1',
-              from: 'buyer@buyerco.test',
-              subject: 'Quote Request Plant 2',
-              body: 'Hi team\nShip To: Plant 2 Dock\n20 ea 1/2-13 x 2 304 SS hex bolt\n100 ea 1/2-13 x 2 316 SS hex bolt',
-            },
-          },
-        ],
-      })
-      .expect(200);
+    // 3. An email becomes a request
+    await sendMail('Quote Request Plant 2', 'Hi team\nShip To: Plant 2 Dock\n20 ea 1/2-13 x 2 304 SS hex bolt\n100 ea 1/2-13 x 2 316 SS hex bolt');
 
     let rfqInbox: { id: string; quotationId: string; quoteNumber: string } | undefined;
     for (let i = 0; i < 60; i++) {
@@ -418,24 +403,8 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     expect(draftedFus.body.items[0].draft_subject).toBeTruthy();
     expect(draftedFus.body.items[0].draft_body).toBeTruthy();
 
-    // 7. Order Desk: Inbound Purchase Order webhook with QTY mismatch -> compare -> resolve -> approve -> write SALES_ORDER
-    await request(server)
-      .post('/v1/webhooks/graph')
-      .send({
-        value: [
-          {
-            clientState: 'test-graph-state',
-            subscriptionId: 'sub-acme-1',
-            resourceData: {
-              id: 'msg-po-1',
-              from: 'buyer@buyerco.test',
-              subject: 'Purchase Order PO-9901',
-              body: `Please ship against ${rfqInbox!.quoteNumber}\nShip To: Plant 2 Dock\n10 ea 1/2-13 x 2 304 SS hex bolt\n100 ea 1/2-13 x 2 316 SS hex bolt`,
-            },
-          },
-        ],
-      })
-      .expect(200);
+    // 7. Order Desk: Inbound Purchase Order email with QTY mismatch -> compare -> resolve -> approve -> write SALES_ORDER
+    await sendMail('Purchase Order PO-9901', `Please ship against ${rfqInbox!.quoteNumber}\nShip To: Plant 2 Dock\n10 ea 1/2-13 x 2 304 SS hex bolt\n100 ea 1/2-13 x 2 316 SS hex bolt`);
 
     let orderItem: { id: string; status: string; differences: Array<{ id: string; kind: string }> } | undefined;
     for (let i = 0; i < 60; i++) {
@@ -502,7 +471,7 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
       .send({ action: 'accept', buyerName: 'Jane Buyer' })
       .expect(409);
 
-    // 10. Reports (JSON & CSV), Billing, SSO, Multi-tenant memberships, Partner Console
+    // 10. Reports (JSON & CSV), Billing, SSO, Multi-tenant memberships
     const repJson = await request(server).get('/v1/reports/executive').set('Cookie', cookieA).expect(200);
     expect(repJson.body.quoteCount).toBeGreaterThanOrEqual(1);
     const repCsv = await request(server).get('/v1/reports/executive?format=csv').set('Cookie', cookieA).expect(200);
@@ -529,17 +498,12 @@ describe('Phase 2–4 End-to-End (ERP Sync/Writeback, Orders, Followups, Sourcin
     const meSwitched = await request(server).get('/v1/auth/me').set('Cookie', switchedCookies).expect(200);
     expect(meSwitched.body.user.tenantId).toBe(tenantB);
 
-    const partnerRes = await request(server).get(`/v1/partners/${partnerId}/tenants`).set('Cookie', cookieA).expect(200);
-    expect(partnerRes.body.items).toHaveLength(1);
-    expect(partnerRes.body.items[0].consented_data).toBe(false);
-
-    // 11. Cross-tenant isolation on Phase 2-4 resources & partner endpoint
+    // 11. Cross-tenant isolation on Phase 2-4 resources
     const loginB = await request(server)
       .post('/v1/auth/login')
       .send({ email: 'user2@beta.test', password: 'PassB12345!' })
       .expect(200);
     const cookieB = loginB.headers['set-cookie'] as unknown as string[];
-    await request(server).get(`/v1/partners/${partnerId}/tenants`).set('Cookie', cookieB).expect(403);
     await request(server).get(`/v1/orders/${orderItem!.id}`).set('Cookie', cookieB).expect(404);
     await request(server).get(`/v1/vendor-requests/${vrId}`).set('Cookie', cookieB).expect(404);
     const docsB = await request(server).get('/v1/assistant/documents').set('Cookie', cookieB).expect(200);

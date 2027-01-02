@@ -138,7 +138,7 @@ export class ErpCheckService {
         ? [gap('Customers', 'Without a company email address', customers.no_domain, customers.total, 'Requests from these are not matched to the customer by their address. The rep chooses once.')]
         : []),
       chosen('Item for freight', ids.freightItemId, 'Quotes with freight cannot be written to the ERP until you choose one below.'),
-      chosen('Item for lines that are not in the catalog', ids.miscItemId, 'Quotes with such lines cannot be written to the ERP until you choose one below.'),
+      chosen('Item for lines that are not in your items', ids.miscItemId, 'Quotes with such lines cannot be written to the ERP until you choose one below.'),
     ];
     if (!coverage.provider) return rows;
     if (!coverage.on) {

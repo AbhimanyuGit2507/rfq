@@ -185,3 +185,18 @@ it('keeps an approved order on the list until it is in the ERP', async () => {
   expect(await get(`/v1/orders/${second}`)).toMatchObject({ status: 'written' });
   expect(await waiting()).not.toContain(second);
 });
+
+it('looks at an order as it is when it is approved, also when it is being changed at that moment', async () => {
+  const q = await quoted('At the same time');
+  const id = await orderFrom(PAT, 'PO-9', q.number, ['HB-304,Hex Bolt 1/2-13 x 2 304 Stainless Steel,100,EA,10.00']);
+  await dropSentence(id);
+  let approving!: Promise<number>;
+  await inTenant(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM inbound_orders WHERE id = ${id}::uuid FOR UPDATE`;
+    await tx.inboundOrderLine.updateMany({ where: { order_id: id }, data: { catalog_item_id: null } });
+    approving = s.api('post', `/v1/orders/${id}/approve`).then((res) => res.status);
+    await new Promise((r) => setTimeout(r, 1000));
+  });
+  expect(await approving).toBe(400);
+  expect((await get(`/v1/orders/${id}`)).status).toBe('pending_review');
+});

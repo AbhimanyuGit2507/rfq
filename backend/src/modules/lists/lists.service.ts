@@ -264,7 +264,7 @@ export class ListsService {
       const units = item ? [item.base_uom, ...(item.uom_conversions as Array<{ uom: string }>).map((c) => c.uom)].map((u) => u.toUpperCase()) : [];
       const uom = r.uom ?? item?.base_uom ?? '';
       const wrong = !item
-        ? `${r.item} is not in the catalog`
+        ? `${r.item} is not in your items`
         : customerId === undefined
           ? `Customer ${r.customer} is not known. Add the customer list first`
           : !units.some((u) => sameUnit(u, uom))
@@ -326,7 +326,7 @@ export class ListsService {
     return records.flatMap((r) => {
       const [item, customerId, norm] = [itemOf(r.item), customerOf(r.customer), normId(r.theirs)];
       const wrong = !item
-        ? `${r.item} is not in the catalog`
+        ? `${r.item} is not in your items`
         : !customerId
           ? `Customer ${r.customer} is not known. Add the customer list first`
           : !norm || seen.has(`${customerId} ${norm}`)

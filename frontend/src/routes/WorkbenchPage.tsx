@@ -55,7 +55,9 @@ export function WorkbenchPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { notify } = useToast();
-  const canEdit = useAuth().can('quote:edit');
+  const { can } = useAuth();
+  const canEdit = can('quote:edit');
+  const canSend = can('quote:send');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState<'qty' | 'price' | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -67,6 +69,10 @@ export function WorkbenchPage() {
   const { data, error: loadError, refetch } = useQuery({
     queryKey: ['rfq', id],
     queryFn: () => apiFetch<RfqDetail>(`/v1/rfqs/${id}`),
+    // The live connection says when the quote is there. Some company networks cut it, so the page also asks.
+    // Some requests never get a quote, such as a change to an earlier one, so it asks less after a few minutes.
+    refetchInterval: (q) =>
+      q.state.data && !q.state.data.quote && !['failed', 'closed', 'needs_buyer'].includes(q.state.data.rfq.status) ? (q.state.dataUpdateCount < 120 ? 2_000 : 60_000) : false,
   });
 
   const quote = data?.quote ?? null;
@@ -250,9 +256,9 @@ export function WorkbenchPage() {
     if (!quote || frozen || blockers > 0 || busy) return;
     const ok = await change(
       () => send('/submit', 'POST'),
-      needsManager ? 'Sent to a manager to approve' : 'Quote approved',
+      needsManager ? 'Sent to a manager to approve' : undefined,
     );
-    if (ok && !needsManager) navigate(`/quote/${quote.quotation.id}/preview`);
+    if (ok && !needsManager) navigate(`/quote/${quote.quotation.id}/preview?send`);
   };
 
   const askBuyer = async () => {
@@ -337,7 +343,7 @@ export function WorkbenchPage() {
         {version.lines.some((l) => l.price_source !== 'MANUAL' && Number(l.unit_price) > 0) &&
           !quoteIssues.some((i) => i.code === 'PRICES_NOT_LIVE' && i.severity !== 'info') &&
           (!version.prices_live
-            ? 'Prices are from your catalog. '
+            ? 'Prices are from your item list. '
             : version.live_snapshot_at
               ? `Prices are from the ERP, ${formatRelativeAge(version.live_snapshot_at)} ago. `
               : 'Prices are from the ERP. ')}
@@ -397,9 +403,9 @@ export function WorkbenchPage() {
               Ask the buyer
             </button>
           )}
-          {quote && (
-            <Link to={`/quote/${quote.quotation.id}/preview`} className={`btn ${final ? 'btn-primary' : ''}`}>
-              {final ? 'Open the quote' : 'Preview'}
+          {quote && !final && (
+            <Link to={`/quote/${quote.quotation.id}/preview`} className="btn">
+              Preview
             </Link>
           )}
           {quote && final && canEdit && (
@@ -496,7 +502,7 @@ export function WorkbenchPage() {
                             <div>
                               <h3 className="font-semibold">Which customer is this?</h3>
                               <p className="mb-2 text-sm text-slate-600">
-                                {data.buyer.address ? `${data.buyer.address} is not on file.` : 'The request does not say who it is from.'} Prices depend on the customer.
+                                {data.buyer.address ? (guess ? '' : `${data.buyer.address} is not on file. `) : 'The request does not say who it is from. '}Prices depend on the customer.
                               </p>
                               {guess && (
                                 <p className="mb-3 text-sm">
@@ -578,7 +584,7 @@ export function WorkbenchPage() {
           </div>
 
           {quote && version && (
-            <footer className="sticky bottom-0 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-200 bg-white px-5 py-3">
+            <footer className="sticky bottom-0 flex flex-wrap items-center sm:flex-nowrap gap-x-6 gap-y-2 border-t border-slate-200 bg-white px-5 py-3">
               <div>
                 <div className="text-xl font-semibold leading-tight tabular-nums">{formatMoney(version.total, currency)}</div>
                 <div className="text-xs text-slate-600 tabular-nums">
@@ -587,16 +593,22 @@ export function WorkbenchPage() {
                   {version.blended_margin == null ? 'margin unknown' : `${formatPct(version.blended_margin)} margin`}
                 </div>
               </div>
-              <div className="hidden flex-wrap items-center gap-x-6 gap-y-2 sm:flex">{notes}</div>
-              {!frozen && (
-                <button
-                  type="button"
-                  onClick={() => void submit()}
-                  disabled={busy || blockers > 0 || version.lines.length === 0}
-                  className="btn btn-primary ml-auto px-5 py-2.5 text-sm"
-                >
-                  {blockers > 0 ? `Resolve ${blockers} to approve` : needsManager ? 'Send to a manager' : 'Approve quote'}
-                </button>
+              <div className="hidden min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-1 sm:flex">{notes}</div>
+              {final ? (
+                <Link to={`/quote/${quote.quotation.id}/preview${version.status === 'approved' && canSend ? '?send' : ''}`} className="btn btn-primary ml-auto shrink-0 px-5 py-2.5 text-sm">
+                  {version.status === 'approved' && canSend ? 'Send the quote' : 'Open the quote'}
+                </Link>
+              ) : (
+                canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => void submit()}
+                    disabled={busy || blockers > 0 || version.lines.length === 0}
+                    className="btn btn-primary ml-auto shrink-0 px-5 py-2.5 text-sm"
+                  >
+                    {blockers > 0 ? `${blockers} left to review` : needsManager ? 'Send to a manager' : canSend ? 'Approve and send' : 'Approve'}
+                  </button>
+                )
               )}
             </footer>
           )}

@@ -146,6 +146,8 @@ describe('a customer, from the request to the end', () => {
     expect(detail).toMatchObject({ plan: 'starter', monthlyPrice: 1100, included: 1000, state: 'running', billingCustomer: 'cus_harbor', readingFactor: 2 });
     expect(detail.people).toEqual([expect.objectContaining({ name: 'Dana Ruiz', role: 'admin', status: 'invited' })]);
     expect(detail.setup.find((x: any) => x.id === 'company').done).toBe(false);
+    // Only the three steps that are needed count; the address and the rest can come later.
+    expect(await row(id)).toMatchObject({ setupDone: 0, setupTotal: 3 });
     expect(await s.get(PlatformService).resolveBilling('cus_harbor')).toBe(id);
     // One payment customer cannot pay for two workspaces.
     await as('patch', `/workspaces/${TENANT}/plan`, { plan: 'lite', monthlyPrice: 600, included: 300, endsAt: null, cancelled: false, billingCustomer: 'cus_harbor', readingFactor: 1 }).expect(409);

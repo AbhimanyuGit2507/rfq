@@ -149,7 +149,7 @@ it('leaves out items that have next to nothing of what the buyer wrote, beside o
   expect(search('nitrile gloves 5 mil powder free blue', [liner]).alternatives).toHaveLength(1);
   const cleaner = search('glass cleaner 1 gallon', ['Glass Cleaner 32 oz Spray Bottle', liner]);
   expect(cleaner.alternatives).toHaveLength(1);
-  expect(cleaner.reason).toBe('Buyer wrote “1 gallon”, the item does not mention it and item says “32, spray, bottle”, the buyer did not');
+  expect(cleaner.reason).toBe('Buyer wrote “1 gallon”, the item does not mention it. Item says “32, spray, bottle”, the buyer did not');
   expect(search('nitrile gloves 5 mil powder free blue', [extra]).reason).toBe('Item says “x-large, 100”, the buyer did not');
 });
 
@@ -213,5 +213,26 @@ describe('offerFullest', () => {
     expect(offer('retractable knife', [knife, { id: 'K2', name: 'Retractable Safety Knife, Orange' }]).reason).not.toMatch(/^Only/);
     expect(offer('retractable knife', [blades, { ...knife, retired: true }]).reason).not.toMatch(/^Only/);
     expect(offer('retractable', [blades, knife]).reason).not.toMatch(/^Only/);
+  });
+});
+
+describe('a line that no item has anything in common with', () => {
+  const washer = { evidence: [
+    { attribute: 'product', state: 'not_stated' as const, requested: null, item: 'flat washer', reliability: 'high' as const },
+    { attribute: 'wording', state: 'buyer_adds' as const, requested: 'trash, liners', item: null, reliability: 'high' as const },
+  ], conflicts: [], catalogItemId: 'w', sku: 'FW-316', name: 'Flat Washer 1/2', score: 1, source: 'RETRIEVAL' } as unknown as DecisionCandidate;
+
+  it('gets no suggestion', () => {
+    expect(decideFromSearch([washer], new Set(), null, 2)).toMatchObject({ decision: 'no_match', alternatives: [], reason: 'None of your items resembles this line' });
+  });
+  it('still gets what is near in meaning, and what agrees in something', () => {
+    expect(decideFromSearch([{ ...washer, meant: 'alike' }], new Set(), null, 2).alternatives).toHaveLength(1);
+    // Something is always the nearest, so without a word in common that says nothing.
+    expect(decideFromSearch([{ ...washer, meant: 'nearest' }], new Set(), null, 2).alternatives).toEqual([]);
+    const oneWord = { ...washer, meant: 'nearest' as const, evidence: [{ ...washer.evidence[0]!, state: 'buyer_adds' as const, requested: 'liner', item: null }] };
+    const all = { ...washer, catalogItemId: 'all', evidence: [] };
+    expect(decideFromSearch([all, oneWord], new Set(), null, 5).alternatives).toHaveLength(2);
+    const sized = { ...washer, evidence: [...washer.evidence, { attribute: 'diameter', state: 'match' as const, requested: '0.5', item: '0.5', reliability: 'high' as const }] };
+    expect(decideFromSearch([sized, washer], new Set(), null, 2).alternatives).toEqual([sized]);
   });
 });

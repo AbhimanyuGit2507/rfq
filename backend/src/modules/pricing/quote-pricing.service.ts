@@ -99,8 +99,7 @@ export class QuotePricingService {
     }
     return {
       confidenceGreen: Number(map.get('confidence.green') ?? DEFAULT_CONFIDENCE_GREEN),
-      // The Settings page used to save this one as margin_floor, which nothing read.
-      marginFloor: map.get('margin.floor') ?? map.get('margin_floor') ?? DEFAULT_MARGIN_FLOOR,
+      marginFloor: map.get('margin.floor') ?? DEFAULT_MARGIN_FLOOR,
       categoryMarginFloors: catFloors,
       qtyAnomalyMultiplier: map.get('qty.anomaly.multiplier') ?? DEFAULT_QTY_ANOMALY_MULTIPLIER,
       costStaleDays: Number(map.get('cost.stale.days') ?? DEFAULT_COST_STALE_DAYS),
